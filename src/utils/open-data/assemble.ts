@@ -27,6 +27,7 @@ import {
   unionBounds,
   type UnitTile
 } from './tiles.js';
+import { renameHeldFile } from '../rename-retry.js';
 import { COVERAGE_METADATA_KEY, mergeTiles, type ChartCoverage } from '../chart-coverage.js';
 import { mergeTiles as mergeVectorTiles } from '../vector-tile-shard.js';
 
@@ -187,7 +188,7 @@ export function assembleChart(input: AssemblyInput): void {
       db.close();
     }
     fsyncFile(tmp);
-    fs.renameSync(tmp, input.target);
+    renameHeldFile(tmp, input.target);
     fsyncDir(path.dirname(input.target));
   } finally {
     fs.rmSync(tmp, { force: true });
