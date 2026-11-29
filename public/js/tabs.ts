@@ -40,6 +40,7 @@ window.openTab = function (_evt: MouseEvent | null, requested: string): void {
     tab.classList.toggle('active', name === tabName || (inAdvanced && name === 'advanced'));
   }
   document.getElementById('advancedTabs')?.classList.toggle('open', inAdvanced);
+  document.getElementById('advancedTabBtn')?.setAttribute('aria-expanded', String(inAdvanced));
 
   // Trigger logic specific to the activated tab. Optional chaining on
   // every handler so a script that fails to load (network or order)

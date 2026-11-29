@@ -37,6 +37,7 @@ test.describe('tabs', () => {
     await expect(page.locator('#advancedTabs')).toBeVisible();
     await expect(page.locator('#catalog')).toHaveClass(/active/);
     await expect(page.locator('#advancedTabBtn')).toHaveClass(/active/);
+    await expect(page.locator('#advancedTabBtn')).toHaveAttribute('aria-expanded', 'true');
     await expect(page.locator('#manage')).not.toHaveClass(/active/);
   });
 
@@ -46,6 +47,7 @@ test.describe('tabs', () => {
 
     await page.getByRole('button', { name: /My Charts/i }).click();
     await expect(page.locator('#advancedTabs')).toBeHidden();
+    await expect(page.locator('#advancedTabBtn')).toHaveAttribute('aria-expanded', 'false');
     await page.locator('#advancedTabBtn').click();
 
     await expect(page.locator('#wfsData')).toHaveClass(/active/);
@@ -64,5 +66,6 @@ test.describe('tabs', () => {
     await expect(page.locator('#satellite')).toHaveClass(/active/);
     await expect(page.locator('#satelliteTabBtn')).toHaveClass(/active/);
     await expect(page.locator('#advancedTabBtn')).toHaveClass(/active/);
+    await expect(page.locator('#advancedTabBtn')).toHaveAttribute('aria-expanded', 'true');
   });
 });
