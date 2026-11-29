@@ -1,7 +1,7 @@
 import fs from 'fs';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
-import unzipper from 'unzipper';
+import { extractForConversion, ZipLimitError } from './zip-extract.js';
 import type {
   ConversionProgress,
   ConversionProgressMap,
@@ -94,11 +94,12 @@ export function setConversionCompleted(chartNumber: string, message: string): vo
   setConversionResult(conversionProgress, chartNumber, 'completed', message);
 }
 
-async function extractZip(zipPath: string, targetDir: string): Promise<string[]> {
-  await fs
-    .createReadStream(zipPath)
-    .pipe(unzipper.Extract({ path: targetDir }))
-    .promise();
+async function extractZip(
+  zipPath: string,
+  targetDir: string,
+  signal?: AbortSignal
+): Promise<string[]> {
+  await extractForConversion(zipPath, targetDir, signal);
 
   const allFiles: string[] = [];
   const scan = (dir: string): void => {
@@ -845,8 +846,11 @@ export async function processS57Zip(
     setProgress(chartNumber, 'extracting', 'Extracting ENC files...');
     let extracted: string[];
     try {
-      extracted = await extractZip(zipPath, encDir);
+      extracted = await extractZip(zipPath, encDir, options.signal);
     } catch (zipErr) {
+      if (zipErr instanceof ZipLimitError || options.signal?.aborted) {
+        throw zipErr;
+      }
       throw new Error(
         `Downloaded file is not a valid ZIP archive (${zipErr instanceof Error ? zipErr.message : String(zipErr)}). The server may have returned an error page instead.`,
         { cause: zipErr }

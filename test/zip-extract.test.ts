@@ -5,6 +5,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { after, before, describe, it } from 'node:test';
 import {
+  DEFAULT_MAX_ENTRIES,
+  extractForConversion,
   extractMbtilesFromZip,
   extractZipSafely,
   ZipLimitError
@@ -410,5 +412,35 @@ describe('extractZipSafely', () => {
     // The partial entry is cleaned up, leaving only the empty parent dir the
     // extractor created for it.
     assert.ok(!fs.existsSync(path.join(dest, 'ENC_ROOT', 'bomb.000')));
+  });
+});
+
+describe('extractForConversion', () => {
+  it('keeps the layout and takes a bundle of more entries than other extractions allow', async () => {
+    const entries = Array.from({ length: DEFAULT_MAX_ENTRIES + 1 }, (_, i) => ({
+      name: `ENC_ROOT/C${String(i)}/C${String(i)}.000`,
+      data: Buffer.from('C')
+    }));
+    const zip = writeZip('bundle.zip', entries);
+    const dest = destDir('bundle');
+    assert.equal(await extractForConversion(zip, dest), entries.length);
+    assert.equal(fs.readFileSync(path.join(dest, 'ENC_ROOT/C7/C7.000'), 'utf8'), 'C');
+  });
+
+  it('refuses an archive that would expand past the free space where it lands', async () => {
+    const zip = writeZip('huge.zip', [{ name: 'A.000', data: Buffer.from('A') }]);
+    const dest = destDir('huge');
+    const statfs = fs.statfsSync;
+    fs.statfsSync = ((dir: fs.PathLike) => {
+      const full = statfs(dir);
+      full.bavail = 0;
+      return full;
+    }) as typeof fs.statfsSync;
+    try {
+      await assert.rejects(extractForConversion(zip, dest), ZipLimitError);
+    } finally {
+      fs.statfsSync = statfs;
+    }
+    assert.deepEqual(fs.readdirSync(dest), []);
   });
 });

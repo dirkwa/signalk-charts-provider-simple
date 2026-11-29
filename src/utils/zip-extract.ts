@@ -42,6 +42,12 @@ export const DEFAULT_MAX_TOTAL_BYTES = 100 * 1024 * 1024 * 1024;
 /** Reject archives with more entries than this. */
 export const DEFAULT_MAX_ENTRIES = 10000;
 
+/**
+ * Entries an archive to convert may hold: an ENC exchange set carries a few
+ * files per cell, and a region's bundle can hold thousands of cells.
+ */
+export const CONVERSION_MAX_ENTRIES = 1_000_000;
+
 export interface ExtractLimits {
   maxTotalBytes?: number;
   maxEntries?: number;
@@ -321,4 +327,35 @@ export async function extractZipEntries(
     written.push(entryPath);
   }
   return written;
+}
+
+/**
+ * Extract an archive of charts to convert, preserving its layout, bounded by
+ * the free space where it lands: an archive that would expand past it fails
+ * before the disk fills.
+ */
+export async function extractForConversion(
+  zipPath: string,
+  destDir: string,
+  signal?: AbortSignal
+): Promise<number> {
+  fs.mkdirSync(destDir, { recursive: true });
+  return extractZipSafely(
+    zipPath,
+    destDir,
+    {
+      maxTotalBytes: Math.min(freeBytes(destDir), DEFAULT_MAX_TOTAL_BYTES),
+      maxEntries: CONVERSION_MAX_ENTRIES
+    },
+    signal
+  );
+}
+
+function freeBytes(dir: string): number {
+  try {
+    const stats = fs.statfsSync(dir);
+    return stats.bavail * stats.bsize;
+  } catch {
+    return DEFAULT_MAX_TOTAL_BYTES;
+  }
 }
