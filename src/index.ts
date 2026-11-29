@@ -94,6 +94,7 @@ import { repairMbtilesMetadata, setMbtilesDisplayName } from './utils/mbtiles-me
 import { open as openMbtilesReader, type MBTilesReader } from './utils/mbtiles-reader.js';
 import { PMTilesReader, pmtilesBounds } from './utils/pmtiles-reader.js';
 import { writeChartPathMarker } from './utils/path-marker.js';
+import { tileJson } from './utils/tilejson.js';
 import { getBlankTileReplacement, getOverzoomedTile } from './utils/tile-overzoom.js';
 import { getRasterOverzoomedTile } from './utils/raster-overzoom.js';
 import { maskedTileCache, overzoomTileCache } from './utils/raster-tile-cache.js';
@@ -818,6 +819,25 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           }
         }
       );
+
+      // A chart as a TileJSON source for MapLibre and Mapbox GL plotters,
+      // with every layer and field of its metadata, which the chart
+      // resource leaves out (it lists layer names only).
+      router.get('/resources/charts/:identifier/tiles.json', (req: Request, res: Response) => {
+        const { identifier } = req.params as Record<string, string>;
+        const provider = chartProviders[identifier];
+        const doc = provider
+          ? tileJson(
+              provider,
+              `${req.protocol}://${req.get('host') ?? 'localhost'}${chartTilesPath}/${encodeURIComponent(identifier)}/{z}/{x}/{y}`
+            )
+          : null;
+        if (doc) {
+          res.json(doc);
+        } else {
+          res.status(404).send('Not found');
+        }
+      });
 
       // Online charts are v2-only: v1 clients expect a {z}/{x}/{y} tile
       // template in tilemapUrl, and an online chart's URL is a WMS/WMTS
