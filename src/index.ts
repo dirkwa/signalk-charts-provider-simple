@@ -175,6 +175,7 @@ import { resolveChartSet } from './utils/enc-chart-set.js';
 import { sweepLeftoverTempDirs } from './utils/temp-dirs.js';
 import {
   LocalSourceError,
+  convertibleArchiveKind,
   inspectLocalChartSource,
   isBsbChart,
   isS57Cell,
@@ -1655,8 +1656,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
    * request on every outcome. Shared by the single-request and chunked ZIP
    * routes so their error mapping can't drift apart.
    *
-   * Returns true when charts were promoted; false means the response has
-   * already been sent and the caller should stop.
+   * An archive with no `.mbtiles` but S-57 cells or BSB charts is left
+   * unanswered and its kind returned, for the caller to convert; otherwise
+   * the request has been answered and the result is null.
    */
   const extractAndPromoteZip = async (
     stagedZipPath: string,
@@ -1666,7 +1668,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     promoteTarget: string,
     basePath: string,
     res: Response
-  ): Promise<boolean> => {
+  ): Promise<'s57' | 'rnc' | null> => {
     const extractDir = path.join(quarantineDir, 'extracted');
     let extracted;
     try {
@@ -1674,7 +1676,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     } catch (err) {
       if (err instanceof ZipLimitError) {
         res.status(413).json({ success: false, error: err.message });
-        return false;
+        return null;
       }
       // Running out of disk is an expected failure at these sizes — a
       // multi-GB archive is staged *and* extracted, so it needs roughly
@@ -1686,7 +1688,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           error:
             'Not enough free disk space to extract this archive. Extraction needs about twice the archive size free while it runs.'
         });
-        return false;
+        return null;
       }
       app.error(
         `Error extracting ZIP ${archiveName}: ` + (err instanceof Error ? err.message : String(err))
@@ -1695,15 +1697,19 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         success: false,
         error: 'Could not read the ZIP archive. Is it a valid ZIP file?'
       });
-      return false;
+      return null;
     }
 
     if (extracted.files.length === 0) {
+      const kind = await convertibleArchiveKind(stagedZipPath);
+      if (kind) {
+        return kind;
+      }
       res.status(400).json({
         success: false,
-        error: 'No .mbtiles files found in the ZIP archive'
+        error: 'No charts found in the ZIP archive: no .mbtiles, S-57 (.000) or BSB (.kap) files'
       });
-      return false;
+      return null;
     }
 
     const saved = await promoteCharts(extractDir, extracted.files, promoteTarget);
@@ -1717,7 +1723,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       files: saved,
       skipped: extracted.skipped
     });
-    return true;
+    return null;
   };
 
   // Vector tiles past z22 resolve below a centimetre; nothing useful comes
@@ -3318,7 +3324,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
               }
 
               // Extract beside the archive, inside the same quarantine dir.
-              await extractAndPromoteZip(
+              const convertible = await extractAndPromoteZip(
                 stagedZipPath,
                 quarantineDir,
                 stagedZipName,
@@ -3327,6 +3333,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
                 basePath,
                 res
               );
+              if (convertible) {
+                convertStagedUpload(stagedZipPath, stagedZipName, convertible, promoteTarget, res);
+              }
             } catch (error) {
               app.error(
                 'Error completing ZIP upload: ' +
@@ -3624,7 +3633,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
               app.debug(`Final ZIP chunk for ${archiveName}, extracting`);
               try {
-                await extractAndPromoteZip(
+                const convertible = await extractAndPromoteZip(
                   stagedPath,
                   quarantineDir,
                   archiveName,
@@ -3633,6 +3642,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
                   basePath,
                   res
                 );
+                if (convertible) {
+                  convertStagedUpload(stagedPath, archiveName, convertible, uploadPath, res);
+                }
               } finally {
                 cleanupQuarantineDir(quarantineDir);
               }
@@ -4224,23 +4236,26 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     });
 
     // Move a conversion's charts from its quarantine into the chart folder,
-    // enable them, and announce them to chart plotters.
+    // enable them, and announce them to chart plotters. Returns the names
+    // they were saved under (see promoteCharts).
     const installConvertedCharts = async (
       quarantineDir: string,
       files: string[],
-      chartPath: string
-    ): Promise<void> => {
-      await promoteQuarantine(quarantineDir, files, chartPath);
-      for (const file of files) {
-        setChartEnabled(path.relative(chartPath, path.join(chartPath, file)), true);
+      chartPath: string,
+      targetDir: string = chartPath
+    ): Promise<string[]> => {
+      const saved = await promoteCharts(quarantineDir, files, targetDir);
+      for (const file of saved) {
+        setChartEnabled(path.relative(chartPath, path.join(targetDir, file)), true);
       }
       await refreshChartProviders();
-      for (const file of files) {
+      for (const file of saved) {
         const chartId = file.replace(/\.mbtiles$/, '');
         if (chartProviders[chartId]) {
           emitChartDelta(chartId, sanitizeProvider(chartProviders[chartId], 2));
         }
       }
+      return saved;
     };
 
     // Upload and local-folder conversions, by chart number, so the Convert
@@ -4268,12 +4283,186 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       res.json({ success: true, message: 'Cancellation requested' });
     });
 
+    // Convert an uploaded ZIP of S-57 cells or BSB charts into `targetDir`,
+    // answering the request once the conversion has started or been refused.
+    // `tmpDir` holds the upload and is removed when the conversion ends.
+    const convertUploadedZip = async (
+      zipPath: string,
+      tmpDir: string,
+      archiveName: string,
+      convType: 's57' | 'rnc',
+      minzoom: number,
+      maxzoom: number,
+      targetDir: string,
+      res: Response
+    ): Promise<void> => {
+      const chartPath = props.chartPath || defaultChartsPath;
+      const chartNumber = path
+        .basename(archiveName)
+        .replace(/\.zip$/i, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_');
+      // The converting state is keyed by chart number: a second conversion
+      // of one would share the first's slot.
+      if (isConversionNameInUse(chartNumber)) {
+        cleanupDir(tmpDir);
+        res.status(409).json({
+          success: false,
+          error: `${archiveName} is already being converted. Please wait for it to finish.`
+        });
+        return;
+      }
+      const budgetMax = getCpuBudget().maxConcurrentConversions;
+      if (getConversionSlotsInUse() >= budgetMax) {
+        cleanupDir(tmpDir);
+        res.status(429).json({
+          success: false,
+          error: `Too many conversions running (max ${budgetMax}). Please wait for a conversion to finish.`
+        });
+        return;
+      }
+
+      // Order matters: defer the success response until
+      // makeQuarantineDir has actually returned. A permission /
+      // disk error there used to surface AFTER the client had
+      // already been told the conversion was running, leaving
+      // the UI stuck waiting for status it would never get.
+      let quarantineDir: string;
+      try {
+        quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartNumber);
+      } catch (err) {
+        cleanupDir(tmpDir);
+        res.status(500).json({
+          success: false,
+          error: `Failed to prepare conversion workspace: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        });
+        return;
+      }
+      setConvertingState(chartNumber, true);
+      const controller = new AbortController();
+      conversionAborts.set(chartNumber, controller);
+      res.json({ success: true, chartNumber, message: 'Conversion started' });
+      const keeper = cellKeeper('upload', undefined, path.relative(chartPath, targetDir));
+
+      try {
+        if (convType === 's57') {
+          const result = await processS57Zip(
+            zipPath,
+            quarantineDir,
+            chartNumber,
+            (status, message) => {
+              app.debug(`Convert [${chartNumber}] ${status}: ${message}`);
+            },
+            {
+              minzoom,
+              maxzoom,
+              signal: controller.signal,
+              keepCells: keeper.keepCells
+            }
+          );
+
+          controller.signal.throwIfAborted();
+          conversionAborts.delete(chartNumber);
+          const [saved] = await installConvertedCharts(
+            quarantineDir,
+            [result.mbtilesFile],
+            chartPath,
+            targetDir
+          );
+          await keeper.commit(saved);
+          app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFile}`);
+        } else if (convType === 'rnc') {
+          const result = await processRncZip(
+            zipPath,
+            quarantineDir,
+            chartNumber,
+            (status, message) => {
+              app.debug(`Convert [${chartNumber}] ${status}: ${message}`);
+            },
+            { signal: controller.signal }
+          );
+
+          controller.signal.throwIfAborted();
+          conversionAborts.delete(chartNumber);
+          await installConvertedCharts(quarantineDir, result.mbtilesFiles, chartPath, targetDir);
+          app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFiles.join(', ')}`);
+        }
+      } catch (error) {
+        if (controller.signal.aborted) {
+          markCancelled(chartNumber, convType === 's57');
+          app.debug(`Convert cancelled: ${chartNumber}`);
+        } else {
+          // Installing can fail after the converter reported success.
+          const message = error instanceof Error ? error.message : String(error);
+          (convType === 's57' ? setS57Failed : setRncFailed)(chartNumber, message);
+          app.error(`Convert failed for ${chartNumber}: ${message}`);
+        }
+      } finally {
+        keeper.discard();
+        conversionAborts.delete(chartNumber);
+        setConvertingState(chartNumber, false);
+        cleanupQuarantineDir(quarantineDir);
+        cleanupDir(tmpDir);
+      }
+    };
+
+    // Two uploads in the same millisecond must not share a workspace. The
+    // name keeps the form the startup sweep of leftover workspaces matches.
+    const makeConvertUploadDir = (): string => {
+      fs.mkdirSync(app.getDataDirPath(), { recursive: true });
+      for (let n = Date.now(); ; n++) {
+        const dir = path.join(app.getDataDirPath(), `convert-upload-${String(n)}`);
+        try {
+          fs.mkdirSync(dir);
+          return dir;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
+            throw err;
+          }
+        }
+      }
+    };
+
+    // The zoom levels the Convert tab offers first (public/js/chart-convert.ts).
+    const CONVERT_TAB_MINZOOM = 4;
+    const CONVERT_TAB_MAXZOOM = 18;
+
+    // A ZIP uploaded in My Charts that holds S-57 cells or BSB charts is
+    // converted with the Convert tab's defaults. The archive leaves the
+    // upload's quarantine, which its route removes once this returns.
+    const convertStagedUpload = (
+      stagedZipPath: string,
+      archiveName: string,
+      kind: 's57' | 'rnc',
+      targetDir: string,
+      res: Response
+    ): void => {
+      const tmpDir = makeConvertUploadDir();
+      const zipPath = path.join(tmpDir, 'upload.zip');
+      try {
+        fs.renameSync(stagedZipPath, zipPath);
+      } catch (err) {
+        cleanupDir(tmpDir);
+        throw err;
+      }
+      void convertUploadedZip(
+        zipPath,
+        tmpDir,
+        archiveName,
+        kind,
+        CONVERT_TAB_MINZOOM,
+        CONVERT_TAB_MAXZOOM,
+        targetDir,
+        res
+      );
+    };
+
     readwrite.post('/convert-upload', (req: Request, res: Response) => {
       const bb = Busboy({ headers: req.headers, limits: { fileSize: 500 * 1024 * 1024 } });
       const chartPath = props.chartPath || defaultChartsPath;
 
-      const tmpDir = path.join(app.getDataDirPath(), `convert-upload-${Date.now()}`);
-      fs.mkdirSync(tmpDir, { recursive: true });
+      const tmpDir = makeConvertUploadDir();
 
       let uploadedFile: string | null = null;
       let uploadedFileName = '';
@@ -4320,109 +4509,16 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           return;
         }
 
-        const validatedFile = uploadedFile;
-        void (async () => {
-          const chartNumber = path
-            .basename(uploadedFileName, '.zip')
-            .replace(/[^a-zA-Z0-9_-]/g, '_');
-          // The converting state is keyed by chart number: a second conversion
-          // of one would share the first's slot.
-          if (isConversionNameInUse(chartNumber)) {
-            cleanupDir(tmpDir);
-            res.status(409).json({
-              success: false,
-              error: `${uploadedFileName} is already being converted. Please wait for it to finish.`
-            });
-            return;
-          }
-          const budgetMax = getCpuBudget().maxConcurrentConversions;
-          if (getConversionSlotsInUse() >= budgetMax) {
-            cleanupDir(tmpDir);
-            res.status(429).json({
-              success: false,
-              error: `Too many conversions running (max ${budgetMax}). Please wait for a conversion to finish.`
-            });
-            return;
-          }
-
-          // Order matters: defer the success response until
-          // makeQuarantineDir has actually returned. A permission /
-          // disk error there used to surface AFTER the client had
-          // already been told the conversion was running, leaving
-          // the UI stuck waiting for status it would never get.
-          let quarantineDir: string;
-          try {
-            quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartNumber);
-          } catch (err) {
-            res.status(500).json({
-              success: false,
-              error: `Failed to prepare conversion workspace: ${
-                err instanceof Error ? err.message : String(err)
-              }`
-            });
-            return;
-          }
-          setConvertingState(chartNumber, true);
-          const controller = new AbortController();
-          conversionAborts.set(chartNumber, controller);
-          res.json({ success: true, chartNumber, message: 'Conversion started' });
-          const keeper = cellKeeper('upload', undefined, '');
-
-          try {
-            if (convType === 's57') {
-              const result = await processS57Zip(
-                validatedFile,
-                quarantineDir,
-                chartNumber,
-                (status, message) => {
-                  app.debug(`Convert [${chartNumber}] ${status}: ${message}`);
-                },
-                {
-                  minzoom,
-                  maxzoom,
-                  signal: controller.signal,
-                  keepCells: keeper.keepCells
-                }
-              );
-
-              controller.signal.throwIfAborted();
-              conversionAborts.delete(chartNumber);
-              await installConvertedCharts(quarantineDir, [result.mbtilesFile], chartPath);
-              await keeper.commit();
-              app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFile}`);
-            } else if (convType === 'rnc') {
-              const result = await processRncZip(
-                validatedFile,
-                quarantineDir,
-                chartNumber,
-                (status, message) => {
-                  app.debug(`Convert [${chartNumber}] ${status}: ${message}`);
-                },
-                { signal: controller.signal }
-              );
-
-              controller.signal.throwIfAborted();
-              conversionAborts.delete(chartNumber);
-              await installConvertedCharts(quarantineDir, result.mbtilesFiles, chartPath);
-              app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFiles.join(', ')}`);
-            }
-          } catch (error) {
-            if (controller.signal.aborted) {
-              markCancelled(chartNumber, convType === 's57');
-              app.debug(`Convert cancelled: ${chartNumber}`);
-            } else {
-              app.error(
-                `Convert failed for ${chartNumber}: ${error instanceof Error ? error.message : String(error)}`
-              );
-            }
-          } finally {
-            keeper.discard();
-            conversionAborts.delete(chartNumber);
-            setConvertingState(chartNumber, false);
-            cleanupQuarantineDir(quarantineDir);
-            cleanupDir(tmpDir);
-          }
-        })();
+        void convertUploadedZip(
+          uploadedFile,
+          tmpDir,
+          uploadedFileName,
+          convType,
+          minzoom,
+          maxzoom,
+          chartPath,
+          res
+        );
       });
 
       req.pipe(bb);
@@ -4544,8 +4640,12 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             );
             controller.signal.throwIfAborted();
             conversionAborts.delete(chartNumber);
-            await installConvertedCharts(quarantineDir, [result.mbtilesFile], chartPath);
-            await keeper.commit();
+            const [saved] = await installConvertedCharts(
+              quarantineDir,
+              [result.mbtilesFile],
+              chartPath
+            );
+            await keeper.commit(saved);
             app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFile}`);
           } else {
             const result = await processRncLocal(
@@ -5670,8 +5770,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // a hard link would share the user's own file.
   interface CellKeeper {
     keepCells: S57ConversionOptions['keepCells'];
-    /** After the chart is installed; never fails the caller. */
-    commit: () => Promise<void>;
+    /** After the chart is installed, as `installedAs` when it was saved under another name; never fails the caller. */
+    commit: (installedAs?: string) => Promise<void>;
     /** When the conversion ends any other way. */
     discard: () => void;
   }
@@ -5731,25 +5831,36 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         unkept = null;
         return `Keeping ${String(staged.staged)} ENC cell(s) for other plugins once the chart is installed`;
       },
-      commit: async () => {
+      commit: async (installedAs) => {
         const pending = staged;
         const failed = unkept;
         staged = null;
         unkept = null;
+        const installed =
+          installedAs === undefined ? (failed ?? stagedFor) : path.join(folder, installedAs);
         if (pending === null) {
           if (failed !== null) {
-            await untie(failed);
+            await untie(installed);
           }
           return;
         }
+        // The chart can be moved or removed while it is being installed; its cells then stay out.
+        if (!fs.existsSync(path.join(props.chartPath || defaultChartsPath, installed))) {
+          pending.discard();
+          return;
+        }
         try {
-          const result = await pending.commit();
+          const result = await pending.commit({
+            owner: chartOwner(installed),
+            chart: installed,
+            preferredId: path.basename(installed)
+          });
           app.debug(`Kept the ENC cells in the shared ENC store as "${result.id}"`);
         } catch (err) {
           app.error(
             `Could not keep the ENC cells: ${err instanceof Error ? err.message : String(err)}`
           );
-          await untie(stagedFor);
+          await untie(installed);
         }
       },
       discard: () => {

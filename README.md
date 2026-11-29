@@ -72,7 +72,10 @@ The interface opens on **My Charts**. Beside it are **ENC Charts**, **Open Data 
    - Enable/disable, organize into folders, upload, delete, rename
    - **Upload ZIP** imports a whole archive at once: every `.mbtiles` inside it
      is extracted into the selected folder (nested folders are flattened, and
-     non-chart files in the archive are ignored). Multi-GB archives are
+     non-chart files in the archive are ignored). An archive of S-57 ENC
+     (`.000`) or BSB raster (`.kap`) charts, as hydrographic offices publish
+     them, is converted instead, with the Convert tab's default zoom levels,
+     and the chart appears in the selected folder when it is ready. Multi-GB archives are
      supported — large ones upload in chunks automatically, so a slow WiFi
      link can't run into the server's request timeout. Extraction needs
      roughly twice the archive size free on disk while it runs.

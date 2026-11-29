@@ -74,6 +74,8 @@ interface ZipUploadResponse {
   files?: string[];
   /** Non-.mbtiles entries in the archive that were ignored. */
   skipped?: number;
+  /** Set when the archive held S-57 or BSB charts, now being converted. */
+  chartNumber?: string;
 }
 
 interface RepairableChart {
@@ -444,7 +446,7 @@ function renderChartsUI(): void {
         </button>
         ${selectedFolder && selectedFolder !== '/' ? `<button class="btn btn-danger" data-needs="admin" onclick="deleteSelectedFolder()" title="Delete Selected Folder">Delete Folder</button>` : ''}
         <button class="btn btn-primary" data-needs="readwrite" onclick="triggerUpload()" title="Upload charts to ${manageEscapeAttr(selectedFolder ?? '/')}">Upload</button>
-        <button class="btn btn-secondary" data-needs="readwrite" onclick="triggerZipUpload()" title="Upload a ZIP archive to ${manageEscapeAttr(selectedFolder ?? '/')} — every .mbtiles inside is extracted into the folder">Upload ZIP</button>
+        <button class="btn btn-secondary" data-needs="readwrite" onclick="triggerZipUpload()" title="Upload a ZIP archive to ${manageEscapeAttr(selectedFolder ?? '/')}: its .mbtiles are extracted into the folder, S-57 (ENC) or BSB charts are converted into it">Upload ZIP</button>
         <button class="btn btn-icon ${viewMode === 'grid' ? 'active' : ''}" onclick="setViewMode('grid')" title="Grid View">
           <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z"/></svg>
         </button>
@@ -945,7 +947,7 @@ function renderZipUploadOverlay(file: File): boolean {
 /** Message for an archive the server accepted but found no charts in. */
 function emptyArchiveMessage(archiveName: string, skipped?: number): string {
   const detail = skipped ? ` (${skipped} other file${skipped !== 1 ? 's' : ''} skipped)` : '';
-  return `"${archiveName}" contained no .mbtiles charts${detail}.`;
+  return `"${archiveName}" contained no charts${detail}.`;
 }
 
 /** Read a JSON error out of a response body, falling back to the status. */
@@ -998,7 +1000,9 @@ function performSimpleZipUpload(formData: FormData, file: File): void {
       payload = null;
     }
 
-    if (xhr.status === 200 && payload?.files?.length) {
+    if (xhr.status === 200 && payload?.chartNumber) {
+      showConversionStartedNotification(file.name);
+    } else if (xhr.status === 200 && payload?.files?.length) {
       showZipUploadNotification(payload.files.length, file.name);
     } else if (xhr.status === 200) {
       // A 200 with no charts is not a success from the user's point of view:
@@ -1080,7 +1084,9 @@ async function performChunkedZipUpload(file: File): Promise<void> {
 
     isUploadInProgress = false;
     void loadCharts();
-    if (finalPayload?.files?.length) {
+    if (finalPayload?.chartNumber) {
+      showConversionStartedNotification(file.name);
+    } else if (finalPayload?.files?.length) {
       showZipUploadNotification(finalPayload.files.length, file.name);
     } else {
       showErrorNotification(emptyArchiveMessage(file.name, finalPayload?.skipped));
@@ -2317,6 +2323,23 @@ function showZipUploadNotification(chartCount: number, archiveName: string): voi
         <div class="notification-text">
           <div class="notification-title">Archive Extracted</div>
           <div class="notification-message">${chartCount} chart${chartCount !== 1 ? 's' : ''} extracted from ${manageEscapeHtml(archiveName)}</div>
+        </div>
+      </div>
+    </div>
+  `;
+  fadeOutNotification('zipUploadNotification', html);
+}
+
+function showConversionStartedNotification(archiveName: string): void {
+  const html = `
+    <div class="notification-toast" id="zipUploadNotification">
+      <div class="notification-content">
+        <div class="notification-icon success">
+          ${window.getIcon('checkmark')}
+        </div>
+        <div class="notification-text">
+          <div class="notification-title">Converting Charts</div>
+          <div class="notification-message">${manageEscapeHtml(archiveName)} is being converted. The chart appears here when it is ready.</div>
         </div>
       </div>
     </div>
