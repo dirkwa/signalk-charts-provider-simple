@@ -4236,24 +4236,26 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     });
 
     // Move a conversion's charts from its quarantine into the chart folder,
-    // enable them, and announce them to chart plotters.
+    // enable them, and announce them to chart plotters. Returns the names
+    // they were saved under (see promoteCharts).
     const installConvertedCharts = async (
       quarantineDir: string,
       files: string[],
       chartPath: string,
       targetDir: string = chartPath
-    ): Promise<void> => {
-      await promoteQuarantine(quarantineDir, files, targetDir);
-      for (const file of files) {
+    ): Promise<string[]> => {
+      const saved = await promoteCharts(quarantineDir, files, targetDir);
+      for (const file of saved) {
         setChartEnabled(path.relative(chartPath, path.join(targetDir, file)), true);
       }
       await refreshChartProviders();
-      for (const file of files) {
+      for (const file of saved) {
         const chartId = file.replace(/\.mbtiles$/, '');
         if (chartProviders[chartId]) {
           emitChartDelta(chartId, sanitizeProvider(chartProviders[chartId], 2));
         }
       }
+      return saved;
     };
 
     // Upload and local-folder conversions, by chart number, so the Convert
@@ -4325,6 +4327,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       try {
         quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartNumber);
       } catch (err) {
+        cleanupDir(tmpDir);
         res.status(500).json({
           success: false,
           error: `Failed to prepare conversion workspace: ${
@@ -4337,7 +4340,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       const controller = new AbortController();
       conversionAborts.set(chartNumber, controller);
       res.json({ success: true, chartNumber, message: 'Conversion started' });
-      const keeper = cellKeeper('upload', undefined, '');
+      const keeper = cellKeeper('upload', undefined, path.relative(chartPath, targetDir));
 
       try {
         if (convType === 's57') {
@@ -4358,8 +4361,13 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
           controller.signal.throwIfAborted();
           conversionAborts.delete(chartNumber);
-          await installConvertedCharts(quarantineDir, [result.mbtilesFile], chartPath, targetDir);
-          await keeper.commit();
+          const [saved] = await installConvertedCharts(
+            quarantineDir,
+            [result.mbtilesFile],
+            chartPath,
+            targetDir
+          );
+          await keeper.commit(saved);
           app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFile}`);
         } else if (convType === 'rnc') {
           const result = await processRncZip(
@@ -4395,6 +4403,23 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       }
     };
 
+    // Two uploads in the same millisecond must not share a workspace. The
+    // name keeps the form the startup sweep of leftover workspaces matches.
+    const makeConvertUploadDir = (): string => {
+      fs.mkdirSync(app.getDataDirPath(), { recursive: true });
+      for (let n = Date.now(); ; n++) {
+        const dir = path.join(app.getDataDirPath(), `convert-upload-${String(n)}`);
+        try {
+          fs.mkdirSync(dir);
+          return dir;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'EEXIST') {
+            throw err;
+          }
+        }
+      }
+    };
+
     // A ZIP uploaded in My Charts that holds S-57 cells or BSB charts is
     // converted with the Convert tab's defaults. The archive leaves the
     // upload's quarantine, which its route removes once this returns.
@@ -4405,8 +4430,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       targetDir: string,
       res: Response
     ): void => {
-      const tmpDir = path.join(app.getDataDirPath(), `convert-upload-${Date.now()}`);
-      fs.mkdirSync(tmpDir, { recursive: true });
+      const tmpDir = makeConvertUploadDir();
       const zipPath = path.join(tmpDir, 'upload.zip');
       fs.renameSync(stagedZipPath, zipPath);
       void convertUploadedZip(zipPath, tmpDir, archiveName, kind, 9, 16, targetDir, res);
@@ -4416,8 +4440,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       const bb = Busboy({ headers: req.headers, limits: { fileSize: 500 * 1024 * 1024 } });
       const chartPath = props.chartPath || defaultChartsPath;
 
-      const tmpDir = path.join(app.getDataDirPath(), `convert-upload-${Date.now()}`);
-      fs.mkdirSync(tmpDir, { recursive: true });
+      const tmpDir = makeConvertUploadDir();
 
       let uploadedFile: string | null = null;
       let uploadedFileName = '';
@@ -4595,8 +4618,12 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             );
             controller.signal.throwIfAborted();
             conversionAborts.delete(chartNumber);
-            await installConvertedCharts(quarantineDir, [result.mbtilesFile], chartPath);
-            await keeper.commit();
+            const [saved] = await installConvertedCharts(
+              quarantineDir,
+              [result.mbtilesFile],
+              chartPath
+            );
+            await keeper.commit(saved);
             app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFile}`);
           } else {
             const result = await processRncLocal(
@@ -5721,8 +5748,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // a hard link would share the user's own file.
   interface CellKeeper {
     keepCells: S57ConversionOptions['keepCells'];
-    /** After the chart is installed; never fails the caller. */
-    commit: () => Promise<void>;
+    /** After the chart is installed, under `installedAs` when it was saved under another name; never fails the caller. */
+    commit: (installedAs?: string) => Promise<void>;
     /** When the conversion ends any other way. */
     discard: () => void;
   }
@@ -5782,7 +5809,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         unkept = null;
         return `Keeping ${String(staged.staged)} ENC cell(s) for other plugins once the chart is installed`;
       },
-      commit: async () => {
+      commit: async (installedAs) => {
         const pending = staged;
         const failed = unkept;
         staged = null;
@@ -5796,6 +5823,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         try {
           const result = await pending.commit();
           app.debug(`Kept the ENC cells in the shared ENC store as "${result.id}"`);
+          const installed = installedAs === undefined ? stagedFor : path.join(folder, installedAs);
+          if (installed !== stagedFor) {
+            await moveChartCollection(stagedFor, installed);
+          }
         } catch (err) {
           app.error(
             `Could not keep the ENC cells: ${err instanceof Error ? err.message : String(err)}`
