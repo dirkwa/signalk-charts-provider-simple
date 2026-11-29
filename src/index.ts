@@ -4297,7 +4297,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       res: Response
     ): Promise<void> => {
       const chartPath = props.chartPath || defaultChartsPath;
-      const chartNumber = path.basename(archiveName, '.zip').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const chartNumber = path
+        .basename(archiveName)
+        .replace(/\.zip$/i, '')
+        .replace(/[^a-zA-Z0-9_-]/g, '_');
       // The converting state is keyed by chart number: a second conversion
       // of one would share the first's slot.
       if (isConversionNameInUse(chartNumber)) {
@@ -4390,9 +4393,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           markCancelled(chartNumber, convType === 's57');
           app.debug(`Convert cancelled: ${chartNumber}`);
         } else {
-          app.error(
-            `Convert failed for ${chartNumber}: ${error instanceof Error ? error.message : String(error)}`
-          );
+          // Installing can fail after the converter reported success.
+          const message = error instanceof Error ? error.message : String(error);
+          (convType === 's57' ? setS57Failed : setRncFailed)(chartNumber, message);
+          app.error(`Convert failed for ${chartNumber}: ${message}`);
         }
       } finally {
         keeper.discard();
@@ -4420,6 +4424,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       }
     };
 
+    // The zoom levels the Convert tab offers first (public/js/chart-convert.ts).
+    const CONVERT_TAB_MINZOOM = 4;
+    const CONVERT_TAB_MAXZOOM = 18;
+
     // A ZIP uploaded in My Charts that holds S-57 cells or BSB charts is
     // converted with the Convert tab's defaults. The archive leaves the
     // upload's quarantine, which its route removes once this returns.
@@ -4432,8 +4440,22 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     ): void => {
       const tmpDir = makeConvertUploadDir();
       const zipPath = path.join(tmpDir, 'upload.zip');
-      fs.renameSync(stagedZipPath, zipPath);
-      void convertUploadedZip(zipPath, tmpDir, archiveName, kind, 9, 16, targetDir, res);
+      try {
+        fs.renameSync(stagedZipPath, zipPath);
+      } catch (err) {
+        cleanupDir(tmpDir);
+        throw err;
+      }
+      void convertUploadedZip(
+        zipPath,
+        tmpDir,
+        archiveName,
+        kind,
+        CONVERT_TAB_MINZOOM,
+        CONVERT_TAB_MAXZOOM,
+        targetDir,
+        res
+      );
     };
 
     readwrite.post('/convert-upload', (req: Request, res: Response) => {
@@ -5748,7 +5770,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // a hard link would share the user's own file.
   interface CellKeeper {
     keepCells: S57ConversionOptions['keepCells'];
-    /** After the chart is installed, under `installedAs` when it was saved under another name; never fails the caller. */
+    /** After the chart is installed, as `installedAs` when it was saved under another name; never fails the caller. */
     commit: (installedAs?: string) => Promise<void>;
     /** When the conversion ends any other way. */
     discard: () => void;
@@ -5814,24 +5836,31 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         const failed = unkept;
         staged = null;
         unkept = null;
+        const installed =
+          installedAs === undefined ? (failed ?? stagedFor) : path.join(folder, installedAs);
         if (pending === null) {
           if (failed !== null) {
-            await untie(failed);
+            await untie(installed);
           }
           return;
         }
+        // The chart can be moved or removed while it is being installed; its cells then stay out.
+        if (!fs.existsSync(path.join(props.chartPath || defaultChartsPath, installed))) {
+          pending.discard();
+          return;
+        }
         try {
-          const result = await pending.commit();
+          const result = await pending.commit({
+            owner: chartOwner(installed),
+            chart: installed,
+            preferredId: path.basename(installed)
+          });
           app.debug(`Kept the ENC cells in the shared ENC store as "${result.id}"`);
-          const installed = installedAs === undefined ? stagedFor : path.join(folder, installedAs);
-          if (installed !== stagedFor) {
-            await moveChartCollection(stagedFor, installed);
-          }
         } catch (err) {
           app.error(
             `Could not keep the ENC cells: ${err instanceof Error ? err.message : String(err)}`
           );
-          await untie(stagedFor);
+          await untie(installed);
         }
       },
       discard: () => {

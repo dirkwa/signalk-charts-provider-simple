@@ -379,6 +379,22 @@ describe('stageCollection', () => {
     );
     await assert.rejects(staged.commit(), /already committed or discarded/);
   });
+  it("commits for the chart it is given, leaving the staged chart's collection alone", async () => {
+    const old = makeCell(path.join(sourceDir, 'old'), 'FI5AAAAA', [], 'old edition');
+    const kept = await storeCollection(request({ cells: [{ base: old }] }));
+    const a = makeCell(path.join(sourceDir, 'A'), 'FI5AAAAA', [], 'new edition');
+    const staged = await stageCollection(request({ cells: [{ base: a }] }));
+    const result = await staged.commit({
+      owner: chartOwner('Harbour-2.mbtiles'),
+      chart: 'Harbour-2.mbtiles',
+      preferredId: 'Harbour-2.mbtiles'
+    });
+    assert.notStrictEqual(result.id, kept.id);
+    assert.strictEqual(getCollection(result.id)?.chart, 'Harbour-2.mbtiles');
+    assert.strictEqual(collectionOf(chartOwner('Harbour.mbtiles')), kept.id);
+    const stored = path.join(encStoreRoot(), kept.id, 'FI5AAAAA', 'FI5AAAAA.000');
+    assert.strictEqual(fs.readFileSync(stored, 'utf8'), 'base old edition');
+  });
 });
 
 describe('storedFilePath', () => {

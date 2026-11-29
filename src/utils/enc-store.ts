@@ -686,8 +686,13 @@ export interface StagedCollection {
   staged: number;
   /** Cells left out: a name that is not a cell's, or met twice. */
   skipped: string[];
-  /** Make the collection hold the staged cells, as `storeCollection` does. The staging goes either way. */
-  commit: () => Promise<StoreResult>;
+  /**
+   * Make the collection hold the staged cells, as `storeCollection` does, for the chart the
+   * request named or the one `installed` names. The staging goes either way.
+   */
+  commit: (
+    installed?: Pick<StoreCollectionRequest, 'owner' | 'chart' | 'preferredId'>
+  ) => Promise<StoreResult>;
   /** Drop the staged cells; the collection stays as it was. */
   discard: () => void;
 }
@@ -744,12 +749,12 @@ export async function stageCollection(request: StoreCollectionRequest): Promise<
   return {
     staged: cells.length,
     skipped,
-    commit: async () => {
+    commit: async (installed) => {
       if (!open) {
         throw new Error('These staged cells were already committed or discarded');
       }
       try {
-        return await storeCollection({ ...request, cells, mode: 'link' });
+        return await storeCollection({ ...request, ...installed, cells, mode: 'link' });
       } finally {
         discard();
       }

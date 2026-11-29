@@ -185,6 +185,14 @@ describe('PUT /upload-zip-chunk with charts to convert', () => {
     assert.ok(!fs.readdirSync(dataDir).some((f) => f.startsWith('convert-upload-')));
   });
 
+  it('names the chart the same whatever the case of the .zip suffix', async () => {
+    const res = await upload('Bay.ZIP', ['BSB_ROOT/bay_1.KAP']);
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual((res.body as { chartNumber: string }).chartNumber, 'Bay');
+    await waitFor(() => getConvertingCount() === 0, 'conversion should end', 30000);
+    assert.strictEqual(getConversionProgress('Bay')?.status, 'failed');
+  });
+
   it('refuses an archive with no charts at all', async () => {
     const res = await upload('notes.zip', ['readme.txt']);
     assert.strictEqual(res.statusCode, 400);
