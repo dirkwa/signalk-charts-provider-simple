@@ -4,7 +4,7 @@
  * the Chart Catalog.
  *
  * Each added chart is a small `<catalogId>.onlinechart.json` file in the chart
- * folder, so it takes part in everything Manage Charts does with files —
+ * folder, so it takes part in everything My Charts does with files —
  * folders, enable/disable, move, delete — without special cases. The file
  * references its catalog entry by id instead of copying the service URL,
  * so a fix to the catalog reaches every boat on the next catalog refresh.

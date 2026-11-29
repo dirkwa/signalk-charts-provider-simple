@@ -1,34 +1,45 @@
 // Tab switching functionality
 
-window.openTab = function (evt: MouseEvent | null, tabName: string): void {
-  // Hide all tab contents
-  const tabcontent = document.getElementsByClassName('tab-content');
-  for (let i = 0; i < tabcontent.length; i++) {
-    tabcontent[i].classList.remove('active');
-  }
+const ADVANCED_TABS = ['catalog', 'satellite', 'download', 'convert', 'wfsData'];
+const ADVANCED_TAB_STORAGE_KEY = 'chartsProvider.advancedTab';
 
-  // Deactivate all tabs
-  const tablinks = document.getElementsByClassName('tab');
-  for (let i = 0; i < tablinks.length; i++) {
-    tablinks[i].classList.remove('active');
-  }
-
-  // Show selected tab content
-  document.getElementById(tabName)?.classList.add('active');
-
-  // Activate clicked tab button
-  if (evt && evt.currentTarget) {
-    (evt.currentTarget as HTMLElement).classList.add('active');
-  } else {
-    // Programmatic call: match by data-tab on the existing tablinks
-    // collection. data-tab is set in index.html on each .tab button.
-    for (const tab of Array.from(tablinks)) {
-      if ((tab as HTMLElement).dataset['tab'] === tabName) {
-        tab.classList.add('active');
-        break;
-      }
+function lastAdvancedTab(): string {
+  try {
+    const saved = localStorage.getItem(ADVANCED_TAB_STORAGE_KEY);
+    if (saved !== null && ADVANCED_TABS.includes(saved)) {
+      return saved;
     }
+  } catch {
+    // Unavailable storage: open the first advanced tab.
   }
+  return ADVANCED_TABS[0];
+}
+
+function rememberAdvancedTab(tabName: string): void {
+  try {
+    localStorage.setItem(ADVANCED_TAB_STORAGE_KEY, tabName);
+  } catch {
+    // Remembering the tab is a convenience; private windows may refuse it.
+  }
+}
+
+window.openTab = function (_evt: MouseEvent | null, requested: string): void {
+  const tabName = requested === 'advanced' ? lastAdvancedTab() : requested;
+  const inAdvanced = ADVANCED_TABS.includes(tabName);
+  if (inAdvanced) {
+    rememberAdvancedTab(tabName);
+  }
+
+  for (const content of Array.from(document.getElementsByClassName('tab-content'))) {
+    content.classList.toggle('active', content.id === tabName);
+  }
+  // Matched by data-tab rather than the clicked button, so links that open
+  // an advanced tab from elsewhere light up both Advanced and its sub-tab.
+  for (const tab of Array.from(document.getElementsByClassName('tab'))) {
+    const name = (tab as HTMLElement).dataset['tab'];
+    tab.classList.toggle('active', name === tabName || (inAdvanced && name === 'advanced'));
+  }
+  document.getElementById('advancedTabs')?.classList.toggle('open', inAdvanced);
 
   // Trigger logic specific to the activated tab. Optional chaining on
   // every handler so a script that fails to load (network or order)

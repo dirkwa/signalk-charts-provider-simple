@@ -1,9 +1,9 @@
 import { test, expect, type Page } from '@playwright/test';
-import { setMockState } from './helpers.js';
+import { setMockState, openAdvancedTab } from './helpers.js';
 import { PAGE_PATH } from './page-path.js';
 
 async function openWfsTab(page: Page): Promise<void> {
-  await page.locator('#wfsDataTabBtn').click();
+  await openAdvancedTab(page, 'wfsData');
 }
 
 /** The changes the page asks of the server, as method, path and body. */

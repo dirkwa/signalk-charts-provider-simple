@@ -179,6 +179,27 @@ h3 {
     }
 }
 
+/* Advanced: a second, lighter row of tabs, shown while one of them is open */
+.subtab-container {
+    display: none;
+    background: var(--md-sys-color-surface);
+    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+    margin-top: calc(-1 * var(--md-sys-spacing-4));
+}
+
+.subtab-container.open {
+    display: flex;
+}
+
+.subtab {
+    min-height: 40px;
+    font-size: var(--md-sys-typescale-label-medium-size, 0.85rem);
+}
+
+.subtab.active {
+    background: transparent;
+}
+
 .tab-content {
     display: none;
     animation: fadeIn 0.3s ease;
@@ -535,7 +556,7 @@ tbody tr:last-child td {
     text-decoration: underline;
 }
 
-/* Manage Charts Styles */
+/* My Charts Styles */
 .chart-list {
     display: grid;
     gap: 16px;

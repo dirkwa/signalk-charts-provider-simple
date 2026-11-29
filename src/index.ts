@@ -3757,7 +3757,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     });
 
     // Add an online chart from the catalog: write its .onlinechart.json into
-    // the chosen folder, where Manage Charts and chart serving pick it up.
+    // the chosen folder, where My Charts and chart serving pick it up.
     readwrite.post('/online-charts', (req: Request, res: Response) => {
       const body = parseBody(AddOnlineChartBody, req, res);
       if (!body) {
@@ -5054,7 +5054,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       cacheSizes.delete(id);
       // The produced .mbtiles (if any) is intentionally left in the chart
       // library — deleting the catalog definition is non-destructive. The user
-      // can remove the chart itself from the Manage Charts tab.
+      // can remove the chart itself from the My Charts tab.
       res.json({ success: true });
     });
 

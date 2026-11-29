@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { setMockState } from './helpers.js';
+import { setMockState, openAdvancedTab } from './helpers.js';
 import { PAGE_PATH } from './page-path.js';
 
 async function openOnlineTab(page: Page): Promise<void> {
@@ -7,7 +7,7 @@ async function openOnlineTab(page: Page): Promise<void> {
 }
 
 async function openSatelliteTab(page: Page): Promise<void> {
-  await page.locator('#satelliteTabBtn').click();
+  await openAdvancedTab(page, 'satellite');
 }
 
 test.describe('Online Charts tab', () => {

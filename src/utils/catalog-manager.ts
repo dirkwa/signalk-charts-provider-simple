@@ -684,7 +684,7 @@ export function getInstalledCatalogCharts(): CatalogInstallsMap {
 /**
  * Record the on-disk filename produced by a successful conversion.
  * Lets the delete flow find this install record by the filename the
- * user actually sees in Manage Charts (which can differ from the
+ * user actually sees in My Charts (which can differ from the
  * chartNumber when the converter renamed by catalog title).
  */
 export function setInstallFilename(chartNumber: string, filename: string): void {

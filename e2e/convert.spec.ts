@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test';
-import { setMockState } from './helpers.js';
+import { setMockState, openAdvancedTab } from './helpers.js';
 import { PAGE_PATH } from './page-path.js';
 
 test.describe('convert charts already on the server', () => {
   test.beforeEach(async ({ page }) => {
     await page.goto(PAGE_PATH);
     await setMockState(page, {});
-    await page.getByRole('button', { name: /^Convert$/i }).click();
+    await openAdvancedTab(page, 'convert');
   });
 
   test('says which toolchain converts charts', async ({ page }) => {

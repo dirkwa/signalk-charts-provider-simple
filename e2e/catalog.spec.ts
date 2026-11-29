@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test';
-import { setMockState, patchMockState } from './helpers.js';
+import { setMockState, patchMockState, openAdvancedTab } from './helpers.js';
 import { PAGE_PATH } from './page-path.js';
 
 test.describe('Chart Catalog tab', () => {
   test('shows "No catalogs in this category" on an empty registry', async ({ page }) => {
     await page.goto(PAGE_PATH);
     await setMockState(page, { registry: [] });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('#catalogList')).toContainText(/No catalogs/i);
   });
 
@@ -30,7 +30,7 @@ test.describe('Chart Catalog tab', () => {
         }
       ]
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
 
     await expect(page.locator('#catalogList')).toContainText('New Zealand Raster Charts');
     await expect(page.locator('#catalogList')).toContainText('NOAA MBTiles');
@@ -74,7 +74,7 @@ test.describe('Chart Catalog tab', () => {
         }
       }
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
 
     await expect(page.locator('.catalog-card-title')).toHaveText(['NOAA MBTiles']);
     await expect(
@@ -101,7 +101,7 @@ test.describe('Chart Catalog tab', () => {
         }
       ]
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
 
     await expect(page.locator('.catalog-card-title')).toHaveText(['New Inland ENC']);
   });
@@ -120,7 +120,7 @@ test.describe('Chart Catalog tab', () => {
         }
       ]
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
 
     const list = page.locator('#catalogList');
     await expect(page.locator('.catalog-card')).toHaveCount(0);
@@ -171,7 +171,7 @@ test.describe('Chart Catalog tab', () => {
       }
     });
 
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     // Expand the catalog so the chart row + conversion pill render.
     await page.getByText('NZ RNC').click();
 
@@ -239,7 +239,7 @@ test.describe('Chart Catalog tab', () => {
       downloadFailStatus: 500
     });
 
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
 
     const row = page.locator('.catalog-update-row[data-chart-number="1"]');
     await expect(row).toContainText('Boston Harbor');
@@ -294,7 +294,7 @@ test.describe('Chart Catalog tab', () => {
       converting: { '1': true }
     });
 
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
 
     const row = page.locator('.catalog-update-row[data-chart-number="1"]');
     await expect(row).toBeVisible();
@@ -312,7 +312,7 @@ test.describe('Chart Catalog tab', () => {
   test('shows a Refresh button in the catalog toolbar', async ({ page }) => {
     await page.goto(PAGE_PATH);
     await setMockState(page, { registry: [] });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('[data-catalog-refresh]')).toBeVisible();
   });
 
@@ -331,7 +331,7 @@ test.describe('Chart Catalog tab', () => {
           "Could not reach the chart catalog. Check this device's internet connection, then click Refresh."
       }
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('.catalog-error')).toContainText(/internet connection/i);
   });
 
@@ -348,7 +348,7 @@ test.describe('Chart Catalog tab', () => {
           'The chart catalog uses a newer format than this version of the plugin. Update the plugin to see it.'
       }
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('.catalog-error')).toContainText(/Update the plugin/i);
   });
 
@@ -374,7 +374,7 @@ test.describe('Chart Catalog tab', () => {
           "Could not reach the chart catalog. Check this device's internet connection, then click Refresh."
       }
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('.catalog-card')).toHaveCount(1);
 
     await page.locator('[data-catalog-refresh]').click();
@@ -398,7 +398,7 @@ test.describe('Chart Catalog tab', () => {
         }
       ]
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('.catalog-card')).toHaveCount(1);
 
     // Make the refresh request to OUR endpoint fail at the transport level.
@@ -440,7 +440,7 @@ test.describe('Chart Catalog tab', () => {
         message: null
       }
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     // Empty + error first.
     await expect(page.locator('.catalog-error')).toBeVisible();
 
@@ -453,7 +453,7 @@ test.describe('Chart Catalog tab', () => {
   test('credits chartcatalogs with its issue tracker', async ({ page }) => {
     await page.goto(PAGE_PATH);
     await setMockState(page, { registry: [] });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     const note = page.locator('#catalogSourceNote');
     await expect(
       note.locator('a[href="https://github.com/chartcatalogs/catalogs/issues"]')
@@ -472,7 +472,7 @@ test.describe('Chart Catalog tab', () => {
         online: { homepage: 'https://example.org', issues: 'javascript:alert(1)' }
       }
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     const note = page.locator('#catalogSourceNote');
     await expect(note.locator('a[href="https://example.org/cc-issues"]')).toBeVisible();
     await expect(note.locator('a[href^="javascript:"]')).toHaveCount(0);
@@ -499,7 +499,7 @@ test.describe('Chart Catalog tab', () => {
           'The chart catalog uses a newer format than this version of the plugin. Update the plugin to see it.'
       }
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('.catalog-card')).toHaveCount(1);
     const banner = page.locator('#catalogRegistryBanner .catalog-banner-warning');
     await expect(banner).toContainText(/Update the plugin/i);
@@ -532,7 +532,7 @@ test.describe('Chart Catalog tab', () => {
       registry: [entry('A.xml', 'Alpha Charts'), entry('B.xml', 'Beta Charts')],
       catalogs: { 'A.xml': catalog('A.xml'), 'B.xml': catalog('B.xml') }
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await page.getByText('Alpha Charts').click();
     await page.getByText('Beta Charts').click();
 
@@ -592,7 +592,7 @@ test.describe('Chart Catalog tab', () => {
       ],
       position: { latitude: 24.55, longitude: -81.8 }
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     const cards = page.locator('.catalog-card');
     await expect(cards).toHaveCount(3);
     await expect(page.locator('.online-chart-row')).toHaveCount(0);
@@ -635,7 +635,7 @@ test.describe('Chart Catalog tab', () => {
   test('points to the Online Charts tab', async ({ page }) => {
     await page.goto(PAGE_PATH);
     await setMockState(page, { registry: [] });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await page.locator('#catalogSourceNote').getByRole('link', { name: 'Online Charts' }).click();
     await expect(page.locator('#onlineCharts')).toHaveClass(/active/);
     await expect(page.locator('#onlineChartsTabBtn')).toHaveClass(/active/);
@@ -658,7 +658,7 @@ test.describe('Chart Catalog tab', () => {
         }
       ]
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('.catalog-card')).toHaveCount(1);
   });
 
@@ -676,7 +676,7 @@ test.describe('Chart Catalog tab', () => {
         }
       ]
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('[data-filter-group="nearMe"]')).toBeDisabled();
   });
   test('a saved Near me without a position hides nothing', async ({ page }) => {
@@ -696,7 +696,7 @@ test.describe('Chart Catalog tab', () => {
         }
       ]
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('.catalog-card')).toHaveCount(1);
     await expect(page.locator('[data-filter-group="nearMe"]')).toContainText('no position yet');
   });
@@ -720,7 +720,7 @@ test.describe('Chart Catalog tab', () => {
       }
     ];
     await setMockState(page, { registry });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('.catalog-card')).toHaveCount(1);
   });
 
@@ -743,7 +743,7 @@ test.describe('Chart Catalog tab', () => {
         }
       ]
     });
-    await page.getByRole('button', { name: /Chart Catalog/i }).click();
+    await openAdvancedTab(page, 'catalog');
     await expect(page.locator('#catalogList')).toContainText('No charts match');
     await expect(
       page.locator('[data-filter-group="categories"][data-filter-value="depth"]')

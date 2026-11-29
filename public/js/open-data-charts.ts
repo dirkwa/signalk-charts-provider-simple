@@ -1022,7 +1022,7 @@ function odcWireHandlers(output: HTMLElement): void {
         }
         break;
       case 'delete':
-        if (set && confirm(`Delete the chart set “${set.name}”? Its chart stays in Manage Charts.`)) {
+        if (set && confirm(`Delete the chart set “${set.name}”? Its chart stays in My Charts.`)) {
           void odcRequest(`${ODC_API}/sets/${encodeURIComponent(set.id)}`, { method: 'DELETE' })
             .catch((error: unknown) => {
               alert(error instanceof Error ? error.message : String(error));

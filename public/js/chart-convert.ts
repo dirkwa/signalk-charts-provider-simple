@@ -491,7 +491,7 @@ async function pollConvertJobs(): Promise<void> {
         // Conversion finished (progress tracking was cleaned up on success)
         job.status = 'completed';
         job.message = 'Conversion complete!';
-        // Trigger Manage Charts refresh so the new chart appears
+        // Trigger My Charts refresh so the new chart appears
         window.handleManageTabActive?.();
       }
     }

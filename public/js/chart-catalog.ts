@@ -162,7 +162,7 @@ let catalogDownloadPollInterval: ReturnType<typeof setInterval> | null = null;
 let catalogConversionPollInterval: ReturnType<typeof setInterval> | null = null;
 let catalogUpdateBadgeInterval: ReturnType<typeof setInterval> | null = null;
 
-// Cross-tab notification: Manage Charts dispatches `charts-changed` after
+// Cross-tab notification: My Charts dispatches `charts-changed` after
 // any operation that moves the on-disk chart inventory (delete, move,
 // rename). Drop our cached chart data and re-fetch the registry so the
 // "Installed" badges reflect server state without a hard browser reload.
@@ -682,13 +682,16 @@ async function refreshUpdateBadge(): Promise<void> {
     }
     catalogUpdates = (await response.json()) as CatalogUpdate[];
 
-    const badge = document.getElementById('catalogBadge');
-    if (badge) {
-      if (catalogUpdates.length > 0) {
-        badge.textContent = String(catalogUpdates.length);
-        badge.style.display = 'inline-flex';
-      } else {
-        badge.style.display = 'none';
+    // Advanced carries the count too: the Chart Catalog tab is hidden under it.
+    for (const id of ['catalogBadge', 'advancedBadge']) {
+      const badge = document.getElementById(id);
+      if (badge) {
+        if (catalogUpdates.length > 0) {
+          badge.textContent = String(catalogUpdates.length);
+          badge.style.display = 'inline-flex';
+        } else {
+          badge.style.display = 'none';
+        }
       }
     }
 
