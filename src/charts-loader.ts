@@ -405,6 +405,24 @@ async function parseTilemapResource(tilemapResource: string): Promise<Partial<Ch
   };
 }
 
+/** `vector_layers` of a metadata.json: top level (mb-util) or inside its `json` string (tippecanoe). */
+function metadataVectorLayers(metadata: Record<string, unknown>): VectorLayer[] | undefined {
+  let layers: unknown = metadata.vector_layers;
+  if (layers === undefined && typeof metadata.json === 'string') {
+    try {
+      layers = (JSON.parse(metadata.json) as { vector_layers?: unknown }).vector_layers;
+    } catch {
+      return undefined;
+    }
+  }
+  return Array.isArray(layers)
+    ? layers.filter(
+        (l): l is VectorLayer =>
+          l !== null && typeof l === 'object' && typeof (l as { id?: unknown }).id === 'string'
+      )
+    : undefined;
+}
+
 async function parseMetadataJson(metadataJsonPath: string): Promise<Partial<ChartProvider>> {
   const txt = await fs.readFile(metadataJsonPath, { encoding: 'utf8' });
   const metadata = JSON.parse(txt) as Record<string, unknown>;
@@ -419,8 +437,10 @@ async function parseMetadataJson(metadataJsonPath: string): Promise<Partial<Char
     }
   }
 
+  const vectorLayers = metadataVectorLayers(metadata);
   return {
     _flipY: false,
+    ...(vectorLayers ? { _vectorLayers: vectorLayers } : {}),
     name: (metadata.name as string | undefined) ?? (metadata.id as string | undefined) ?? '',
     description: (metadata.description as string | undefined) ?? '',
     bounds: parseBounds(metadata.bounds),

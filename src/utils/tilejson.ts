@@ -15,6 +15,12 @@ export interface TileJson {
   vector_layers?: VectorLayer[];
 }
 
+/** TileJSON bounds must not wrap the antimeridian: a box across it spans every longitude. */
+function tileJsonBounds(bounds: number[]): number[] {
+  const [west, south, east, north] = bounds;
+  return west > east ? [-180, south, 180, north] : bounds;
+}
+
 /**
  * The TileJSON of a chart served from a local file, with `tileUrl` as its
  * tile template; null for an online chart, whose tiles a plotter fetches
@@ -26,7 +32,7 @@ export function tileJson(provider: ChartProvider, tileUrl: string): TileJson | n
   }
   const metadata = provider._mbtilesHandle?.getInfo() ?? provider._pmtilesHandle?.metadata;
   const attribution = metadata?.attribution;
-  const vectorLayers = metadata?.vector_layers;
+  const vectorLayers = metadata?.vector_layers ?? provider._vectorLayers;
   return {
     tilejson: '3.0.0',
     name: provider.name,
@@ -37,7 +43,7 @@ export function tileJson(provider: ChartProvider, tileUrl: string): TileJson | n
     scheme: 'xyz',
     ...(provider.minzoom !== undefined ? { minzoom: provider.minzoom } : {}),
     ...(provider.maxzoom !== undefined ? { maxzoom: provider.maxzoom } : {}),
-    ...(provider.bounds ? { bounds: provider.bounds } : {}),
+    ...(provider.bounds ? { bounds: tileJsonBounds(provider.bounds) } : {}),
     ...(Array.isArray(vectorLayers) && vectorLayers.length > 0
       ? { vector_layers: vectorLayers }
       : {})

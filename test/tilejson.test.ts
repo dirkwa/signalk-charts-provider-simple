@@ -52,6 +52,24 @@ describe('tileJson', () => {
       minzoom: '1',
       maxzoom: '5'
     });
+    writeChart(dir, 'pacific', {
+      name: 'Across the antimeridian',
+      format: 'png',
+      bounds: '170,-20,-170,-10',
+      minzoom: '1',
+      maxzoom: '5'
+    });
+    const tiles = path.join(dir, 'tiles');
+    fs.mkdirSync(tiles);
+    fs.writeFileSync(
+      path.join(tiles, 'metadata.json'),
+      JSON.stringify({
+        name: 'Tile folder',
+        format: 'pbf',
+        bounds: '0,0,1,1',
+        json: JSON.stringify({ vector_layers: LAYERS })
+      })
+    );
     charts = await findCharts(dir);
   });
 
@@ -83,6 +101,14 @@ describe('tileJson', () => {
     const doc = tileJson(charts.raster, TILE_URL);
     assert.ok(doc);
     assert.strictEqual('vector_layers' in doc, false);
+  });
+
+  it('gives a tile folder the layers of its metadata.json', () => {
+    assert.deepStrictEqual(tileJson(charts.tiles, TILE_URL)?.vector_layers, LAYERS);
+  });
+
+  it('spans every longitude for a chart across the antimeridian', () => {
+    assert.deepStrictEqual(tileJson(charts.pacific, TILE_URL)?.bounds, [-180, -20, 180, -10]);
   });
 
   it('has none for an online chart, whose tiles come from its own provider', () => {

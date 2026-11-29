@@ -825,7 +825,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // resource leaves out (it lists layer names only).
       router.get('/resources/charts/:identifier/tiles.json', (req: Request, res: Response) => {
         const { identifier } = req.params as Record<string, string>;
-        const provider = chartProviders[identifier];
+        const provider = Object.hasOwn(chartProviders, identifier)
+          ? chartProviders[identifier]
+          : undefined;
         const doc = provider
           ? tileJson(
               provider,
@@ -6768,6 +6770,7 @@ const sanitizeProvider = (provider: ChartProvider, version: 1 | 2 = 1): Sanitize
     _mask,
     _areaDownload,
     _areaDownloadLimits,
+    _vectorLayers,
     _openDataSet,
     _revision,
     v1: _v1,
