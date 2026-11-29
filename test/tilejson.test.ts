@@ -65,6 +65,7 @@ describe('tileJson', () => {
       path.join(tiles, 'metadata.json'),
       JSON.stringify({
         name: 'Tile folder',
+        attribution: '(c) Tile folder makers',
         format: 'pbf',
         bounds: '0,0,1,1',
         json: JSON.stringify({ vector_layers: LAYERS })
@@ -103,8 +104,10 @@ describe('tileJson', () => {
     assert.strictEqual('vector_layers' in doc, false);
   });
 
-  it('gives a tile folder the layers of its metadata.json', () => {
-    assert.deepStrictEqual(tileJson(charts.tiles, TILE_URL)?.vector_layers, LAYERS);
+  it('gives a tile folder the layers and attribution of its metadata.json', () => {
+    const doc = tileJson(charts.tiles, TILE_URL);
+    assert.deepStrictEqual(doc?.vector_layers, LAYERS);
+    assert.strictEqual(doc.attribution, '(c) Tile folder makers');
   });
 
   it('spans every longitude for a chart across the antimeridian', () => {

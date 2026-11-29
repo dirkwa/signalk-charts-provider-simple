@@ -31,7 +31,7 @@ export function tileJson(provider: ChartProvider, tileUrl: string): TileJson | n
     return null;
   }
   const metadata = provider._mbtilesHandle?.getInfo() ?? provider._pmtilesHandle?.metadata;
-  const attribution = metadata?.attribution;
+  const attribution = metadata?.attribution ?? provider._attribution;
   const vectorLayers = metadata?.vector_layers ?? provider._vectorLayers;
   return {
     tilejson: '3.0.0',

@@ -441,6 +441,9 @@ async function parseMetadataJson(metadataJsonPath: string): Promise<Partial<Char
   return {
     _flipY: false,
     ...(vectorLayers ? { _vectorLayers: vectorLayers } : {}),
+    ...(typeof metadata.attribution === 'string' && metadata.attribution
+      ? { _attribution: metadata.attribution }
+      : {}),
     name: (metadata.name as string | undefined) ?? (metadata.id as string | undefined) ?? '',
     description: (metadata.description as string | undefined) ?? '',
     bounds: parseBounds(metadata.bounds),

@@ -6771,6 +6771,7 @@ const sanitizeProvider = (provider: ChartProvider, version: 1 | 2 = 1): Sanitize
     _areaDownload,
     _areaDownloadLimits,
     _vectorLayers,
+    _attribution,
     _openDataSet,
     _revision,
     v1: _v1,

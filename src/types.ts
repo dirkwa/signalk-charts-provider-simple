@@ -104,6 +104,8 @@ export interface ChartProvider {
   _areaDownloadLimits?: AreaDownloadLimits;
   /** A directory chart's layers from its metadata.json; archives keep theirs in their handle. */
   _vectorLayers?: VectorLayer[];
+  /** A directory chart's attribution from its metadata.json; archives keep theirs in their handle. */
+  _attribution?: string;
 
   v1: ChartV1Data;
   v2: ChartV2Data;
