@@ -1245,6 +1245,8 @@ describe('WfsCache', () => {
   });
 });
 
+const REAL_CLOCK_MAX_AGE_MS = 60 * 60 * 1000;
+
 describe('WfsProxy', () => {
   let dir: string;
   let upstream: ReturnType<typeof upstreamServer>;
@@ -1274,7 +1276,9 @@ describe('WfsProxy', () => {
     const proxy = new WfsProxy({
       cache,
       sources: () => urls().map((url) => (opts.byBox === false ? { url } : { url, byBox: BY_BOX })),
-      maxAgeMs: () => 1000,
+      // Areas age by the clock given; on the real clock a slow runner would
+      // see them go stale in the middle of a test.
+      maxAgeMs: () => (opts.now === undefined ? REAL_CLOCK_MAX_AGE_MS : 1000),
       mayRefresh: opts.mayRefresh ?? (() => true),
       now: opts.now
     });
