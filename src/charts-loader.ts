@@ -329,7 +329,10 @@ async function directoryToMapInfo(file: string, identifier: string): Promise<Cha
 
   try {
     await fs.stat(tilemapResource);
-    info = await parseTilemapResource(tilemapResource);
+    info = {
+      ...(await parseTilemapResource(tilemapResource)),
+      ...(await readMetadataJsonExtras(metadataJson))
+    };
   } catch {
     try {
       await fs.stat(metadataJson);
@@ -405,6 +408,49 @@ async function parseTilemapResource(tilemapResource: string): Promise<Partial<Ch
   };
 }
 
+/** `vector_layers` of a metadata.json: top level (mb-util) or inside its `json` string (tippecanoe). */
+function metadataVectorLayers(metadata: Record<string, unknown>): VectorLayer[] | undefined {
+  let layers: unknown = metadata.vector_layers;
+  if (layers === undefined && typeof metadata.json === 'string') {
+    try {
+      layers = (JSON.parse(metadata.json) as { vector_layers?: unknown }).vector_layers;
+    } catch {
+      return undefined;
+    }
+  }
+  return Array.isArray(layers)
+    ? layers.filter(
+        (l): l is VectorLayer =>
+          l !== null && typeof l === 'object' && typeof (l as { id?: unknown }).id === 'string'
+      )
+    : undefined;
+}
+
+/** What a TileJSON needs from a metadata.json that the chart resource does not keep. */
+function metadataJsonExtras(
+  metadata: Record<string, unknown>
+): Pick<ChartProvider, '_vectorLayers' | '_attribution'> {
+  const vectorLayers = metadataVectorLayers(metadata);
+  return {
+    ...(vectorLayers ? { _vectorLayers: vectorLayers } : {}),
+    ...(typeof metadata.attribution === 'string' && metadata.attribution
+      ? { _attribution: metadata.attribution }
+      : {})
+  };
+}
+
+/** The metadata.json beside a tilemapresource.xml, which describes the tiles only. */
+async function readMetadataJsonExtras(
+  metadataJsonPath: string
+): Promise<Pick<ChartProvider, '_vectorLayers' | '_attribution'>> {
+  try {
+    const txt = await fs.readFile(metadataJsonPath, { encoding: 'utf8' });
+    return metadataJsonExtras(JSON.parse(txt) as Record<string, unknown>);
+  } catch {
+    return {};
+  }
+}
+
 async function parseMetadataJson(metadataJsonPath: string): Promise<Partial<ChartProvider>> {
   const txt = await fs.readFile(metadataJsonPath, { encoding: 'utf8' });
   const metadata = JSON.parse(txt) as Record<string, unknown>;
@@ -421,6 +467,7 @@ async function parseMetadataJson(metadataJsonPath: string): Promise<Partial<Char
 
   return {
     _flipY: false,
+    ...metadataJsonExtras(metadata),
     name: (metadata.name as string | undefined) ?? (metadata.id as string | undefined) ?? '',
     description: (metadata.description as string | undefined) ?? '',
     bounds: parseBounds(metadata.bounds),

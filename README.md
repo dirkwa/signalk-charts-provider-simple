@@ -163,6 +163,10 @@ The proxy listens on this machine alone (127.0.0.1), on a path only this server'
 
 The WFS Data tab shows what is kept from each server, how much of it is due for download, and its size; an administrator can delete what one server keeps, or everything, without stopping Signal K. **Space for kept WFS data** in the plugin config limits the store; above it the areas read longest ago go first. The settings, how it answers, the routes and the in-process API are in [`docs/wfs-proxy.md`](docs/wfs-proxy.md).
 
+### TileJSON for MapLibre and Mapbox GL plotters
+
+Every chart served from a file is also a TileJSON 3.0.0 source at `/signalk/v1/api/resources/charts/<id>/tiles.json`, under the same access rules as its tiles. A MapLibre or Mapbox GL plotter points a source's `url` at it and gets the tile template, bounds, zooms, attribution and, for a vector chart, every layer with its fields (`vector_layers`), which the chart resource leaves out. The style is the plotter's own; for the layers and attributes of an S-57 chart, Open Data Charts' [tile schema](https://github.com/dirkwa/open-data-charts/blob/main/docs/tile-schema.md) describes the encoding both its charts and the ENCs converted here use.
+
 ### Supported Formats
 
 | Format | Source | Conversion | Output |
