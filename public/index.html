@@ -24,39 +24,7 @@
                     <path d="M19.5 3.5L18 2l-1.5 1.5L15 2l-1.5 1.5L12 2l-1.5 1.5L9 2 7.5 3.5 6 2v14H3v3c0 1.66 1.34 3 3 3h12c1.66 0 3-1.34 3-3V2l-1.5 1.5zM19 19c0 .55-.45 1-1 1s-1-.45-1-1v-3H8V5h11v14z"/>
                     <path d="M9 7h6v2H9zm7 0h2v2h-2zm-7 3h6v2H9zm7 0h2v2h-2z"/>
                 </svg>
-                Manage Charts
-            </button>
-            <button class="tab" data-tab="download" onclick="openTab(event, 'download')">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
-                    <path d="M19 12v7H5v-7H3v7c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-7h-2z"/>
-                    <path d="M13 12.67l2.59-2.58L17 11.5l-5 5-5-5 1.41-1.41L11 12.67V3h2v9.67z"/>
-                </svg>
-                Download from URL
-            </button>
-            <button class="tab" data-tab="convert" onclick="openTab(event, 'convert')">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
-                    <path d="M19 8l-4 4h3c0 3.31-2.69 6-6 6-1.01 0-1.97-.25-2.8-.7l-1.46 1.46C8.97 19.54 10.43 20 12 20c4.42 0 8-3.58 8-8h3l-4-4zM6 12c0-3.31 2.69-6 6-6 1.01 0 1.97.25 2.8.7l1.46-1.46C15.03 4.46 13.57 4 12 4c-4.42 0-8 3.58-8 8H1l4 4 4-4H6z"/>
-                </svg>
-                Convert
-            </button>
-            <button class="tab" data-tab="catalog" onclick="openTab(event, 'catalog')" id="catalogTabBtn">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
-                    <path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/>
-                </svg>
-                Chart Catalog
-                <span id="catalogBadge" class="catalog-tab-badge" style="display: none;"></span>
-            </button>
-            <button class="tab" data-tab="onlineCharts" onclick="openTab(event, 'onlineCharts')" id="onlineChartsTabBtn">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
-                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/>
-                </svg>
-                Online Charts
-            </button>
-            <button class="tab" data-tab="satellite" onclick="openTab(event, 'satellite')" id="satelliteTabBtn">
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
-                    <path d="M15.44.59l-3.18 3.18c-.78.78-.78 2.05 0 2.83l1.24 1.24-.71.71-1.24-1.24c-.78-.78-2.05-.78-2.83 0L7.3 8.72c-.78.78-.78 2.05 0 2.83l1.24 1.24-.71.71-1.24-1.24c-.78-.78-2.05-.78-2.83 0L.59 15.44c-.78.78-.78 2.05 0 2.83l3.54 3.54c.78.78 2.05.78 2.83 0l3.18-3.18c.78-.78.78-2.05 0-2.83l-1.24-1.24.71-.71 1.24 1.24c.78.78 2.05.78 2.83 0l1.41-1.41c.78-.78.78-2.05 0-2.83L13.85 9.6l.71-.71 1.24 1.24c.78.78 2.05.78 2.83 0l3.18-3.18c.78-.78.78-2.05 0-2.83L18.27.59c-.78-.78-2.05-.78-2.83 0zM6.25 19.54L4.46 17.75l2.12-2.12 1.79 1.79-2.12 2.12zm6.36-6.36l-1.79-1.79 1.41-1.41 1.79 1.79-1.41 1.41zm4.95-4.95l-1.79-1.79 2.12-2.12 1.79 1.79-2.12 2.12zM16 21v2c3.87 0 7-3.13 7-7h-2c0 2.76-2.24 5-5 5zm0-4v2c1.66 0 3-1.34 3-3h-2c0 .55-.45 1-1 1z"/>
-                </svg>
-                Satellite
+                My Charts
             </button>
             <button class="tab" data-tab="customCatalogs" onclick="openTab(event, 'customCatalogs')" id="customCatalogsTabBtn">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
@@ -70,7 +38,49 @@
                 </svg>
                 Open Data Charts
             </button>
-            <button class="tab" data-tab="wfsData" onclick="openTab(event, 'wfsData')" id="wfsDataTabBtn">
+            <button class="tab" data-tab="onlineCharts" onclick="openTab(event, 'onlineCharts')" id="onlineChartsTabBtn">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
+                    <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 17.93c-3.95-.49-7-3.85-7-7.93 0-.62.08-1.21.21-1.79L9 15v1c0 1.1.9 2 2 2v1.93zm6.9-2.54c-.26-.81-1-1.39-1.9-1.39h-1v-3c0-.55-.45-1-1-1H8v-2h2c.55 0 1-.45 1-1V7h2c1.1 0 2-.9 2-2v-.41c2.93 1.19 5 4.06 5 7.41 0 2.08-.8 3.97-2.1 5.39z"/>
+                </svg>
+                Online Charts
+            </button>
+            <button class="tab" data-tab="advanced" onclick="openTab(event, 'advanced')" id="advancedTabBtn" aria-expanded="false" aria-controls="advancedTabs">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
+                    <path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/>
+                </svg>
+                Advanced
+                <span id="advancedBadge" class="catalog-tab-badge" style="display: none;"></span>
+            </button>
+        </div>
+
+        <div class="tab-container subtab-container" id="advancedTabs">
+            <button class="tab subtab" data-tab="catalog" onclick="openTab(event, 'catalog')" id="catalogTabBtn">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
+                    <path d="M4 6H2v14c0 1.1.9 2 2 2h14v-2H4V6zm16-4H8c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zm-1 9H9V9h10v2zm-4 4H9v-2h6v2zm4-8H9V5h10v2z"/>
+                </svg>
+                Chart Catalog
+                <span id="catalogBadge" class="catalog-tab-badge" style="display: none;"></span>
+            </button>
+            <button class="tab subtab" data-tab="satellite" onclick="openTab(event, 'satellite')" id="satelliteTabBtn">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
+                    <path d="M15.44.59l-3.18 3.18c-.78.78-.78 2.05 0 2.83l1.24 1.24-.71.71-1.24-1.24c-.78-.78-2.05-.78-2.83 0L7.3 8.72c-.78.78-.78 2.05 0 2.83l1.24 1.24-.71.71-1.24-1.24c-.78-.78-2.05-.78-2.83 0L.59 15.44c-.78.78-.78 2.05 0 2.83l3.54 3.54c.78.78 2.05.78 2.83 0l3.18-3.18c.78-.78.78-2.05 0-2.83l-1.24-1.24.71-.71 1.24 1.24c.78.78 2.05.78 2.83 0l1.41-1.41c.78-.78.78-2.05 0-2.83L13.85 9.6l.71-.71 1.24 1.24c.78.78 2.05.78 2.83 0l3.18-3.18c.78-.78.78-2.05 0-2.83L18.27.59c-.78-.78-2.05-.78-2.83 0zM6.25 19.54L4.46 17.75l2.12-2.12 1.79 1.79-2.12 2.12zm6.36-6.36l-1.79-1.79 1.41-1.41 1.79 1.79-1.41 1.41zm4.95-4.95l-1.79-1.79 2.12-2.12 1.79 1.79-2.12 2.12zM16 21v2c3.87 0 7-3.13 7-7h-2c0 2.76-2.24 5-5 5zm0-4v2c1.66 0 3-1.34 3-3h-2c0 .55-.45 1-1 1z"/>
+                </svg>
+                Satellite
+            </button>
+            <button class="tab subtab" data-tab="download" onclick="openTab(event, 'download')">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
+                    <path d="M19 12v7H5v-7H3v7c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2v-7h-2z"/>
+                    <path d="M13 12.67l2.59-2.58L17 11.5l-5 5-5-5 1.41-1.41L11 12.67V3h2v9.67z"/>
+                </svg>
+                Download from URL
+            </button>
+            <button class="tab subtab" data-tab="convert" onclick="openTab(event, 'convert')">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
+                    <path d="M19 8l-4 4h3c0 3.31-2.69 6-6 6-1.01 0-1.97-.25-2.8-.7l-1.46 1.46C8.97 19.54 10.43 20 12 20c4.42 0 8-3.58 8-8h3l-4-4zM6 12c0-3.31 2.69-6 6-6 1.01 0 1.97.25 2.8.7l1.46-1.46C15.03 4.46 13.57 4 12 4c-4.42 0-8 3.58-8 8H1l4 4 4-4H6z"/>
+                </svg>
+                Convert
+            </button>
+            <button class="tab subtab" data-tab="wfsData" onclick="openTab(event, 'wfsData')" id="wfsDataTabBtn">
                 <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" style="margin-right: 8px;">
                     <path d="M12 3C7.58 3 4 4.79 4 7v10c0 2.21 3.59 4 8 4s8-1.79 8-4V7c0-2.21-3.58-4-8-4zm6 14c0 .5-2.13 2-6 2s-6-1.5-6-2v-2.23c1.61.78 3.72 1.23 6 1.23s4.39-.45 6-1.23V17zm0-4.55c-1.3.95-3.58 1.55-6 1.55s-4.7-.6-6-1.55V9.64c1.47.83 3.61 1.36 6 1.36s4.53-.53 6-1.36v2.81zM12 9C8.13 9 6 7.5 6 7s2.13-2 6-2 6 1.5 6 2-2.13 2-6 2z"/>
                 </svg>

@@ -1,4 +1,4 @@
-// Masked chart versions in Manage Charts: the "+Water only" and "+Land only"
+// Masked chart versions in My Charts: the "+Water only" and "+Land only"
 // checkboxes in a kept online chart's Edit dialog, the warning a Land only
 // version needs, the one-time shoreline data download masked versions need,
 // and the status of versions still waiting for it.

@@ -977,7 +977,7 @@ export function registerOpenDataRoutes(
       if (odc.isBusy(set.id)) {
         throw new UserError('The set is being built; cancel it first', 409);
       }
-      // Like the ENC chart sets, the chart stays; Manage Charts removes it.
+      // Like the ENC chart sets, the chart stays; My Charts removes it.
       odc.sets.delete(set.id);
       odc.pruneCache();
       res.json({ success: true });

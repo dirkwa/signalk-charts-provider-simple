@@ -49,3 +49,9 @@ export async function patchMockState(page: Page, state: Record<string, unknown>)
     throw new Error(`mock state PUT failed: ${res.status()} ${res.statusText()}`);
   }
 }
+
+/** Open a tab that sits under Advanced: Advanced first, then its sub-tab. */
+export async function openAdvancedTab(page: Page, tabName: string): Promise<void> {
+  await page.locator('#advancedTabBtn').click();
+  await page.locator(`.subtab[data-tab="${tabName}"]`).click();
+}

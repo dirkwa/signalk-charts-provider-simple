@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test';
 import { setMockState } from './helpers.js';
 import { PAGE_PATH } from './page-path.js';
 
-test.describe('Manage Charts tab', () => {
+test.describe('My Charts tab', () => {
   test('renders the configured charts from /local-charts', async ({ page }) => {
     await page.goto(PAGE_PATH);
     await setMockState(page, {

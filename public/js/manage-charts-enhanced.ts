@@ -1,4 +1,4 @@
-// Enhanced Manage Charts functionality with folders, dates, enable/disable, drag-drop, upload
+// My Charts tab: enhanced chart management with folders, dates, enable/disable, drag-drop, upload
 
 const MANAGE_NEEDS_INTERNET_BADGE =
   '<span class="online-badge" title="Streamed from its provider; shows nothing without an internet connection">Needs internet</span>';
@@ -398,21 +398,22 @@ function renderChartsUI(): void {
         </div>
         <div class="empty-state-text">Welcome to Charts Provider Simple!</div>
         <div class="empty-state-subtext">
-          <p style="margin-bottom: 16px;">Get started by downloading nautical charts:</p>
-          <ol style="text-align: left; display: inline-block; margin: 0 auto 20px; line-height: 1.8;">
-            <li>Go to the <strong>"Download from URL"</strong> tab</li>
-            <li>Enter a chart URL (or find free charts from the links provided)</li>
-            <li>Optionally create folders to organize your charts</li>
-            <li>Download charts and they'll appear here</li>
-          </ol>
+          <p style="margin-bottom: 16px;">Get started with free nautical charts:</p>
+          <ul style="text-align: left; display: inline-block; margin: 0 auto 20px; line-height: 1.8;">
+            <li><strong>ENC Charts</strong>: official charts from hydrographic offices, picked on a map</li>
+            <li><strong>Open Data Charts</strong>: charts made from open data, where no free ENC exists</li>
+          </ul>
           <p style="margin-top: 16px; font-size: 0.9em; opacity: 0.8;">
             You can also manually upload .mbtiles or .pmtiles files from your computer or add them to:<br>
             <code style="background: rgba(0,0,0,0.2); padding: 4px 8px; border-radius: 4px; font-size: 0.85em;">${manageEscapeHtml(basePath)}</code>
           </p>
         </div>
         <div style="display: flex; gap: 12px; justify-content: center; margin-top: 24px;">
-          <button class="btn btn-primary" onclick="openTab(event, 'download')" style="padding: 12px 24px;">
-            Download Charts
+          <button class="btn btn-primary" onclick="openTab(event, 'customCatalogs')" style="padding: 12px 24px;">
+            ENC Charts
+          </button>
+          <button class="btn btn-primary" onclick="openTab(event, 'openData')" style="padding: 12px 24px;">
+            Open Data Charts
           </button>
           <button class="btn btn-secondary" data-needs="readwrite" onclick="triggerUploadEmpty()" style="padding: 12px 24px;">
             Upload from Computer

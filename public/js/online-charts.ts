@@ -38,7 +38,7 @@ interface OnlineRegistryResponse {
   sources?: { online?: { issues?: string } } | null;
 }
 
-/** What these tabs need of an added chart's Manage Charts entry. */
+/** What these tabs need of an added chart's My Charts entry. */
 interface OnlineLocalChart {
   name: string;
   chartName?: string;
@@ -131,7 +131,7 @@ function fetchOnlineData(): Promise<OnlineData> {
   return request;
 }
 
-/** Whether a chart in Manage Charts is served, so its offline area can be opened. */
+/** Whether a chart in My Charts is served, so its offline area can be opened. */
 function onlineChartServed(chart: OnlineLocalChart): boolean {
   return (
     chart.enabled !== false && chart.folderEnabled !== false && chart.online?.available !== false
@@ -151,14 +151,14 @@ class OnlineChartPanel {
   private issuesUrl = ONLINE_ISSUES_URL;
   private position: { latitude: number; longitude: number } | null = null;
   folders: string[] = ['/'];
-  /** catalogId → its first chart in Manage Charts, for the offline-area button. */
+  /** catalogId → its first chart in My Charts, for the offline-area button. */
   private localCharts = new Map<string, OnlineLocalChart>();
   private readonly adding = new Set<string>();
   private filters: OnlineFilters;
 
   constructor(private readonly config: OnlineChartPanelConfig) {
     this.filters = this.loadFilters();
-    // Deleting or moving a chart in Manage Charts changes what is added.
+    // Deleting or moving a chart in My Charts changes what is added.
     document.addEventListener('charts-changed', () => {
       if (this.initialized) {
         void this.load();
@@ -629,7 +629,7 @@ const onlineChartsPanel = new OnlineChartPanel({
         <h2>Add an Online Chart by URL</h2>
         <p class="description">
           Show a tile service or WMS that the list above does not have, such as your country's
-          chart service. The chart streams from its provider and appears in Manage Charts like a
+          chart service. The chart streams from its provider and appears in My Charts like a
           catalog chart.
         </p>
 
@@ -825,7 +825,7 @@ async function addOnlineChartByUrl(): Promise<void> {
       showError(result.error ?? `Failed to add the chart (HTTP ${String(response.status)})`);
       return;
     }
-    statusDiv.innerHTML = `<div class="success-message">Added ${onlineEscape(name)}. It is listed in Manage Charts.</div>`;
+    statusDiv.innerHTML = `<div class="success-message">Added ${onlineEscape(name)}. It is listed in My Charts.</div>`;
     for (const id of ['onlineChartName', 'onlineChartUrl', 'onlineChartLayers']) {
       const input = document.getElementById(id) as HTMLInputElement | null;
       if (input) {

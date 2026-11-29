@@ -57,7 +57,7 @@ catalog id and the chart's display name, plus, optionally, its own starting
 opacity, which overrides the catalog entry's `defaultOpacity`; the plugin looks
 the entry up in the downloaded catalog whenever it serves the chart. So a corrected URL or layer in
 the catalog reaches every boat on its next catalog refresh, and a chart whose
-entry is removed from the catalog stays listed in Manage Charts, marked as no
+entry is removed from the catalog stays listed in My Charts, marked as no
 longer available, instead of silently disappearing.
 
 ## Time-varying online charts
@@ -92,7 +92,7 @@ tile matrix limits, has no tile there; the plotter gets none and nothing counts
 as failed. A `tileSize` of 512 is passed on to the plotter, and the tiles are
 kept and served at that size.
 
-Manage Charts and the Online Charts tab can also download an area of such a chart ahead of time: the
+My Charts and the Online Charts tab can also download an area of such a chart ahead of time: the
 user frames the area on a map and picks a zoom range, and the plugin fetches
 every tile in it into the same file, lowest zoom first. One download is capped
 in size, so an area that is too large has to be smaller or use fewer zoom levels.

@@ -1,5 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
-import { setMockState } from './helpers.js';
+import { setMockState, openAdvancedTab } from './helpers.js';
 import { PAGE_PATH } from './page-path.js';
 
 const charts = {
@@ -39,7 +39,7 @@ test.describe('access levels', () => {
     await card.locator('.btn-toggle').click({ force: true });
     await expect(page.locator('.delete-modal')).toHaveCount(0);
 
-    await page.getByRole('button', { name: /Download from URL/i }).click();
+    await openAdvancedTab(page, 'download');
     await expect(page.locator('#download')).toHaveClass(/active/);
     const downloadButton = page.getByRole('button', { name: 'Download Chart' });
     await expect(downloadButton).toBeVisible();
