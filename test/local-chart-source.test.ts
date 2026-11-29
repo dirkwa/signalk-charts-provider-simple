@@ -6,6 +6,7 @@ import zlib from 'node:zlib';
 import { after, before, describe, it } from 'node:test';
 import {
   LocalSourceError,
+  convertibleArchiveKind,
   extractLocalChartSource,
   inspectLocalChartSource,
   isBsbChart,
@@ -363,5 +364,38 @@ describe('uniqueCells', () => {
       '/work/archive-1/ENC_ROOT/US5MA2AA/US5MA2AA.000'
     ]);
     assert.deepEqual(duplicates, ['/work/archive-1/ENC_ROOT/US5MA1AA/us5ma1aa.000']);
+  });
+});
+
+describe('convertibleArchiveKind', () => {
+  let dir: string;
+  before(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'archive-kind-'));
+  });
+  after(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const kindOf = (name: string, entries: string[]): Promise<'s57' | 'rnc' | null> => {
+    const file = path.join(dir, name);
+    fs.writeFileSync(
+      file,
+      storedZip(entries.map((entry) => ({ name: entry, data: Buffer.from('x') })))
+    );
+    return convertibleArchiveKind(file);
+  };
+
+  it('finds S-57 cells, BSB charts, or neither', async () => {
+    assert.equal(await kindOf('enc.zip', ['ENC_ROOT/US5XX01M/US5XX01M.000']), 's57');
+    assert.equal(await kindOf('bsb.zip', ['BSB_ROOT/12345/12345_1.KAP']), 'rnc');
+    assert.equal(await kindOf('none.zip', ['readme.txt', 'US5XX01M.001']), null);
+  });
+
+  it('takes S-57 when an archive holds both', async () => {
+    assert.equal(await kindOf('both.zip', ['a/chart_1.kap', 'b/US5XX01M.000']), 's57');
+  });
+
+  it('ignores macOS companions', async () => {
+    assert.equal(await kindOf('mac.zip', ['__MACOSX/._US5XX01M.000', '._chart.kap']), null);
   });
 });

@@ -95,6 +95,17 @@ async function zipContents(
 }
 
 /**
+ * What kind of charts a ZIP holds for conversion: S-57 cells, else BSB
+ * charts, else none. Read from the archive's directory, without extracting.
+ */
+export async function convertibleArchiveKind(zipPath: string): Promise<'s57' | 'rnc' | null> {
+  if ((await zipContents(zipPath, isS57Cell, undefined)) === 'charts') {
+    return 's57';
+  }
+  return (await zipContents(zipPath, isBsbChart, undefined)) === 'charts' ? 'rnc' : null;
+}
+
+/**
  * Find what a conversion of `input` would read. A folder is walked
  * recursively, without following links or entering hidden folders; an
  * archive is looked into without extracting it, and kept only if it holds a
