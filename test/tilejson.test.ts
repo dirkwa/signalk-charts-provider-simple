@@ -71,6 +71,25 @@ describe('tileJson', () => {
         json: JSON.stringify({ vector_layers: LAYERS })
       })
     );
+    const gdal = path.join(dir, 'gdal');
+    fs.mkdirSync(gdal);
+    fs.writeFileSync(
+      path.join(gdal, 'tilemapresource.xml'),
+      `<?xml version="1.0" encoding="utf-8"?>
+<TileMap version="1.0.0" tilemapservice="http://tms.osgeo.org/1.0.0">
+  <Title>gdal2tiles</Title>
+  <BoundingBox minx="0" miny="0" maxx="1" maxy="1"/>
+  <TileFormat width="256" height="256" mime-type="image/png" extension="png"/>
+  <TileSets profile="global-mercator">
+    <TileSet href="1" order="1" units-per-pixel="78271.516964020484"/>
+  </TileSets>
+</TileMap>
+`
+    );
+    fs.writeFileSync(
+      path.join(gdal, 'metadata.json'),
+      JSON.stringify({ attribution: '(c) Raster makers' })
+    );
     charts = await findCharts(dir);
   });
 
@@ -108,6 +127,10 @@ describe('tileJson', () => {
     const doc = tileJson(charts.tiles, TILE_URL);
     assert.deepStrictEqual(doc?.vector_layers, LAYERS);
     assert.strictEqual(doc.attribution, '(c) Tile folder makers');
+  });
+
+  it('takes the attribution from a metadata.json beside a tilemapresource.xml', () => {
+    assert.strictEqual(tileJson(charts.gdal, TILE_URL)?.attribution, '(c) Raster makers');
   });
 
   it('spans every longitude for a chart across the antimeridian', () => {
