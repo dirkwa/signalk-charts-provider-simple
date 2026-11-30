@@ -5,6 +5,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { after, before, describe, it } from 'node:test';
 import {
+  DEFAULT_MAX_ENTRIES,
+  extractForConversion,
   extractMbtilesFromZip,
   extractZipSafely,
   ZipLimitError
@@ -410,5 +412,73 @@ describe('extractZipSafely', () => {
     // The partial entry is cleaned up, leaving only the empty parent dir the
     // extractor created for it.
     assert.ok(!fs.existsSync(path.join(dest, 'ENC_ROOT', 'bomb.000')));
+  });
+
+  it("charges each entry whole blocks, so small files can't pass a budget their blocks exceed", async () => {
+    const zip = writeZip(
+      'tree-blocks.zip',
+      ['A', 'B', 'C'].map((name) => ({ name: `${name}.000`, data: Buffer.from(name) }))
+    );
+    const limits = { maxTotalBytes: 2 * 4096, blockSize: 4096 };
+
+    await assert.rejects(
+      () => extractZipSafely(zip, destDir('tree-blocks'), limits),
+      (err: unknown) => err instanceof ZipLimitError
+    );
+    assert.equal(
+      await extractZipSafely(zip, destDir('tree-blocks-fit'), {
+        ...limits,
+        maxTotalBytes: 3 * 4096
+      }),
+      3
+    );
+  });
+
+  it('charges a block for each directory it creates', async () => {
+    const zip = writeZip('tree-dirs.zip', [{ name: 'ENC_ROOT/A/A.000', data: Buffer.from('A') }]);
+    const blockSize = 4096;
+
+    await assert.rejects(
+      () =>
+        extractZipSafely(zip, destDir('tree-dirs'), { maxTotalBytes: 2 * blockSize, blockSize }),
+      (err: unknown) => err instanceof ZipLimitError
+    );
+    assert.equal(
+      await extractZipSafely(zip, destDir('tree-dirs-fit'), {
+        maxTotalBytes: 3 * blockSize,
+        blockSize
+      }),
+      1
+    );
+  });
+});
+
+describe('extractForConversion', () => {
+  it('keeps the layout and takes a bundle of more entries than other extractions allow', async () => {
+    const entries = Array.from({ length: DEFAULT_MAX_ENTRIES + 1 }, (_, i) => ({
+      name: `ENC_ROOT/C${String(i)}/C${String(i)}.000`,
+      data: Buffer.from('C')
+    }));
+    const zip = writeZip('bundle.zip', entries);
+    const dest = destDir('bundle');
+    assert.equal(await extractForConversion(zip, dest), entries.length);
+    assert.equal(fs.readFileSync(path.join(dest, 'ENC_ROOT/C7/C7.000'), 'utf8'), 'C');
+  });
+
+  it('refuses an archive that would expand past the free space where it lands', async () => {
+    const zip = writeZip('huge.zip', [{ name: 'A.000', data: Buffer.from('A') }]);
+    const dest = destDir('huge');
+    const statfs = fs.statfsSync;
+    fs.statfsSync = ((dir: fs.PathLike) => {
+      const full = statfs(dir);
+      full.bavail = 0;
+      return full;
+    }) as typeof fs.statfsSync;
+    try {
+      await assert.rejects(extractForConversion(zip, dest), ZipLimitError);
+    } finally {
+      fs.statfsSync = statfs;
+    }
+    assert.deepEqual(fs.readdirSync(dest), []);
   });
 });

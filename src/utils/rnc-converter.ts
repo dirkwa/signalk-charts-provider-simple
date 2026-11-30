@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import unzipper from 'unzipper';
+import { extractForConversion, ZipLimitError } from './zip-extract.js';
 import { getCpuBudget } from './concurrency.js';
 import {
   CONVERSION_ABORTED_MESSAGE,
@@ -80,18 +80,7 @@ async function extractZip(
   signal?: AbortSignal
 ): Promise<string[]> {
   throwIfAborted(signal);
-  const input = fs.createReadStream(zipPath);
-  const extract = unzipper.Extract({ path: targetDir });
-  const onAbort = (): void => {
-    input.destroy();
-    extract.destroy(new Error(CONVERSION_ABORTED_MESSAGE));
-  };
-  signal?.addEventListener('abort', onAbort, { once: true });
-  try {
-    await input.pipe(extract).promise();
-  } finally {
-    signal?.removeEventListener('abort', onAbort);
-  }
+  await extractForConversion(zipPath, targetDir, signal);
 
   const allFiles: string[] = [];
   const scan = (dir: string): void => {
@@ -427,6 +416,9 @@ export async function processRncZip(
       extracted = await extractZip(zipPath, tmpDir, options.signal);
     } catch (zipErr) {
       throwIfAborted(options.signal);
+      if (zipErr instanceof ZipLimitError) {
+        throw zipErr;
+      }
       throw new Error(
         `Downloaded file is not a valid ZIP archive (${zipErr instanceof Error ? zipErr.message : String(zipErr)}). The server may have returned an error page instead.`,
         { cause: zipErr }

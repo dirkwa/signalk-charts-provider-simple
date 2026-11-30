@@ -42,9 +42,24 @@ export const DEFAULT_MAX_TOTAL_BYTES = 100 * 1024 * 1024 * 1024;
 /** Reject archives with more entries than this. */
 export const DEFAULT_MAX_ENTRIES = 10000;
 
+/**
+ * Entries an archive to convert may hold: an ENC exchange set carries a few
+ * files per cell, and a region's bundle can hold thousands of cells.
+ */
+export const CONVERSION_MAX_ENTRIES = 1_000_000;
+
 export interface ExtractLimits {
   maxTotalBytes?: number;
   maxEntries?: number;
+  /**
+   * Filesystem block size: each entry is charged in whole blocks, so a
+   * budget taken from free space runs out before the disk does.
+   */
+  blockSize?: number;
+}
+
+function allocated(bytes: number, blockSize: number): number {
+  return Math.ceil(bytes / blockSize) * blockSize;
 }
 
 export interface ExtractProgress {
@@ -70,7 +85,7 @@ function assertWithinLimits(
   }
   let declaredTotal = 0;
   for (const entry of entries) {
-    declaredTotal += entry.uncompressedSize ?? 0;
+    declaredTotal += allocated(entry.uncompressedSize ?? 0, limits.blockSize);
   }
   if (declaredTotal > limits.maxTotalBytes) {
     throw new ZipLimitError(
@@ -97,7 +112,8 @@ async function openAndValidate(
 ): Promise<{ files: ZipEntry[]; bounds: Required<ExtractLimits> }> {
   const bounds = {
     maxTotalBytes: limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES,
-    maxEntries: limits.maxEntries ?? DEFAULT_MAX_ENTRIES
+    maxEntries: limits.maxEntries ?? DEFAULT_MAX_ENTRIES,
+    blockSize: limits.blockSize ?? 1
   };
   const directory = await unzipper.Open.file(zipPath);
   const files = directory.files.filter((f) => f.type === 'File') as unknown as ZipEntry[];
@@ -117,15 +133,24 @@ async function openAndValidate(
  * time we complain. A partially written file is removed on abort so a
  * rejected archive leaves nothing behind.
  *
- * Returns the number of bytes written.
+ * Returns the bytes charged: those written, rounded up to whole blocks,
+ * plus a block for each directory created to hold the entry.
  */
 async function writeEntry(
   entry: ZipEntry,
   target: string,
   remaining: number,
+  blockSize: number,
   signal?: AbortSignal
 ): Promise<number> {
+  const directories = missingDirectories(path.dirname(target)) * blockSize;
+  if (directories > remaining) {
+    throw new ZipLimitError(
+      `archive expanded past the uncompressed-size limit while extracting ${entry.path}`
+    );
+  }
   fs.mkdirSync(path.dirname(target), { recursive: true });
+  remaining -= directories;
 
   let written = 0;
   try {
@@ -153,7 +178,7 @@ async function writeEntry(
 
       source.on('data', (chunk: Buffer) => {
         written += chunk.length;
-        if (written > remaining) {
+        if (allocated(written, blockSize) > remaining) {
           fail(
             new ZipLimitError(
               `archive expanded past the uncompressed-size limit while extracting ${entry.path}`
@@ -184,7 +209,15 @@ async function writeEntry(
     throw err;
   }
 
-  return written;
+  return directories + allocated(written, blockSize);
+}
+
+function missingDirectories(dir: string): number {
+  let missing = 0;
+  for (let current = dir; !fs.existsSync(current); current = path.dirname(current)) {
+    missing += 1;
+  }
+  return missing;
 }
 
 /**
@@ -213,7 +246,13 @@ export async function extractZipSafely(
     if (!isWithinBase(target, destDir)) {
       continue;
     }
-    bytesWritten += await writeEntry(entry, target, bounds.maxTotalBytes - bytesWritten, signal);
+    bytesWritten += await writeEntry(
+      entry,
+      target,
+      bounds.maxTotalBytes - bytesWritten,
+      bounds.blockSize,
+      signal
+    );
     written += 1;
   }
   return written;
@@ -280,7 +319,12 @@ export async function extractMbtilesFromZip(
     used.add(name.toLowerCase());
 
     const target = path.join(destDir, name);
-    bytesWritten += await writeEntry(entry, target, bounds.maxTotalBytes - bytesWritten);
+    bytesWritten += await writeEntry(
+      entry,
+      target,
+      bounds.maxTotalBytes - bytesWritten,
+      bounds.blockSize
+    );
     files.push(name);
 
     progress.onEntry?.(files.length, mbtiles.length, name);
@@ -317,8 +361,47 @@ export async function extractZipEntries(
     if (!isWithinBase(target, destDir)) {
       continue;
     }
-    bytesWritten += await writeEntry(entry, target, bounds.maxTotalBytes - bytesWritten);
+    bytesWritten += await writeEntry(
+      entry,
+      target,
+      bounds.maxTotalBytes - bytesWritten,
+      bounds.blockSize
+    );
     written.push(entryPath);
   }
   return written;
+}
+
+/**
+ * Extract an archive of charts to convert, preserving its layout, bounded by
+ * the free space where it lands: an archive that would expand past it fails
+ * before the disk fills.
+ */
+export async function extractForConversion(
+  zipPath: string,
+  destDir: string,
+  signal?: AbortSignal
+): Promise<number> {
+  fs.mkdirSync(destDir, { recursive: true });
+  return extractZipSafely(
+    zipPath,
+    destDir,
+    {
+      ...freeSpace(destDir),
+      maxEntries: CONVERSION_MAX_ENTRIES
+    },
+    signal
+  );
+}
+
+function freeSpace(dir: string): { maxTotalBytes: number; blockSize: number } {
+  try {
+    const stats = fs.statfsSync(dir);
+    return {
+      maxTotalBytes: Math.min(stats.bavail * stats.bsize, DEFAULT_MAX_TOTAL_BYTES),
+      blockSize: stats.bsize
+    };
+  } catch {
+    return { maxTotalBytes: DEFAULT_MAX_TOTAL_BYTES, blockSize: 1 };
+  }
 }
