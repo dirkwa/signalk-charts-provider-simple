@@ -133,7 +133,8 @@ async function openAndValidate(
  * time we complain. A partially written file is removed on abort so a
  * rejected archive leaves nothing behind.
  *
- * Returns the bytes charged: those written, rounded up to whole blocks.
+ * Returns the bytes charged: those written, rounded up to whole blocks,
+ * plus a block for each directory created to hold the entry.
  */
 async function writeEntry(
   entry: ZipEntry,
@@ -142,7 +143,14 @@ async function writeEntry(
   blockSize: number,
   signal?: AbortSignal
 ): Promise<number> {
+  const directories = missingDirectories(path.dirname(target)) * blockSize;
+  if (directories > remaining) {
+    throw new ZipLimitError(
+      `archive expanded past the uncompressed-size limit while extracting ${entry.path}`
+    );
+  }
   fs.mkdirSync(path.dirname(target), { recursive: true });
+  remaining -= directories;
 
   let written = 0;
   try {
@@ -201,7 +209,15 @@ async function writeEntry(
     throw err;
   }
 
-  return allocated(written, blockSize);
+  return directories + allocated(written, blockSize);
+}
+
+function missingDirectories(dir: string): number {
+  let missing = 0;
+  for (let current = dir; !fs.existsSync(current); current = path.dirname(current)) {
+    missing += 1;
+  }
+  return missing;
 }
 
 /**

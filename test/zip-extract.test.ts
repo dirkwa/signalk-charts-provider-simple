@@ -433,6 +433,24 @@ describe('extractZipSafely', () => {
       3
     );
   });
+
+  it('charges a block for each directory it creates', async () => {
+    const zip = writeZip('tree-dirs.zip', [{ name: 'ENC_ROOT/A/A.000', data: Buffer.from('A') }]);
+    const blockSize = 4096;
+
+    await assert.rejects(
+      () =>
+        extractZipSafely(zip, destDir('tree-dirs'), { maxTotalBytes: 2 * blockSize, blockSize }),
+      (err: unknown) => err instanceof ZipLimitError
+    );
+    assert.equal(
+      await extractZipSafely(zip, destDir('tree-dirs-fit'), {
+        maxTotalBytes: 3 * blockSize,
+        blockSize
+      }),
+      1
+    );
+  });
 });
 
 describe('extractForConversion', () => {
