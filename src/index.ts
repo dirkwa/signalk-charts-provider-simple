@@ -2947,7 +2947,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // The chart folder may sit under ~/.signalk, which send() would
       // refuse as a dotfile; the path was checked above.
       res.download(fullPath, path.basename(fullPath), { dotfiles: 'allow' }, (err?: Error) => {
-        if (err && !res.headersSent) {
+        if (!err) {
+          return;
+        }
+        if (res.headersSent) {
+          // A read failing mid-file would otherwise leave the browser
+          // waiting for the rest of it.
+          res.destroy();
+        } else {
           res.status(404).send('Chart not found');
         }
       });
