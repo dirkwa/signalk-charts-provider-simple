@@ -413,6 +413,26 @@ describe('extractZipSafely', () => {
     // extractor created for it.
     assert.ok(!fs.existsSync(path.join(dest, 'ENC_ROOT', 'bomb.000')));
   });
+
+  it("charges each entry whole blocks, so small files can't pass a budget their blocks exceed", async () => {
+    const zip = writeZip(
+      'tree-blocks.zip',
+      ['A', 'B', 'C'].map((name) => ({ name: `${name}.000`, data: Buffer.from(name) }))
+    );
+    const limits = { maxTotalBytes: 2 * 4096, blockSize: 4096 };
+
+    await assert.rejects(
+      () => extractZipSafely(zip, destDir('tree-blocks'), limits),
+      (err: unknown) => err instanceof ZipLimitError
+    );
+    assert.equal(
+      await extractZipSafely(zip, destDir('tree-blocks-fit'), {
+        ...limits,
+        maxTotalBytes: 3 * 4096
+      }),
+      3
+    );
+  });
 });
 
 describe('extractForConversion', () => {

@@ -51,6 +51,15 @@ export const CONVERSION_MAX_ENTRIES = 1_000_000;
 export interface ExtractLimits {
   maxTotalBytes?: number;
   maxEntries?: number;
+  /**
+   * Filesystem block size: each entry is charged in whole blocks, so a
+   * budget taken from free space runs out before the disk does.
+   */
+  blockSize?: number;
+}
+
+function allocated(bytes: number, blockSize: number): number {
+  return Math.ceil(bytes / blockSize) * blockSize;
 }
 
 export interface ExtractProgress {
@@ -76,7 +85,7 @@ function assertWithinLimits(
   }
   let declaredTotal = 0;
   for (const entry of entries) {
-    declaredTotal += entry.uncompressedSize ?? 0;
+    declaredTotal += allocated(entry.uncompressedSize ?? 0, limits.blockSize);
   }
   if (declaredTotal > limits.maxTotalBytes) {
     throw new ZipLimitError(
@@ -103,7 +112,8 @@ async function openAndValidate(
 ): Promise<{ files: ZipEntry[]; bounds: Required<ExtractLimits> }> {
   const bounds = {
     maxTotalBytes: limits.maxTotalBytes ?? DEFAULT_MAX_TOTAL_BYTES,
-    maxEntries: limits.maxEntries ?? DEFAULT_MAX_ENTRIES
+    maxEntries: limits.maxEntries ?? DEFAULT_MAX_ENTRIES,
+    blockSize: limits.blockSize ?? 1
   };
   const directory = await unzipper.Open.file(zipPath);
   const files = directory.files.filter((f) => f.type === 'File') as unknown as ZipEntry[];
@@ -123,12 +133,13 @@ async function openAndValidate(
  * time we complain. A partially written file is removed on abort so a
  * rejected archive leaves nothing behind.
  *
- * Returns the number of bytes written.
+ * Returns the bytes charged: those written, rounded up to whole blocks.
  */
 async function writeEntry(
   entry: ZipEntry,
   target: string,
   remaining: number,
+  blockSize: number,
   signal?: AbortSignal
 ): Promise<number> {
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -159,7 +170,7 @@ async function writeEntry(
 
       source.on('data', (chunk: Buffer) => {
         written += chunk.length;
-        if (written > remaining) {
+        if (allocated(written, blockSize) > remaining) {
           fail(
             new ZipLimitError(
               `archive expanded past the uncompressed-size limit while extracting ${entry.path}`
@@ -190,7 +201,7 @@ async function writeEntry(
     throw err;
   }
 
-  return written;
+  return allocated(written, blockSize);
 }
 
 /**
@@ -219,7 +230,13 @@ export async function extractZipSafely(
     if (!isWithinBase(target, destDir)) {
       continue;
     }
-    bytesWritten += await writeEntry(entry, target, bounds.maxTotalBytes - bytesWritten, signal);
+    bytesWritten += await writeEntry(
+      entry,
+      target,
+      bounds.maxTotalBytes - bytesWritten,
+      bounds.blockSize,
+      signal
+    );
     written += 1;
   }
   return written;
@@ -286,7 +303,12 @@ export async function extractMbtilesFromZip(
     used.add(name.toLowerCase());
 
     const target = path.join(destDir, name);
-    bytesWritten += await writeEntry(entry, target, bounds.maxTotalBytes - bytesWritten);
+    bytesWritten += await writeEntry(
+      entry,
+      target,
+      bounds.maxTotalBytes - bytesWritten,
+      bounds.blockSize
+    );
     files.push(name);
 
     progress.onEntry?.(files.length, mbtiles.length, name);
@@ -323,7 +345,12 @@ export async function extractZipEntries(
     if (!isWithinBase(target, destDir)) {
       continue;
     }
-    bytesWritten += await writeEntry(entry, target, bounds.maxTotalBytes - bytesWritten);
+    bytesWritten += await writeEntry(
+      entry,
+      target,
+      bounds.maxTotalBytes - bytesWritten,
+      bounds.blockSize
+    );
     written.push(entryPath);
   }
   return written;
@@ -344,18 +371,21 @@ export async function extractForConversion(
     zipPath,
     destDir,
     {
-      maxTotalBytes: Math.min(freeBytes(destDir), DEFAULT_MAX_TOTAL_BYTES),
+      ...freeSpace(destDir),
       maxEntries: CONVERSION_MAX_ENTRIES
     },
     signal
   );
 }
 
-function freeBytes(dir: string): number {
+function freeSpace(dir: string): { maxTotalBytes: number; blockSize: number } {
   try {
     const stats = fs.statfsSync(dir);
-    return stats.bavail * stats.bsize;
+    return {
+      maxTotalBytes: Math.min(stats.bavail * stats.bsize, DEFAULT_MAX_TOTAL_BYTES),
+      blockSize: stats.bsize
+    };
   } catch {
-    return DEFAULT_MAX_TOTAL_BYTES;
+    return { maxTotalBytes: DEFAULT_MAX_TOTAL_BYTES, blockSize: 1 };
   }
 }
