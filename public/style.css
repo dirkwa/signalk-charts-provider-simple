@@ -389,6 +389,7 @@ tbody tr:last-child td {
     min-height: 48px; /* MD3 button height - increased for better touch */
     padding: 12px 24px; /* Increased padding for better text fit */
     border: none;
+    text-decoration: none;
     border-radius: var(--md-sys-shape-corner-full);
     cursor: pointer;
     font-family: var(--md-sys-typescale-label-large-font);

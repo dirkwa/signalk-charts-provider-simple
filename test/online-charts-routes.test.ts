@@ -10,6 +10,9 @@ import assert from 'node:assert';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
 
 import type { Plugin } from '@signalk/server-api';
 import type { ExtendedServerAPI } from '../dist/types.js';
@@ -692,6 +695,53 @@ describe('online chart routes', () => {
       assert.strictEqual(put.statusCode, 400);
     } finally {
       fs.rmSync(chartFile, { force: true });
+    }
+  });
+
+  it('downloads an MBTiles chart file, and nothing else', async () => {
+    const fixture = path.join(import.meta.dirname, '..', 'test', 'fixtures', 'test-chart.mbtiles');
+    const relative = path.join('Downloads', 'My chart.mbtiles');
+    fs.mkdirSync(path.join(chartPath, 'Downloads'), { recursive: true });
+    fs.copyFileSync(fixture, path.join(chartPath, relative));
+    const handler = handlers.get('get /chart-file/:chartPath');
+    assert.ok(handler);
+    const server = express()
+      .get('/chart-file/:chartPath', handler as express.RequestHandler)
+      .listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    // The suite stubs global fetch to keep it offline.
+    const fetchChart = (chart: string) =>
+      new Promise<{ status: number; disposition: string; body: Buffer }>((resolve, reject) => {
+        const port = String((server.address() as AddressInfo).port);
+        http
+          .get(`http://127.0.0.1:${port}/chart-file/${encodeURIComponent(chart)}`, (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (chunk: Buffer) => chunks.push(chunk));
+            res.on('end', () => {
+              resolve({
+                status: res.statusCode ?? 0,
+                disposition: res.headers['content-disposition'] ?? '',
+                body: Buffer.concat(chunks)
+              });
+            });
+          })
+          .on('error', reject);
+      });
+    try {
+      const res = await fetchChart(relative);
+      assert.strictEqual(res.status, 200);
+      assert.match(res.disposition, /attachment; filename="My chart\.mbtiles"/);
+      assert.ok(res.body.equals(fs.readFileSync(fixture)));
+
+      assert.strictEqual((await fetchChart('Downloads/missing.mbtiles')).status, 404);
+      assert.strictEqual((await fetchChart('../outside.mbtiles')).status, 403);
+      assert.strictEqual(
+        (await fetchChart(path.join('Online Charts', 'nws-radar-conus-2.onlinechart.json'))).status,
+        403
+      );
+    } finally {
+      server.close();
+      fs.rmSync(path.join(chartPath, 'Downloads'), { recursive: true, force: true });
     }
   });
 

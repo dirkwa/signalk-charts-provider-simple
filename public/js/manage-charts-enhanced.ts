@@ -594,6 +594,11 @@ function renderChartCard(chart: ManageChart): string {
             Kept tiles
           </button>`;
 
+  const downloadButton =
+    /\.mbtiles$/i.test(chart.name) && !chart.downloading && !chart.converting
+      ? `<a class="btn btn-sm btn-secondary" href="${MANAGE_API_BASE}/chart-file/${manageEscapeAttr(encodeURIComponent(chart.relativePath))}" download title="Download chart file" aria-label="Download chart file">${window.getIcon('download')}</a>`
+      : '';
+
   if (viewMode === 'grid') {
     return `
       <div class="chart-card ${chart.enabled ? '' : 'disabled'} ${folderOff ? 'folder-off' : ''} ${chart.downloading || chart.converting ? 'downloading' : ''}" draggable="true" ondragstart="handleDragStart(event, '${attrPath}')" ondragover="handleDragOver(event)" ondrop="handleDrop(event, '${attrFolder}')" data-chart-path="${attrPath}">
@@ -651,6 +656,7 @@ function renderChartCard(chart: ManageChart): string {
         </div>
         <div class="chart-card-footer">
           ${typeBadge}
+          ${downloadButton}
           ${
             !isDir
               ? `<button class="btn btn-sm btn-info" onclick="showChartInfo('${attrPath}')" title="View chart metadata">
@@ -691,6 +697,7 @@ function renderChartCard(chart: ManageChart): string {
         <div class="chart-list-actions">
           ${typeBadge}
           ${offlineAreaButton}
+          ${downloadButton}
           ${
             !isDir
               ? `<button class="btn btn-sm btn-info" onclick="showChartInfo('${attrPath}')" title="View chart metadata">
