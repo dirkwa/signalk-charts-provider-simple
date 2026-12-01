@@ -70,6 +70,29 @@ test.describe('My Charts tab', () => {
     await expect(page.getByTitle('List View')).toHaveClass(/active/);
   });
 
+  test('offers the file of an MBTiles chart for download, beside Meta', async ({ page }) => {
+    await page.goto(PAGE_PATH);
+    await setMockState(page, {
+      localCharts: {
+        basePath: '/tmp/charts',
+        folders: ['/', 'Bay'],
+        charts: [
+          { relativePath: 'Bay/foo.mbtiles', name: 'foo.mbtiles', folder: 'Bay', enabled: true },
+          { relativePath: 'bar.pmtiles', name: 'bar.pmtiles', folder: '/', enabled: true }
+        ]
+      }
+    });
+    await page.reload();
+
+    const download = page.locator('#manageOutput a[title="Download chart file"]');
+    await expect(download).toHaveCount(1);
+    await expect(download).toHaveAttribute(
+      'href',
+      '/plugins/signalk-charts-provider-simple/chart-file/Bay%2Ffoo.mbtiles'
+    );
+    await expect(download.locator('+ button')).toHaveText('Meta');
+  });
+
   test('renders empty state when /local-charts returns no charts', async ({ page }) => {
     await page.goto(PAGE_PATH);
     await setMockState(page, {

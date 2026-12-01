@@ -59,6 +59,7 @@ describe('route access levels', () => {
     for (const route of [
       'GET /local-charts',
       'GET /chart-metadata/:chartPath',
+      'GET /chart-file/:chartPath',
       'GET /catalog-registry',
       'GET /catalog/:catalogFile',
       'GET /catalog-s57-status',

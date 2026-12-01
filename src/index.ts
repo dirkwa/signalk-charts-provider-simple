@@ -2937,6 +2937,29 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       }
     });
 
+    readonly.get('/chart-file/:chartPath', (req: Request, res: Response) => {
+      const basePath = props.chartPath || defaultChartsPath;
+      const fullPath = path.join(basePath, (req.params as Record<string, string>).chartPath);
+      if (!isWithinBase(fullPath, basePath) || !/\.mbtiles$/i.test(fullPath)) {
+        res.status(403).send('Only an MBTiles chart in the chart folder can be downloaded');
+        return;
+      }
+      // The chart folder may sit under ~/.signalk, which send() would
+      // refuse as a dotfile; the path was checked above.
+      res.download(fullPath, path.basename(fullPath), { dotfiles: 'allow' }, (err?: Error) => {
+        if (!err) {
+          return;
+        }
+        if (res.headersSent) {
+          // A read failing mid-file would otherwise leave the browser
+          // waiting for the rest of it.
+          res.destroy();
+        } else {
+          res.status(404).send('Chart not found');
+        }
+      });
+    });
+
     readonly.get('/chart-metadata/:chartPath', async (req: Request, res: Response) => {
       const chartPathParam = decodeURIComponent((req.params as Record<string, string>).chartPath);
 
