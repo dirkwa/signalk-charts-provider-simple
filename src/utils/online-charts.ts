@@ -20,7 +20,10 @@ import fs from 'fs';
 import path from 'path';
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import type { OnlineCatalogChart } from '../catalog/merged-catalog-schema.js';
+import {
+  offlineTemplateProblem,
+  type OnlineCatalogChart
+} from '../catalog/merged-catalog-schema.js';
 import type { ChartProvider } from '../types.js';
 import {
   allowsAreaDownload,
@@ -372,6 +375,25 @@ export function isMaskable(file: OnlineChartFile, entry: OnlineCatalogChart): bo
 }
 
 /**
+ * The source the plugin passes through without keeping its tiles, or null
+ * when the plotter fetches the chart itself: a template only the plugin can
+ * fill in, or a plain-http service, whose tiles a plotter opened over https
+ * may not load (the browser blocks them as mixed content).
+ */
+function streamedTileSource(chart: OnlineCatalogChart['chart']): OnlineTileSource | null {
+  const plainHttp = chart.url.startsWith('http://');
+  if (chart.type === 'tilelayer') {
+    return needsTileProxy(chart.url) || (plainHttp && offlineTemplateProblem(chart.url) === null)
+      ? { kind: 'xyz', url: chart.url }
+      : null;
+  }
+  if (chart.type === 'WMS' && plainHttp && chart.layers && chart.layers.length > 0) {
+    return { kind: 'wms', url: chart.url, layers: chart.layers };
+  }
+  return null;
+}
+
+/**
  * The served chart for an online chart file, or null when its catalog entry
  * is unknown (the catalog hasn't loaded yet, or the entry was removed). A
  * masked version is served only once `masksReady`, meaning the land index is
@@ -394,13 +416,7 @@ export function onlineChartProvider(
     return masksReady ? maskedChartProvider(filePath, file, file.mask, entry, identifier) : null;
   }
   const offlineSource = offlineTileSource(entry);
-  // A template only the plugin can fill in goes through it even when its
-  // tiles may not be kept.
-  const streamedSource: OnlineTileSource | null =
-    !offlineSource && chart.type === 'tilelayer' && needsTileProxy(chart.url)
-      ? { kind: 'xyz', url: chart.url }
-      : null;
-  const proxiedSource = offlineSource ?? streamedSource;
+  const proxiedSource = offlineSource ?? streamedTileSource(chart);
   if (proxiedSource) {
     // Served by the plugin's tile route as a plain tile layer, whatever the
     // service type, so plotters fetch every tile through the server.
