@@ -440,6 +440,7 @@ export function onlineChartProvider(
       scale: 250000,
       ...(tileSize !== undefined ? { tileSize } : {}),
       ...(defaultOpacity !== undefined ? { defaultOpacity } : {}),
+      ...(entry.temporal ? { refreshInterval: entry.temporal.refreshInterval } : {}),
       _catalogId: entry.id,
       _offlineSource: proxiedSource,
       _keepTiles: offlineSource !== null,

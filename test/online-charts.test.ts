@@ -529,6 +529,25 @@ describe('online charts added by URL', () => {
     assert.strictEqual(wms._keepTiles, false);
   });
 
+  it('keeps the refresh interval of a time-dependent chart it passes through', () => {
+    const radar = entry({
+      id: 'http-radar',
+      chart: { type: 'WMS', url: 'http://w.example/ows', layers: ['radar'] },
+      temporal: { kind: 'observation', refreshInterval: 300000 }
+    });
+    const provider = onlineChartProvider(
+      '/charts/radar.onlinechart.json',
+      { catalogId: 'http-radar', name: 'Radar' },
+      (id) => (id === 'http-radar' ? radar : undefined)
+    );
+    assert.deepStrictEqual(provider?._offlineSource, {
+      kind: 'wms',
+      url: 'http://w.example/ows',
+      layers: ['radar']
+    });
+    assert.strictEqual(provider.refreshInterval, 300000);
+  });
+
   it('leaves an https chart, or a template only the plotter can fill in, to the plotter', () => {
     for (const url of [
       'https://t.example/{z}/{x}/{y}.png',
