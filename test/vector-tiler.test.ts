@@ -621,10 +621,13 @@ describe('buildVectorMbtiles with a shard size limit', () => {
       geometry: { type: 'Point', coordinates: [10.6, 54.5] }
     });
     // Alone in its quarter, and too small for the grid of the tiles above it.
+    // Not near the simplification tolerance at any zoom: a whole and a parted
+    // shard store its corners on different grids, so a borderline size could
+    // keep it in one and drop it in the other.
     features.push({
       type: 'Feature',
       properties: { n: 31 },
-      geometry: { type: 'Polygon', coordinates: square(14.5, 57, 14.5004, 57.0003) }
+      geometry: { type: 'Polygon', coordinates: square(14.5, 57, 14.5006, 57.0004) }
     });
     writeFC(path.join(tmp, 'depare.geojson'), features);
   });

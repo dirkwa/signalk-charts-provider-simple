@@ -23,8 +23,9 @@
  *    tiles with several parts are merged layer by layer before going into
  *    the MBTiles; otherwise tiles go straight in.
  *
- * Geometry is kept exactly (no simplification, no dropped small polygons, no
- * feature or tile size limits), as the S-57 pipeline ran tippecanoe.
+ * Geometry is kept to tile resolution: simplified by at most half a tile unit
+ * below a source's maxzoom and exact at it, with no feature or tile size
+ * limits, as the S-57 pipeline ran tippecanoe.
  */
 
 import fs from 'node:fs';

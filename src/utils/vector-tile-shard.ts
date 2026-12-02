@@ -426,6 +426,9 @@ function shardFrame(task: ShardTask): ShardFrame {
 // chunks instead of all of a shard's at once.
 const limits = { pendingChars: 32 * 1024 * 1024 };
 
+// geojson-vt's simplification tolerance, in tile units below a group's maxzoom.
+const SIMPLIFY_TOLERANCE = 0.5;
+
 /**
  * Read a shard into geojson-vt indexes, one or more per group: once the
  * parsed features waiting for an index pass `limits.pendingChars`, the group holding
@@ -458,9 +461,9 @@ function indexShard(task: ShardTask): GroupIndex[] {
         layer: meta.layer,
         minzoom: meta.minzoom,
         maxzoom: meta.maxzoom,
-        // tolerance 0: charts keep every vertex (tippecanoe ran with
-        // --no-line-simplification / --no-tiny-polygon-reduction for the same
-        // reason — simplification eats harbour basins and narrow channels).
+        // Half a tile unit is less than rounding to the tile grid moves a
+        // point, so harbour basins and narrow channels keep their shape; at
+        // maxZoom geojson-vt keeps every vertex whatever the tolerance.
         // indexMaxZoom 0: build nothing up front; the walk drills to each
         // tile it needs.
         index: new GeoJSONVT(
@@ -469,7 +472,7 @@ function indexShard(task: ShardTask): GroupIndex[] {
             maxZoom: local(meta.maxzoom),
             indexMaxZoom: 0,
             indexMaxPoints: 0,
-            tolerance: 0,
+            tolerance: SIMPLIFY_TOLERANCE,
             extent: task.extent,
             buffer: task.buffer
           }
@@ -893,9 +896,9 @@ function writeRootTile(task: ShardTask, emit: (tiles: EncodedTile[]) => void): S
 }
 
 /**
- * A tile's feature in the shape vt-pbf encodes. geojson-vt keeps every source
- * vertex (tolerance 0) and only then rounds them to the tile grid, so at low
- * zooms long runs of vertices land on one grid point. Dropping a vertex equal
+ * A tile's feature in the shape vt-pbf encodes. geojson-vt rounds the vertices
+ * it keeps to the tile grid, so neighbours can land on one grid point; at
+ * maxZoom it keeps every source vertex. Dropping a vertex equal
  * to the one before it loses nothing at tile resolution. A ring with no area
  * goes too, since renderers skip it, and so does a line left with fewer than
  * two points. Null when nothing is left.

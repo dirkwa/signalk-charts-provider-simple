@@ -167,7 +167,9 @@ Two details make the shards cheap:
   the shard's tile. Nothing then reaches the edge of the rescaled world, where
   geojson-vt would clamp latitudes or wrap copies across the antimeridian.
 
-Geometry is kept as it is: no simplification, no dropped small polygons, no
+Geometry is kept to tile resolution: below a source's maxzoom geojson-vt
+simplifies by at most half a tile unit, less than rounding to the tile grid
+moves a point, and at the maxzoom it keeps every vertex. There are no
 feature or tile size limits, and a generous tile buffer (`vector-tiler.ts`),
 so that harbour basins and narrow channels survive. List
 attributes (`COLOUR`, `CATLIT`, …) are joined with commas and null attributes
