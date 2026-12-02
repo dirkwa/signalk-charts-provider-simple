@@ -1172,7 +1172,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     );
     onlineTileProxy = new OnlineTileProxy(
       onlineTileStore,
-      httpTileFetcher(`signalk-charts-provider-simple/${pluginVersion}`),
+      httpTileFetcher(
+        `signalk-charts-provider-simple/${pluginVersion} (+https://github.com/dirkwa/signalk-charts-provider-simple)`
+      ),
       Date.now,
       () => gate.mayFetchCharts()
     );

@@ -21,6 +21,7 @@ import {
   updateOnlineChartFile,
   isMaskable,
   writeOnlineChartFile,
+  type CustomOnlineChart,
   type OnlineChartResolver
 } from '../dist/utils/online-charts.js';
 import type { MergedOnlineChart } from '../dist/catalog/merged-catalog-schema.js';
@@ -500,6 +501,66 @@ describe('online charts added by URL', () => {
   it('accepts TMS and shifted tile templates', () => {
     for (const url of ['https://t/{z}/{x}/{-y}.png', 'https://t/{z-2}/{y}/{x}']) {
       assert.strictEqual(customOnlineChartProblem({ type: 'tilelayer', url }), null, url);
+    }
+  });
+
+  it('passes a plain-http chart through the server, without keeping its tiles', () => {
+    const served = (c: CustomOnlineChart) =>
+      onlineChartProvider(
+        '/charts/c.onlinechart.json',
+        { catalogId: customChartId(c), name: 'C', custom: c },
+        () => undefined
+      );
+    const tiles = served({ type: 'tilelayer', url: 'http://t.example/{z}/{x}/{y}.png' });
+    assert.strictEqual(tiles?.v2.url, '~tilePath~/c/{z}/{x}/{y}');
+    assert.deepStrictEqual(tiles._offlineSource, {
+      kind: 'xyz',
+      url: 'http://t.example/{z}/{x}/{y}.png'
+    });
+    assert.strictEqual(tiles._keepTiles, false);
+
+    const wms = served({ type: 'WMS', url: 'http://w.example/ows', layers: ['a'] });
+    assert.strictEqual(wms?.type, 'tilelayer');
+    assert.deepStrictEqual(wms._offlineSource, {
+      kind: 'wms',
+      url: 'http://w.example/ows',
+      layers: ['a']
+    });
+    assert.strictEqual(wms._keepTiles, false);
+  });
+
+  it('keeps the refresh interval of a time-dependent chart it passes through', () => {
+    const radar = entry({
+      id: 'http-radar',
+      chart: { type: 'WMS', url: 'http://w.example/ows', layers: ['radar'] },
+      temporal: { kind: 'observation', refreshInterval: 300000 }
+    });
+    const provider = onlineChartProvider(
+      '/charts/radar.onlinechart.json',
+      { catalogId: 'http-radar', name: 'Radar' },
+      (id) => (id === 'http-radar' ? radar : undefined)
+    );
+    assert.deepStrictEqual(provider?._offlineSource, {
+      kind: 'wms',
+      url: 'http://w.example/ows',
+      layers: ['radar']
+    });
+    assert.strictEqual(provider.refreshInterval, 300000);
+  });
+
+  it('leaves an https chart, or a template only the plotter can fill in, to the plotter', () => {
+    for (const url of [
+      'https://t.example/{z}/{x}/{y}.png',
+      'http://{s}.t.example/{z}/{x}/{y}.png'
+    ]) {
+      const c = { type: 'tilelayer' as const, url };
+      const provider = onlineChartProvider(
+        '/charts/c.onlinechart.json',
+        { catalogId: customChartId(c), name: 'C', custom: c },
+        () => undefined
+      );
+      assert.strictEqual(provider?.v2.url, url, url);
+      assert.strictEqual(provider._offlineSource, undefined, url);
     }
   });
 
