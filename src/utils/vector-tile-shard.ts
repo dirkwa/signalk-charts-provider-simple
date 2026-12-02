@@ -569,9 +569,11 @@ export function tileShard(task: ShardTask, emit: (tiles: EncodedTile[]) => void)
     const next: GroupIndex[] = [];
     for (const g of node.active) {
       const tile = g.index.getTileRaw(vz, vx, vy);
-      if (!tile || tile.features.length === 0) {
+      if (!tile) {
         continue;
       }
+      // A tile whose features were all too small to keep at this zoom still
+      // holds them for its children.
       next.push(g);
       if (z >= g.minzoom) {
         for (const f of tile.features) {
