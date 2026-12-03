@@ -60,10 +60,10 @@ function initConvertTab(): void {
         <p class="description">
           Upload a ZIP file containing S-57 ENC files (.000) from your national hydrographic office,
           or convert a folder of them that is already on the Signal K server.
-          Charts are converted to vector MBTiles inside Signal K with
+          By default, charts are converted to vector MBTiles inside Signal K with
           <a href="https://gdal.org/" target="_blank" rel="noopener">GDAL</a> compiled to
           WebAssembly (<a href="https://gdal3.js.org/" target="_blank" rel="noopener">gdal3.js</a>);
-          nothing else needs to be installed.
+          nothing else needs to be installed. The note above says which engine is set.
         </p>
         <div class="convert-upload-area" data-needs="readwrite" id="s57DropZone">
           <div class="convert-upload-icon">
@@ -107,7 +107,7 @@ function initConvertTab(): void {
         <p class="description">
           Upload a ZIP file containing BSB raster charts (.kap files), or convert a folder of
           them that is already on the Signal K server.
-          Charts are converted to MBTiles inside Signal K with
+          By default, charts are converted to MBTiles inside Signal K with
           <a href="https://gdal.org/" target="_blank" rel="noopener">GDAL</a> compiled to WebAssembly.
         </p>
         <div class="convert-upload-area" data-needs="readwrite" id="rncDropZone">
