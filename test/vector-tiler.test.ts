@@ -601,6 +601,46 @@ describe('buildVectorMbtiles', () => {
   });
 });
 
+describe('buildVectorMbtiles and a feature too small for the low zooms', () => {
+  let tmp: string;
+  let db: DatabaseSync;
+  const lon = 14.5;
+  const lat = 57;
+
+  before(async () => {
+    tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-charts-tiny-'));
+    writeFC(path.join(tmp, 'morfac.geojson'), [
+      {
+        type: 'Feature',
+        properties: { n: 1 },
+        geometry: { type: 'Polygon', coordinates: square(lon, lat, lon + 0.00005, lat + 0.00003) }
+      }
+    ]);
+    const output = path.join(tmp, 'tiny.mbtiles');
+    await withWorkerPool(2, undefined, (pool) =>
+      buildVectorMbtiles({
+        sources: [
+          { layer: 'MORFAC', minzoom: 9, maxzoom: 14, files: [path.join(tmp, 'morfac.geojson')] }
+        ],
+        output,
+        scratchDir: path.join(tmp, 'scratch'),
+        pool,
+        name: 'tiny'
+      })
+    );
+    db = new DatabaseSync(output);
+  });
+  after(() => {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('is dropped below maxzoom and kept at it', () => {
+    assert.strictEqual(readTileAt(db, lon, lat, 9), null);
+    assert.strictEqual(readTileAt(db, lon, lat, 14)?.layers.MORFAC?.length, 1);
+  });
+});
+
 describe('buildVectorMbtiles with a shard size limit', () => {
   let tmp: string;
   before(() => {
@@ -621,10 +661,13 @@ describe('buildVectorMbtiles with a shard size limit', () => {
       geometry: { type: 'Point', coordinates: [10.6, 54.5] }
     });
     // Alone in its quarter, and too small for the grid of the tiles above it.
+    // Not near the simplification tolerance at any zoom: a whole and a parted
+    // shard store its corners on different grids, so a borderline size could
+    // keep it in one and drop it in the other.
     features.push({
       type: 'Feature',
       properties: { n: 31 },
-      geometry: { type: 'Polygon', coordinates: square(14.5, 57, 14.5004, 57.0003) }
+      geometry: { type: 'Polygon', coordinates: square(14.5, 57, 14.5006, 57.0004) }
     });
     writeFC(path.join(tmp, 'depare.geojson'), features);
   });
