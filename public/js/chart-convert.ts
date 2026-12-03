@@ -14,7 +14,7 @@ interface S57StatusResponse {
   conversions?: Record<string, { status: string; message?: string }>;
   conversionAvailable?: boolean;
   conversionEngine?: 'container' | 'wasm';
-  conversionEnginePreference?: 'auto' | 'container' | 'wasm';
+  conversionEnginePreference?: 'container' | 'wasm';
   wasmConverter?: string;
   containerRuntimeVersion?: string | null;
 }
@@ -60,12 +60,10 @@ function initConvertTab(): void {
         <p class="description">
           Upload a ZIP file containing S-57 ENC files (.000) from your national hydrographic office,
           or convert a folder of them that is already on the Signal K server.
-          Charts are converted to vector MBTiles with
-          <a href="https://gdal.org/" target="_blank" rel="noopener">GDAL</a> and
-          <a href="https://github.com/felt/tippecanoe" target="_blank" rel="noopener">tippecanoe</a>
-          in a helper container when one is available, or inside Signal K with GDAL compiled to
-          WebAssembly (<a href="https://gdal3.js.org/" target="_blank" rel="noopener">gdal3.js</a>),
-          which needs no container runtime.
+          By default, charts are converted to vector MBTiles inside Signal K with
+          <a href="https://gdal.org/" target="_blank" rel="noopener">GDAL</a> compiled to
+          WebAssembly (<a href="https://gdal3.js.org/" target="_blank" rel="noopener">gdal3.js</a>);
+          nothing else needs to be installed. The note above says which engine is set.
         </p>
         <div class="convert-upload-area" data-needs="readwrite" id="s57DropZone">
           <div class="convert-upload-icon">
@@ -109,9 +107,8 @@ function initConvertTab(): void {
         <p class="description">
           Upload a ZIP file containing BSB raster charts (.kap files), or convert a folder of
           them that is already on the Signal K server.
-          Charts are converted to MBTiles with
-          <a href="https://gdal.org/" target="_blank" rel="noopener">GDAL</a>, in a helper container
-          when one is available, or inside Signal K with GDAL compiled to WebAssembly.
+          By default, charts are converted to MBTiles inside Signal K with
+          <a href="https://gdal.org/" target="_blank" rel="noopener">GDAL</a> compiled to WebAssembly.
         </p>
         <div class="convert-upload-area" data-needs="readwrite" id="rncDropZone">
           <div class="convert-upload-icon">
@@ -280,20 +277,11 @@ async function showConvertEngine(): Promise<void> {
     note.innerHTML =
       `<strong>Chart conversion is set to use a helper container, but none is available.</strong> ` +
       `Install the ${signalkContainer} plugin from the App Store, or set the conversion engine ` +
-      `to automatic in the plugin configuration.`;
+      `to WebAssembly in the plugin configuration.`;
   } else if (data.conversionEngine === 'container') {
-    note.innerHTML =
-      `Charts are converted with ${container}, through the ${signalkContainer} plugin.` +
-      (data.conversionEnginePreference === 'container'
-        ? ''
-        : ` If a conversion cannot run there, ${wasm} converts it instead.`);
-  } else if (data.conversionEnginePreference === 'wasm') {
-    note.innerHTML = `Charts are converted with ${wasm}, as set in the plugin configuration.`;
+    note.innerHTML = `Charts are converted with ${container}, through the ${signalkContainer} plugin, as set in the plugin configuration.`;
   } else if (data.conversionEngine === 'wasm') {
-    note.innerHTML =
-      `Charts are converted with ${wasm}; no container runtime is needed. ` +
-      `With the ${signalkContainer} plugin and Docker or Podman, they are converted with GDAL ` +
-      `and tippecanoe in a helper container instead.`;
+    note.innerHTML = `Charts are converted with ${wasm}.`;
   } else {
     return;
   }

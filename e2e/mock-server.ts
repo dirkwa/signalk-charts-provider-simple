@@ -508,7 +508,7 @@ export function startMockServer(
     res.json({
       conversionAvailable: true,
       conversionEngine: 'wasm',
-      conversionEnginePreference: 'auto',
+      conversionEnginePreference: 'wasm',
       converter: 'built-in GDAL (WebAssembly, gdal3.js 2.8.1)',
       wasmConverter: 'gdal3.js 2.8.1',
       containerRuntimeAvailable: false,

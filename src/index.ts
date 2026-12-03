@@ -83,7 +83,6 @@ import {
   chooseConversionBackend,
   CONVERSION_ABORTED_MESSAGE,
   describeBackend,
-  fallbackNote,
   getConversionEnginePreference,
   setConversionEnginePreference
 } from './utils/conversion-backend.js';
@@ -550,13 +549,12 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           type: 'string',
           title: 'Chart conversion engine',
           description:
-            '"auto" (default) converts with GDAL and tippecanoe in a helper container when the signalk-container plugin ' +
-            'and a Docker or Podman runtime are available, and with the built-in GDAL (WebAssembly, no container needed) ' +
-            'when they are not, or when the helper image cannot be downloaded. ' +
-            '"container" always uses the helper container and fails a conversion it cannot run. ' +
-            '"wasm" always uses the built-in GDAL.',
-          enum: ['auto', 'container', 'wasm'],
-          default: 'auto'
+            '"wasm" (default) converts with the built-in GDAL (WebAssembly) inside Signal K; nothing else is needed. ' +
+            '"container" converts with GDAL and tippecanoe in a helper container, through the signalk-container plugin ' +
+            'and Docker or Podman. It needs less memory in the Signal K process, for computers with little RAM, ' +
+            'and fails a conversion it cannot run.',
+          enum: ['wasm', 'container'],
+          default: 'wasm'
         },
         onlineCacheLimitMB: {
           type: 'integer',
@@ -1335,9 +1333,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       return;
     }
 
-    // Look for signalk-container in the background: conversion works without
-    // it (the WebAssembly fallback), so nothing here waits for it. A
-    // conversion requested meanwhile waits for the discovery instead.
+    // Look for signalk-container in the background: only a conversion set to
+    // the container toolchain needs it, and one requested meanwhile waits for
+    // the discovery.
     void discoverContainerRuntime(started);
 
     startCatalogUpdateChecker();
@@ -4171,22 +4169,19 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     });
 
     readonly.get('/catalog-s57-status', (_req: Request, res: Response) => {
-      // Conversion is always available: the container toolchain when
-      // signalk-container has a runtime, the built-in GDAL (WebAssembly)
-      // otherwise. `containerRuntime*` report the runtime itself;
-      // `conversionEngine` is the toolchain the next conversion is expected
-      // to use (it can still fall back, e.g. when the image cannot be pulled).
-      // `podmanAvailable` keeps meaning "conversion available" for UIs
-      // written before the fallback existed, which disabled conversion on it.
+      // The built-in GDAL (WebAssembly) converts unless the plugin is set to
+      // the container toolchain, which then needs a signalk-container
+      // runtime. `containerRuntime*` report the runtime itself.
+      // `podmanAvailable` keeps meaning "conversion available" for UIs that
+      // disabled conversion on it.
       const rt = getContainerManager()?.getRuntime() ?? null;
       const preference = getConversionEnginePreference();
-      const engine = preference !== 'wasm' && rt !== null ? 'container' : 'wasm';
       const version = rt ? `${rt.runtime} version ${rt.version}` : null;
       res.json({
         conversionAvailable: preference !== 'container' || rt !== null,
-        conversionEngine: engine,
+        conversionEngine: preference,
         conversionEnginePreference: preference,
-        converter: describeBackend(engine),
+        converter: describeBackend(preference),
         wasmConverter: gdalBuildId(),
         containerRuntimeAvailable: rt !== null,
         containerRuntimeVersion: version,
@@ -6248,10 +6243,6 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             app.debug(msg);
           }
         });
-        const engineNote = fallbackNote(engine);
-        if (engineNote) {
-          appendCatalogLog(id, engineNote);
-        }
         appendCatalogLog(id, `Conversion engine: ${describeBackend(engine.backend)}`);
 
         // 1-3. Bring the set's cache up to date: download and read with GDAL

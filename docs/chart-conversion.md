@@ -3,42 +3,40 @@
 The plugin converts S-57 ENC, BSB/KAP raster charts, pilot charts and
 shapefile basemaps to MBTiles with one of two toolchains:
 
-- **The container toolchain** (preferred): GDAL, tippecanoe and tile-join in
-  the `charts-toolbox` image, run as helper jobs through the
-  [`signalk-container`](https://github.com/dirkwa/signalk-container) plugin
-  (`src/utils/s57-container.ts`, `src/utils/rnc-container.ts`; the image is
-  described in [charts-toolbox-image.md](charts-toolbox-image.md)).
-- **The WebAssembly toolchain** (fallback): GDAL compiled to WebAssembly and a
+- **The WebAssembly toolchain** (default): GDAL compiled to WebAssembly and a
   built-in vector tiler, inside the Signal K process. Nothing else has to be
   installed: no Docker or Podman, no helper image, no `signalk-container`, no
   GDAL or tippecanoe on the host. A Raspberry Pi, a Signal K container and a
   bare-metal server convert the same way. Most of this page describes it.
+- **The container toolchain** (optional): GDAL, tippecanoe and tile-join in
+  the `charts-toolbox` image, run as helper jobs through the
+  [`signalk-container`](https://github.com/dirkwa/signalk-container) plugin
+  (`src/utils/s57-container.ts`, `src/utils/rnc-container.ts`; the image is
+  described in [charts-toolbox-image.md](charts-toolbox-image.md)). It keeps
+  the conversion's memory out of the Signal K process, which can matter on a
+  computer with little RAM.
 
 ## Choosing the toolchain
 
-`src/utils/conversion-backend.ts` picks the toolchain once per conversion,
-before it writes anything, so a fallback never meets a half-finished container
-run. The container toolchain is used when all of these hold:
+The plugin's `conversionEngine` setting chooses: `wasm` (the default) or
+`container`. A configuration saved with the former `auto` converts with
+WebAssembly. `src/utils/conversion-backend.ts` applies it once per
+conversion, before it writes anything. Set to `container`, a conversion runs
+there only when all of these hold, and otherwise fails with the reason:
 
 1. `signalk-container` published its manager and detected a Docker or Podman
    runtime. A conversion requested while the startup discovery still runs
-   waits for it, rather than falling back only because the plugins started
-   in a different order; a manager published after the discovery gave up is
-   taken up once its runtime is detected (`container-manager.ts`).
-2. The `charts-toolbox` image is present, or could be pulled now. A boat
-   offline without the image converts with WebAssembly instead of failing.
+   waits for it; a manager published after the discovery gave up is taken up
+   once its runtime is detected (`container-manager.ts`).
+2. The `charts-toolbox` image is present, or could be pulled now.
 3. Every folder the conversion mounts resolves to a mount source for the
    helper container (`resolveHostPath`). S-57 cells are staged (hardlinked,
    or copied across file systems) into the conversion's scratch folder in the
    data dir, with their update files, so a folder of cells outside the data
-   dir still converts in the container; BSB charts are read where they lie,
-   so a folder the container cannot mount falls back.
+   dir still converts in the container; BSB charts are read where they lie.
 
-Otherwise the WebAssembly toolchain runs, and the conversion log says why. The
-plugin's `conversionEngine` setting pins a toolchain: `container` fails a
-conversion it cannot run there, with the reason, and `wasm` never looks for a
-container. `GET /catalog-s57-status` reports the runtime and the toolchain the
-next conversion is expected to use; the Convert tab shows it.
+`GET /catalog-s57-status` reports the runtime and the toolchain set; the
+Convert tab shows it.
 
 What differs between the two:
 

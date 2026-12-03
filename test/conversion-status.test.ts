@@ -203,7 +203,7 @@ describe('Conversion availability', () => {
     assert.strictEqual(body.podmanAvailable, true);
   });
 
-  it('reports the container toolchain once signalk-container has a runtime', async () => {
+  it('reports the container toolchain when set to it and signalk-container has a runtime', async () => {
     const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'conversion-status-'));
     tempDirs.push(tempDir);
     const chartPath = path.join(tempDir, 'charts');
@@ -226,7 +226,7 @@ describe('Conversion availability', () => {
     plugins.push(plugin);
     const { router, handlers } = createRouterStub();
     plugin.registerWithRouter?.(router);
-    plugin.start({ chartPath, wfsProxy: false }, () => {});
+    plugin.start({ chartPath, wfsProxy: false, conversionEngine: 'container' }, () => {});
     await waitFor(() => recording.statuses.includes('Started'), 'startup');
 
     const status = handlers.get('get /catalog-s57-status');

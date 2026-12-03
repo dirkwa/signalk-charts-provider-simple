@@ -122,19 +122,19 @@ The WFS Data tab shows what is kept from each server, how much of it is due for 
 |--------|--------|-----------|--------|
 | **MBTiles** | Direct download | None needed | Raster or vector tiles |
 | **PMTiles** | Direct download, upload or the chart folder | None needed | Raster or vector tiles |
-| **S-57 ENC** (.000) | ENC Charts tab, custom upload, server folder | GDAL + tippecanoe (containerized), or GDAL (WebAssembly) + built-in vector tiler | Vector MBTiles with S-52 styling |
-| **BSB Raster** (.kap) | RNC catalogs, custom upload, server folder | GDAL (containerized or WebAssembly) | Raster MBTiles (PNG) |
-| **Pilot Charts** (.kap in .tar.xz) | Pilot catalog | GDAL (containerized or WebAssembly) | Raster MBTiles (PNG) |
-| **OSM Basemap** | General catalog | GDAL (containerized or WebAssembly) | Raster MBTiles (PNG) |
+| **S-57 ENC** (.000) | ENC Charts tab, custom upload, server folder | GDAL (WebAssembly) + built-in vector tiler, or GDAL + tippecanoe (containerized) | Vector MBTiles with S-52 styling |
+| **BSB Raster** (.kap) | RNC catalogs, custom upload, server folder | GDAL (WebAssembly or containerized) | Raster MBTiles (PNG) |
+| **Pilot Charts** (.kap in .tar.xz) | Pilot catalog | GDAL (WebAssembly or containerized) | Raster MBTiles (PNG) |
+| **OSM Basemap** | General catalog | GDAL (WebAssembly or containerized) | Raster MBTiles (PNG) |
 
-### Helper container, with a built-in fallback
+### Built in, with an optional helper container
 
-Displaying charts (serving tiles from `.mbtiles`) needs nothing extra, and neither does converting them (S-57 ENC, BSB raster, Pilot Charts, basemaps). Each conversion picks one of two toolchains:
+Displaying charts (serving tiles from `.mbtiles`) needs nothing extra, and neither does converting them (S-57 ENC, BSB raster, Pilot Charts, basemaps). The **Chart conversion engine** setting chooses one of two toolchains:
 
-1. **Helper container (preferred).** With the [`signalk-container`](https://github.com/dirkwa/signalk-container) plugin and a Docker- or Podman-compatible runtime, charts convert with GDAL, tippecanoe and tile-join in the `charts-toolbox` image, each IHO band of an ENC bundle in its own tippecanoe pass. The Signal K App Store lists `signalk-container` as a recommended plugin on the Charts Provider Simple detail page.
-2. **Built in (fallback).** Otherwise [GDAL](https://gdal.org/) compiled to WebAssembly ([gdal3.js](https://gdal3.js.org/)) reads the charts inside Signal K and the plugin's own parallel vector tiler builds the MBTiles. Nothing has to be installed, and it works the same on a Raspberry Pi, bare metal, or with Signal K itself in Docker.
+1. **Built in (`wasm`, the default).** [GDAL](https://gdal.org/) compiled to WebAssembly ([gdal3.js](https://gdal3.js.org/)) reads the charts inside Signal K and the plugin's own parallel vector tiler builds the MBTiles. Nothing has to be installed, and it works the same on a Raspberry Pi, bare metal, or with Signal K itself in Docker.
+2. **Helper container (`container`).** With the [`signalk-container`](https://github.com/dirkwa/signalk-container) plugin and a Docker- or Podman-compatible runtime, charts convert with GDAL, tippecanoe and tile-join in the `charts-toolbox` image, each IHO band of an ENC bundle in its own tippecanoe pass. It is slower, but the conversion's memory stays out of the Signal K process, which can help a computer with little RAM. A conversion the container cannot run (`signalk-container` not installed or without a runtime, the helper image missing and not downloadable, a folder that cannot be mounted into it) fails with the reason.
 
-The built-in toolchain takes over whenever the container one cannot run a conversion: `signalk-container` is not installed or found no runtime, the helper image is missing and cannot be downloaded (a boat offline), or a folder the conversion reads cannot be mounted into the helper container. The conversion log names the toolchain used and why, and the Convert tab says which one is in use. The **Chart conversion engine** setting can pin either one: `container` fails a conversion the container cannot run instead of falling back, `wasm` never uses a container. See [docs/chart-conversion.md](chart-conversion.md) for how both work.
+A configuration saved with the former `auto` setting converts with the built-in toolchain. The conversion log names the toolchain used, and the Convert tab says which one is set. See [docs/chart-conversion.md](chart-conversion.md) for how both work.
 
 `signalk-container` itself needs a Docker- or Podman-compatible runtime on the host. Both engines work the same way; pick whichever is easier:
 
@@ -158,9 +158,9 @@ The container toolchain uses one combined image that `signalk-container` pulls a
 - **Signal K in Docker / Podman with a named volume** — the helper container mounts the same named volume.
 - **Signal K in Docker / Podman with bind-mounted data** — the helper container gets the resolved host path, even when the in-container path doesn't match the host path.
 
-**Signal K running in Docker?** Runtime and socket setup is handled by `signalk-container` — see [docs/running-in-docker.md](running-in-docker.md). Without it, the built-in toolchain converts inside the Signal K container.
+**Signal K running in Docker?** The built-in toolchain converts inside the Signal K container. For the helper container, runtime and socket setup is handled by `signalk-container` — see [docs/running-in-docker.md](running-in-docker.md).
 
-Chart sets keep each downloaded cell's GDAL output, keyed by the toolchain that read it: when the toolchain changes (the container became available, or the setting changed), the next update reads the cells again once.
+Chart sets keep each downloaded cell's GDAL output, keyed by the toolchain that read it: when the setting changes, the next update reads the cells again once.
 
 Conversion concurrency is configurable — see the [CPU budget](#cpu-budget) section.
 

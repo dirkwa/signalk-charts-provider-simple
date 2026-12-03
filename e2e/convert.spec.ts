@@ -13,7 +13,7 @@ test.describe('convert charts already on the server', () => {
     const note = page.locator('#convertEngineNote');
     await expect(note).toBeVisible();
     await expect(note).toContainText('the built-in GDAL (WebAssembly, gdal3.js 2.8.1)');
-    await expect(note).toContainText('signalk-container');
+    await expect(note).not.toContainText('signalk-container');
   });
 
   test('converts an S-57 folder with the chosen zoom levels', async ({ page }) => {
