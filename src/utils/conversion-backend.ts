@@ -1,19 +1,14 @@
 /**
  * Which toolchain converts a chart.
  *
- * The container toolchain is preferred: GDAL, tippecanoe and tile-join in the
- * charts-toolbox image, run through the `signalk-container` plugin. GDAL
- * compiled to WebAssembly (gdal3.js) with the built-in vector tiler, inside
- * the Signal K process, takes over whenever the container toolchain cannot
- * run: signalk-container is not installed or found no runtime, the image is
- * missing and cannot be pulled (a boat offline), or a folder the conversion
- * uses cannot be mounted into the helper container. The choice is made once
- * per conversion, before it writes anything, so a fallback never meets a
- * half-finished container run.
- *
- * The plugin's `conversionEngine` setting can pin either toolchain: pinned to
- * the container, a conversion it cannot run fails with the reason instead of
- * falling back.
+ * GDAL compiled to WebAssembly (gdal3.js) with the built-in vector tiler,
+ * inside the Signal K process, converts every chart unless the plugin's
+ * `conversionEngine` setting is `container`. Then GDAL, tippecanoe and
+ * tile-join in the charts-toolbox image, run through the `signalk-container`
+ * plugin, convert it: it needs less memory in the Signal K process, and a
+ * conversion it cannot run (no runtime, the image missing and not pullable,
+ * a folder that cannot be mounted) fails with the reason. The choice is made
+ * once per conversion, before it writes anything.
  */
 
 import { CHARTS_TOOLBOX_IMAGE } from './container-images.js';
@@ -29,15 +24,15 @@ export type ConversionBackend = 'container' | 'wasm';
 // (the Custom Catalogs flow) detect cancellation via their own flag, so this
 // is just a recognizable stop signal.
 export const CONVERSION_ABORTED_MESSAGE = 'Conversion cancelled';
-export type ConversionEnginePreference = 'auto' | ConversionBackend;
+let preference: ConversionBackend = 'wasm';
 
-let preference: ConversionEnginePreference = 'auto';
-
+// Configurations saved before WebAssembly became the default may still say
+// `auto`; that, like any value but `container`, now means WebAssembly.
 export function setConversionEnginePreference(value: string | undefined): void {
-  preference = value === 'container' || value === 'wasm' ? value : 'auto';
+  preference = value === 'container' ? 'container' : 'wasm';
 }
 
-export function getConversionEnginePreference(): ConversionEnginePreference {
+export function getConversionEnginePreference(): ConversionBackend {
   return preference;
 }
 
@@ -72,8 +67,6 @@ export interface ConversionReport {
 
 export interface BackendChoice {
   backend: ConversionBackend;
-  /** Why the container toolchain was passed over, when it was preferred. */
-  fallbackReason?: string;
 }
 
 export interface ChooseBackendOptions {
@@ -116,30 +109,19 @@ async function containerUnavailableReason(opts: ChooseBackendOptions): Promise<s
 }
 
 /**
- * Pick the toolchain for one conversion. Never throws when the setting is
- * `auto`; pinned to `container`, throws with the reason it cannot run.
+ * Pick the toolchain for one conversion. Set to `container`, throws with the
+ * reason it cannot run.
  */
 export async function chooseConversionBackend(opts: ChooseBackendOptions): Promise<BackendChoice> {
-  const pinned = preference;
-  if (pinned === 'wasm') {
+  if (preference === 'wasm') {
     return { backend: 'wasm' };
   }
   const reason = await containerUnavailableReason(opts);
-  if (reason === null) {
-    return { backend: 'container' };
-  }
-  if (pinned === 'container') {
+  if (reason !== null) {
     throw new Error(
       `Chart conversion is set to use the container toolchain, but ${reason}. ` +
-        'Install signalk-container from the App Store, or set the conversion engine to automatic.'
+        'Install signalk-container from the App Store, or set the conversion engine to WebAssembly.'
     );
   }
-  return { backend: 'wasm', fallbackReason: reason };
-}
-
-/** The log line a fallback leaves, so the user sees which toolchain ran and why. */
-export function fallbackNote(choice: BackendChoice): string | null {
-  return choice.fallbackReason
-    ? `Container toolchain not used: ${choice.fallbackReason}. Converting with ${describeBackend('wasm')}.`
-    : null;
+  return { backend: 'container' };
 }

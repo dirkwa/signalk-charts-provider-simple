@@ -1,5 +1,5 @@
 /**
- * The choice between the container toolchain and its WebAssembly fallback
+ * The choice between the WebAssembly toolchain and the container one
  * (conversion-backend.ts), and the converters' dispatch on it, against a fake
  * signalk-container manager.
  */
@@ -13,7 +13,6 @@ import path from 'node:path';
 import {
   backendBuildId,
   chooseConversionBackend,
-  fallbackNote,
   setConversionEnginePreference
 } from '../dist/utils/conversion-backend.js';
 import {
@@ -72,27 +71,47 @@ function fakeManager(opts: FakeOptions = {}): Fake {
 beforeEach(() => {
   _resetContainerManagerForTests();
   delete globalThis.__signalk_containerManager;
-  setConversionEnginePreference('auto');
+  setConversionEnginePreference('container');
 });
 
 afterEach(() => {
   _resetContainerManagerForTests();
   delete globalThis.__signalk_containerManager;
-  setConversionEnginePreference('auto');
+  setConversionEnginePreference('container');
 });
 
 describe('chooseConversionBackend', () => {
-  it('falls back to WebAssembly without signalk-container, saying why', async () => {
+  it('converts with WebAssembly by default, never looking at the container', async () => {
+    const fake = fakeManager();
+    globalThis.__signalk_containerManager = fake.manager;
+    setConversionEnginePreference(undefined);
     const choice = await chooseConversionBackend({ mountPaths: [os.tmpdir()] });
-    assert.strictEqual(choice.backend, 'wasm');
-    assert.match(choice.fallbackReason ?? '', /signalk-container/);
-    assert.match(fallbackNote(choice) ?? '', /Container toolchain not used/);
+    assert.deepStrictEqual(choice, { backend: 'wasm' });
+    assert.deepStrictEqual(fake.imageChecks, []);
   });
 
-  it('falls back when signalk-container found no runtime', async () => {
+  it('reads a saved "auto" or an unknown setting as WebAssembly', async () => {
+    globalThis.__signalk_containerManager = fakeManager().manager;
+    for (const value of ['auto', 'docker']) {
+      setConversionEnginePreference(value);
+      const choice = await chooseConversionBackend({ mountPaths: [os.tmpdir()] });
+      assert.strictEqual(choice.backend, 'wasm', value);
+    }
+  });
+
+  it('set to the container, fails without signalk-container', async () => {
+    await assert.rejects(
+      chooseConversionBackend({ mountPaths: [os.tmpdir()] }),
+      /set to use the container toolchain, but signalk-container/
+    );
+  });
+
+  it('set to the container, fails when signalk-container found no runtime', async () => {
     globalThis.__signalk_containerManager = fakeManager({ runtime: false }).manager;
-    const choice = await chooseConversionBackend({ mountPaths: [os.tmpdir()] });
-    assert.strictEqual(choice.backend, 'wasm');
+    await assert.rejects(
+      chooseConversionBackend({ mountPaths: [os.tmpdir()] }),
+      /found no container runtime/
+    );
   });
 
   it('uses the container toolchain when the runtime, image and mounts are there', async () => {
@@ -106,54 +125,29 @@ describe('chooseConversionBackend', () => {
       }
     });
     assert.deepStrictEqual(choice, { backend: 'container' });
-    assert.strictEqual(fallbackNote(choice), null);
     assert.deepStrictEqual(fake.imageChecks, [CHARTS_TOOLBOX_IMAGE]);
     assert.strictEqual(checking, 1);
   });
 
-  it('falls back when the image is missing and cannot be pulled (offline)', async () => {
+  it('fails when the image is missing and cannot be pulled (offline)', async () => {
     globalThis.__signalk_containerManager = fakeManager({
       imageExists: false,
       pullFails: true
     }).manager;
-    const choice = await chooseConversionBackend({ mountPaths: [os.tmpdir()] });
-    assert.strictEqual(choice.backend, 'wasm');
-    assert.match(choice.fallbackReason ?? '', /image is not available.*no route to ghcr\.io/);
-  });
-
-  it('falls back when a folder cannot be mounted into the helper container', async () => {
-    globalThis.__signalk_containerManager = fakeManager({
-      unmountable: (p) => p === '/media/usb/charts'
-    }).manager;
-    const choice = await chooseConversionBackend({
-      mountPaths: [os.tmpdir(), '/media/usb/charts']
-    });
-    assert.strictEqual(choice.backend, 'wasm');
-    assert.match(choice.fallbackReason ?? '', /\/media\/usb\/charts cannot be mounted/);
-  });
-
-  it('pinned to the container, fails instead of falling back', async () => {
-    setConversionEnginePreference('container');
     await assert.rejects(
       chooseConversionBackend({ mountPaths: [os.tmpdir()] }),
-      /set to use the container toolchain, but signalk-container/
+      /image is not available.*no route to ghcr\.io/
     );
   });
 
-  it('pinned to WebAssembly, never looks at the container', async () => {
-    const fake = fakeManager();
-    globalThis.__signalk_containerManager = fake.manager;
-    setConversionEnginePreference('wasm');
-    const choice = await chooseConversionBackend({ mountPaths: [os.tmpdir()] });
-    assert.deepStrictEqual(choice, { backend: 'wasm' });
-    assert.deepStrictEqual(fake.imageChecks, []);
-  });
-
-  it('treats an unknown setting as automatic', async () => {
-    setConversionEnginePreference('docker');
-    const choice = await chooseConversionBackend({ mountPaths: [os.tmpdir()] });
-    assert.strictEqual(choice.backend, 'wasm');
-    assert.ok(choice.fallbackReason);
+  it('fails when a folder cannot be mounted into the helper container', async () => {
+    globalThis.__signalk_containerManager = fakeManager({
+      unmountable: (p) => p === '/media/usb/charts'
+    }).manager;
+    await assert.rejects(
+      chooseConversionBackend({ mountPaths: [os.tmpdir(), '/media/usb/charts'] }),
+      /\/media\/usb\/charts cannot be mounted/
+    );
   });
 
   it('waits for a startup discovery still running', async () => {
@@ -254,21 +248,22 @@ describe('processS57Directory dispatch', () => {
     assert.deepStrictEqual(fs.readdirSync(charts), [], 'nothing may be left in the output');
   });
 
-  it('falls back to WebAssembly when the image cannot be pulled, and says so', async () => {
+  it('converts with WebAssembly by default, even with a container runtime', async () => {
     const encDir = writeCells();
     const charts = path.join(tmp, 'out');
     fs.mkdirSync(charts);
-    const fake = fakeManager({ imageExists: false, pullFails: true });
+    const fake = fakeManager();
     globalThis.__signalk_containerManager = fake.manager;
+    setConversionEnginePreference(undefined);
 
     // The cell is not a real S-57 file, so GDAL (WebAssembly) reads nothing.
     await assert.rejects(
-      processS57Directory(encDir, charts, 'dispatch-fallback', null, {}, tmp),
+      processS57Directory(encDir, charts, 'dispatch-wasm', null, {}, tmp),
       /No valid GeoJSON layers/
     );
     assert.strictEqual(fake.jobs.length, 0, 'no container job may run');
-    const log = getConversionProgress('dispatch-fallback')?.log ?? [];
-    assert.ok(log.some((l) => l.startsWith('Container toolchain not used: the ')));
+    assert.deepStrictEqual(fake.imageChecks, []);
+    const log = getConversionProgress('dispatch-wasm')?.log ?? [];
     assert.ok(log.some((l) => l.startsWith('Conversion engine: built-in GDAL (WebAssembly')));
   });
 });

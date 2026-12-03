@@ -17,7 +17,6 @@ import {
   CONVERSION_ABORTED_MESSAGE,
   chooseConversionBackend,
   describeBackend,
-  fallbackNote,
   type ConversionBackend,
   type ConversionReport
 } from './conversion-backend.js';
@@ -204,9 +203,8 @@ function reporter(chartNumber: string): ConversionReport {
 
 /**
  * The toolchain for one conversion: `preset` when the caller chose already
- * (a chart set picks one for its whole run), otherwise the container one
- * when it can mount `mountPaths`, else the WebAssembly fallback. The choice
- * and any fallback reason go to the conversion log.
+ * (a chart set picks one for its whole run), otherwise the configured one,
+ * which goes to the conversion log.
  */
 async function pickBackend(
   chartNumber: string,
@@ -227,11 +225,6 @@ async function pickBackend(
       setProgress(chartNumber, 'pulling', 'Checking charts-toolbox image...');
     }
   });
-  const note = fallbackNote(choice);
-  if (note) {
-    debug(note);
-    appendLog(chartNumber, note);
-  }
   appendLog(chartNumber, `Conversion engine: ${describeBackend(choice.backend)}`);
   return choice.backend;
 }
@@ -473,8 +466,8 @@ export async function exportS57CellsToGeoJSON(
  *
  * Two stages: GDAL exports each cell's layers to GeoJSON, then the tiles are
  * built with each IHO band at its own zooms. The container toolchain runs
- * GDAL and tippecanoe in the charts-toolbox image (s57-container.ts); its
- * WebAssembly fallback runs GDAL and the vector tiler on the conversion's
+ * GDAL and tippecanoe in the charts-toolbox image (s57-container.ts); the
+ * WebAssembly one runs GDAL and the vector tiler on the conversion's
  * worker processes (see planTileSources). `options.backend` pins the
  * toolchain; otherwise conversion-backend.ts picks one.
  *

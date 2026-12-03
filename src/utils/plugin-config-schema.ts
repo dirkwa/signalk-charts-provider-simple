@@ -7,6 +7,8 @@ export const CpuBudgetPresetSchema = Type.Union([
   Type.Literal('all')
 ]);
 
+// `auto` is the former default, kept so saved configurations still load; it
+// now means `wasm`.
 export const ConversionEngineSchema = Type.Union([
   Type.Literal('auto'),
   Type.Literal('container'),

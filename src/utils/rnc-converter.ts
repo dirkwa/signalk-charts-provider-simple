@@ -6,7 +6,6 @@ import {
   CONVERSION_ABORTED_MESSAGE,
   chooseConversionBackend,
   describeBackend,
-  fallbackNote,
   type ConversionReport
 } from './conversion-backend.js';
 import { MAX_CONVERSION_LOG_LINES } from './conversion-log.js';
@@ -262,11 +261,6 @@ async function convertKapFiles(
       setConvertProgress(chartNumber, 'pulling', 'Checking charts-toolbox image...');
     }
   });
-  const note = fallbackNote(choice);
-  if (note) {
-    debug(note);
-    appendLog(chartNumber, note);
-  }
   appendLog(chartNumber, `Conversion engine: ${describeBackend(choice.backend)}`);
   setConvertProgress(chartNumber, 'converting', `Converting ${kapFiles.length} chart(s)...`);
 

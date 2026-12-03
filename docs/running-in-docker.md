@@ -3,9 +3,9 @@
 Chart **display** (serving tiles from `.mbtiles`) needs nothing extra and works
 the same whether Signal K runs bare-metal or in a container. This page is only
 about chart **conversion** (S-57 ENC → vector MBTiles, BSB → raster MBTiles,
-basemaps), which runs OCI helper containers when it can, and otherwise GDAL
-compiled to WebAssembly inside the Signal K process (see
-[chart-conversion.md](chart-conversion.md)).
+basemaps). By default it runs GDAL compiled to WebAssembly inside the Signal K
+process and needs nothing else; set to `container`, it runs OCI helper
+containers instead (see [chart-conversion.md](chart-conversion.md)).
 
 ## Conversion is delegated to `signalk-container`
 
@@ -14,13 +14,13 @@ All container work — runtime detection, image pulls, launching conversion jobs
 mounting the Signal K data directory, and resolving host paths — is delegated to
 the [`signalk-container`](https://github.com/dirkwa/signalk-container) plugin.
 
-That means there is nothing Docker-specific to configure here. Install
-`signalk-container` from the App Store (the Charts Provider Simple detail page
-lists it as a recommended plugin) and make sure it reports a healthy runtime in
-its config panel. Without it, or while its runtime is unavailable, charts
-convert with the built-in GDAL (WebAssembly) inside the Signal K container,
-which needs no socket, mount or extra configuration; the Convert tab says
-which toolchain is in use.
+That means there is nothing Docker-specific to configure here. With the
+default engine, charts convert with the built-in GDAL (WebAssembly) inside the
+Signal K container, which needs no socket, mount or extra configuration. To
+use helper containers, install `signalk-container` from the App Store, make
+sure it reports a healthy runtime in its config panel, and set the
+**Chart conversion engine** to `container`; the Convert tab says which
+toolchain is set.
 
 ## Where to set up the runtime
 
