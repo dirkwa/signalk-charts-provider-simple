@@ -222,3 +222,26 @@ WebAssembly one). A GeoJSON written by another GDAL build makes the next
 update export its cell again. The ENC index builder
 (`src/catalog/enc-index-cli.ts`) reads cells with the WebAssembly GDAL, so
 its CI job needs no container runtime.
+
+### Reading a chart set's GeoJSON
+
+Tools that need a chart set's S-57 objects at full resolution, rather than cut
+into tiles, read the cache directly. The demo.signalk.org build takes its land,
+buoys, beacons and depths from it. This layout is kept as it is, and changes to
+it are additive:
+
+```
+<dataDir>/chart-set-cache/<setId>/cells/<cell>/
+  cell.json                              version, export revision, GDAL build
+  raw/<cell>.000, <cell>.001, ...        the cell as downloaded
+  geojson/<LAYER>__<cell>.geojson.gz     one GeoJSON FeatureCollection per layer
+```
+
+- `<setId>` is the chart set's id, `<cell>` the cell name (`1R7WAD01`),
+  `<LAYER>` the S-57 object class acronym (`LNDARE`, `DEPARE`, `BOYLAT`).
+- A cell without objects of a class has no file for it.
+- Features keep every S-57 attribute GDAL's S-57 driver reads, in WGS84.
+  Soundings (`SOUNDG`) are split into one point per sounding, each with its
+  depth in `DEPTH` (metres).
+- Read only cell folders that have `cell.json`: a cell is renamed into place
+  whole, and a folder without it is a leftover that the next run removes.

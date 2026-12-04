@@ -6,7 +6,9 @@
  * staged (`raw/`: the `.000` and its update files), its GDAL output
  * (`geojson/<LAYER>__<cell>.geojson.gz`) and `cell.json`, which records the
  * version and the export revision. Building the final MBTiles (the vector
- * tiler, vector-tiler.ts) still runs over every cell of the set.
+ * tiler, vector-tiler.ts) still runs over every cell of the set. Other tools
+ * read this layout (docs/chart-conversion.md, "Reading a chart set's
+ * GeoJSON"), so changes to it stay additive.
  *
  * A cell is built in the set's staging dir and renamed into place with its
  * `cell.json` already written, so a cancelled or failed run never leaves a
