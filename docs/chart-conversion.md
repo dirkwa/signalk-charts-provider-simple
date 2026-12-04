@@ -245,3 +245,14 @@ it are additive:
   depth in `DEPTH` (metres).
 - Read only cell folders that have `cell.json`: a cell is renamed into place
   whole, and a folder without it is a leftover that the next run removes.
+- This layout is export revision 2 (`exportRevision` in `cell.json`,
+  `CELL_EXPORT_REVISION` in `src/utils/chart-set-cache.ts`). A cell exported
+  by an older revision keeps its older file names until its set is next
+  updated, so skip cells with another revision.
+- A whole cell is not a whole set: an update that fails or is cancelled keeps
+  the cells it already finished, so others can be missing or at an earlier
+  version. To use the whole set, check that each of its cells has a folder and
+  that the `version` in `cell.json` is the one the set now selects.
+- An update replaces a cell's folder while you may be reading it. Read
+  `cell.json` again after the layers, and read the cell again if it changed or
+  a layer file went missing.
