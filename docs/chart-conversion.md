@@ -254,7 +254,8 @@ it are additive:
   version. To use the whole set, check that each of its cells has a folder and
   that the `version` in `cell.json` is the one the set now selects. For a cell
   the index gives no version, freshness is unknown: `cell.json` has no version
-  either, or, after a failed download, still holds the earlier copy's.
+  either, or, after an update that failed or was cancelled, still holds the
+  earlier copy's.
 - An update replaces a cell's folder while you may be reading it. Read
   `cell.json` once more after the layers, and read the cell again if it changed
   or a layer file went missing. A cell without a version is exported anew on
