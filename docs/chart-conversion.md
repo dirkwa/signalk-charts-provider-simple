@@ -222,3 +222,43 @@ WebAssembly one). A GeoJSON written by another GDAL build makes the next
 update export its cell again. The ENC index builder
 (`src/catalog/enc-index-cli.ts`) reads cells with the WebAssembly GDAL, so
 its CI job needs no container runtime.
+
+### Reading a chart set's GeoJSON
+
+Tools that need a chart set's S-57 objects at full resolution, rather than cut
+into tiles, read the cache directly. The demo.signalk.org build takes its land,
+buoys, beacons and depths from it. This layout is kept as it is, and changes to
+it are additive:
+
+```
+<dataDir>/chart-set-cache/<setId>/cells/<cell>/
+  cell.json                              version, export revision, GDAL build
+  raw/<cell>.000, <cell>.001, ...        the cell as downloaded
+  geojson/<LAYER>__<cell>.geojson.gz     one GeoJSON FeatureCollection per layer
+```
+
+- `<setId>` is the chart set's id, `<cell>` the cell name (`1R7WAD01`),
+  `<LAYER>` the S-57 object class acronym (`LNDARE`, `DEPARE`, `BOYLAT`).
+- A cell without objects of a class has no file for it.
+- Features keep every S-57 attribute GDAL's S-57 driver reads, in WGS84.
+  Soundings (`SOUNDG`) are split into one point per sounding, each with its
+  depth in `DEPTH` (metres).
+- Read only cell folders that have `cell.json`: a cell is renamed into place
+  whole, and a folder without it is a leftover that the next run removes.
+- This layout is export revision 2 (`exportRevision` in `cell.json`,
+  `CELL_EXPORT_REVISION` in `src/utils/chart-set-cache.ts`). A cell exported
+  by an older revision keeps its older file names until its set is next
+  updated, so skip cells with another revision.
+- A whole cell is not a whole set: an update that fails or is cancelled keeps
+  the cells it already finished, so others can be missing or at an earlier
+  version. To use the whole set, check that each of its cells has a folder and
+  that the `version` in `cell.json` is the one the set now selects. For a cell
+  the index gives no version, freshness is unknown: `cell.json` has no version
+  either, or, after an update that failed or was cancelled, still holds the
+  earlier copy's.
+- An update replaces a cell's folder while you may be reading it. Read
+  `cell.json` once more after the layers, and read the cell again if it changed
+  or a layer file went missing. A cell without a version is exported anew on
+  every update, and its `cell.json` can come out the same, so for such a cell
+  this check misses some replacements and the layers read may come from two
+  exports.
