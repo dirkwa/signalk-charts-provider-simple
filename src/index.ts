@@ -492,17 +492,26 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }));
   // A plotter draws S-101 charts with the portrayal catalogue, so it is
   // fetched as soon as the server has one.
-  const syncS101Catalogue = (): void => {
+  // The gate a catalogue download waits on, so that repeated asks queue it once.
+  let s101CatalogueQueuedOn: InternetGate | null = null;
+  const requestS101Catalogue = (): void => {
     const gate = internet;
     const catalogue = getS101Catalogue();
-    if (!gate || catalogue.ready() || !Object.values(chartProviders).some((p) => p._s101)) {
+    if (!gate || catalogue.ready() || catalogue.downloading() || s101CatalogueQueuedOn === gate) {
       return;
     }
+    s101CatalogueQueuedOn = gate;
     void gate.firstStateKnown().then(() => {
       gate.runWhenBackgroundAllowed(() => {
+        s101CatalogueQueuedOn = null;
         catalogue.ensure().catch(() => undefined);
       });
     });
+  };
+  const syncS101Catalogue = (): void => {
+    if (Object.values(chartProviders).some((p) => p._s101)) {
+      requestS101Catalogue();
+    }
   };
   let pluginDataDir = '';
   let multihelm: MultihelmLink | null = null;
@@ -887,7 +896,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       });
 
       // The portrayal catalogue the cells are drawn with, the same for
-      // every S-101 chart; fetched now if a plotter asks before it is here.
+      // every S-101 chart; a plotter asking before it is here queues the
+      // download like other background work.
       router.get('/resources/charts/:identifier/catalogue', (req: Request, res: Response) => {
         const { identifier } = req.params as Record<string, string>;
         if (!Object.hasOwn(chartProviders, identifier) || !chartProviders[identifier]._s101) {
@@ -896,7 +906,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         }
         const catalogue = getS101Catalogue();
         if (!catalogue.ready()) {
-          catalogue.ensure().catch(() => undefined);
+          requestS101Catalogue();
           res
             .status(503)
             .set('Retry-After', String(S101_CATALOGUE_RETRY_S))

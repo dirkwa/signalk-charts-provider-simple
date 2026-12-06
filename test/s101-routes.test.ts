@@ -102,6 +102,8 @@ describe('S-101 chart routes', () => {
   let plugin: Plugin;
   let provider: ResourceProvider | undefined;
   const v1Handlers = new Map<string, RouteHandler>();
+  let fetches: { callCount: () => number };
+  let publishInternetState: (state: string) => void = () => {};
 
   before(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-routes-'));
@@ -124,7 +126,7 @@ describe('S-101 chart routes', () => {
 
     pluginDataDir = path.join(tempDir, 'plugin-config-data', 'signalk-charts-provider-simple');
     fs.mkdirSync(pluginDataDir, { recursive: true });
-    mock.method(globalThis, 'fetch', () => Promise.reject(new TypeError('offline')));
+    fetches = mock.method(globalThis, 'fetch', () => Promise.reject(new TypeError('offline'))).mock;
     const app = {
       config: { configPath: tempDir, ssl: false, version: '2.0.0', getExternalPort: () => 3000 },
       debug: () => {},
@@ -136,7 +138,19 @@ describe('S-101 chart routes', () => {
         provider = p;
       },
       handleMessage: () => {},
-      subscriptionmanager: { subscribe: () => {}, unsubscribe: () => {} },
+      subscriptionmanager: {
+        subscribe: (
+          _subscription: unknown,
+          _unsubscribes: unknown,
+          _onError: unknown,
+          onDelta: (delta: unknown) => void
+        ) => {
+          publishInternetState = (state) => {
+            onDelta({ updates: [{ values: [{ path: 'network.internet.state', value: state }] }] });
+          };
+        },
+        unsubscribe: () => {}
+      },
       getSelfPath: () => undefined
     } as unknown as ExtendedServerAPI;
     plugin = pluginFactory(app);
@@ -246,7 +260,19 @@ describe('S-101 chart routes', () => {
 
   it('serves the portrayal catalogue once it is downloaded', async () => {
     const route = v1Handlers.get('get /resources/charts/:identifier/catalogue');
-    // Downloads fail in this test (fetch is offline).
+    // A metered link holds the download back, as for other background work.
+    publishInternetState('metered');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const before = fetches.callCount();
+    const held = await call(route, { identifier: 'quebec' });
+    assert.strictEqual(held.status, 503);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.strictEqual(fetches.callCount(), before, 'no download while metered');
+
+    // Online it runs; downloads fail in this test (fetch is offline).
+    publishInternetState('online');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(fetches.callCount() > before, 'the held download runs once online');
     const waiting = await call(route, { identifier: 'quebec' });
     assert.strictEqual(waiting.status, 503);
     assert.strictEqual(waiting.headers?.['Retry-After'], '30');
