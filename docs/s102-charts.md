@@ -9,7 +9,13 @@ surface is served as the HDF5 file delivered, and a plotter reads it
 itself, for example with `readS102` of the
 [@dirkwa/s-100](https://www.npmjs.com/package/@dirkwa/s-100) library.
 
-In My Charts the set stays one entry: turning it off hides both charts.
+If a chart named by its own file or folder already has that identifier,
+the S-102 chart takes the first free one of `<set>-s102-2`, `-3` and so on;
+it never displaces another chart.
+
+In My Charts the set stays one entry: turning it off hides both charts. A
+folder whose set holds S-102 surfaces only is no chart folder: charts
+beside its catalog are served and listed as well.
 
 ## Which surfaces
 

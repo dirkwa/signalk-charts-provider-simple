@@ -286,6 +286,11 @@ function absolutePaths(catalogDir: string, files: Map<string, string>): Map<stri
   return paths;
 }
 
+/** Whether a folder in a set's folder is the set's S100_ROOT, where its catalog may be. */
+export function isSetRootFolder(name: string): boolean {
+  return ROOT_NAME.test(name);
+}
+
 /** The CATALOG.XML of the exchange set in `dir`, in it or in its S100_ROOT, or null. */
 function exchangeSetCatalog(dir: string): string | null {
   const find = (folder: string, name: RegExp): string | undefined => {

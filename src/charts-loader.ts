@@ -6,6 +6,7 @@ import { PMTilesReader, pmtilesBounds } from './utils/pmtiles-reader.js';
 import { COVERAGE_METADATA_KEY, parseCoverage } from './utils/chart-coverage.js';
 import { OPEN_DATA_SET_METADATA_KEY } from './utils/open-data/tiles.js';
 import {
+  isSetRootFolder,
   readExchangeSets,
   S101_PRODUCT,
   S102_PRODUCT,
@@ -100,7 +101,12 @@ export async function findCharts(
   try {
     const results = await findChartsRecursive(chartBaseDir, opened, resolveOnline, masksReady);
     const filtered = results.filter((c): c is ChartProvider => c !== null);
-    return filtered.reduce<Record<string, ChartProvider>>((result, chart) => {
+    // A set's S-102 chart takes an identifier made from the set's, so it gives way to every
+    // chart named by its own file or folder: it must never displace one (the startup sweep
+    // would take a displaced .mbtiles for an invalid file).
+    const named = filtered.filter((c) => c._fileFormat !== 's102');
+    const derived = filtered.filter((c) => c._fileFormat === 's102');
+    const charts = named.reduce<Record<string, ChartProvider>>((result, chart) => {
       // Two folders can hold the same .mbtiles basename, which yields the same
       // identifier (zip extraction disambiguates on import, but a directory
       // assembled by hand need not). The loser of that collision drops out of
@@ -113,6 +119,12 @@ export async function findCharts(
       result[chart.identifier] = chart;
       return result;
     }, {});
+    for (const chart of derived) {
+      const identifier = freeIdentifier(chart.identifier, charts);
+      charts[identifier] =
+        identifier === chart.identifier ? chart : withIdentifier(chart, identifier);
+    }
+    return charts;
   } catch (err) {
     for (const chart of opened) {
       closeChartHandle(chart);
@@ -126,7 +138,9 @@ async function findChartsRecursive(
   /** Every provider opened so far, so a throw mid-walk can still close them. */
   opened: ChartProvider[],
   resolveOnline: OnlineChartResolver,
-  masksReady: boolean
+  masksReady: boolean,
+  /** Whether `currentDir` is an exchange set's folder: its S100_ROOT is the set's, not a chart. */
+  inSet = false
 ): Promise<(ChartProvider | null)[]> {
   const files = await fs.readdir(currentDir, { withFileTypes: true });
   const results: (ChartProvider | null)[][] = [];
@@ -150,18 +164,23 @@ async function findChartsRecursive(
         online ? onlineChartProvider(filePath, online, resolveOnline, masksReady) : null
       ]);
     } else if (isDirectory) {
-      if (file.name.startsWith('.') || file.name === 'node_modules') {
+      if (
+        file.name.startsWith('.') ||
+        file.name === 'node_modules' ||
+        (inSet && isSetRootFolder(file.name))
+      ) {
         results.push([]);
         continue;
       }
 
       const tileFolder = await directoryToMapInfo(filePath, file.name);
       const charts = tileFolder ? [tileFolder] : await exchangeSetProviders(filePath, file.name);
-      if (charts.length) {
-        results.push(charts);
-      } else {
-        const subResults = await findChartsRecursive(filePath, opened, resolveOnline, masksReady);
-        results.push(subResults);
+      results.push(charts);
+      // A set of S-102 surfaces alone is no chart folder: charts beside its catalog are still read.
+      if (!charts.some((c) => c._fileFormat !== 's102')) {
+        results.push(
+          await findChartsRecursive(filePath, opened, resolveOnline, masksReady, charts.length > 0)
+        );
       }
     } else {
       results.push([]);
@@ -343,6 +362,19 @@ async function exchangeSetProviders(dir: string, identifier: string): Promise<Ch
     ...(products?.s101 ? [s101Provider(dir, identifier, products.s101)] : []),
     ...(products?.s102 ? [s102Provider(dir, `${identifier}-s102`, products.s102)] : [])
   ];
+}
+
+/** `identifier`, or the first of `identifier-2`, `identifier-3`, … that no chart has. */
+export function freeIdentifier(identifier: string, taken: Record<string, unknown>): string {
+  let candidate = identifier;
+  for (let n = 2; candidate in taken; n++) {
+    candidate = `${identifier}-${String(n)}`;
+  }
+  return candidate;
+}
+
+function withIdentifier(chart: ChartProvider, identifier: string): ChartProvider {
+  return chart._s102 ? s102Provider(chart._filePath, identifier, chart._s102) : chart;
 }
 
 const counted = (n: number, product: string, one: string, many: string): string =>

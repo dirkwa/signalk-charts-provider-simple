@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { readExchangeSet, readExchangeSets, setBounds } from '../dist/utils/s100-exchange-set.js';
-import { findCharts } from '../dist/charts-loader.js';
+import { closeChartHandle, findCharts } from '../dist/charts-loader.js';
+
+const FIXTURE = path.join(import.meta.dirname, '..', 'test', 'fixtures', 'test-chart.mbtiles');
 import { scanChartsRecursively } from '../dist/utils/file-scanner.js';
 
 interface Entry {
@@ -241,6 +243,49 @@ describe('S-100 exchange sets', () => {
       scanned.map((c) => [c.name, c.type]),
       [['bathymetry', 'S-102']]
     );
+  });
+
+  it('still reads the charts inside a folder of S-102 surfaces alone', async () => {
+    const base = path.join(tmp, 'charts-s102-nested');
+    const dir = path.join(base, 'bathymetry');
+    writeSet(dir, [{ file: surfaceFile(S, 1), product: 'S-102', bounds: [-72, 46, -71, 47] }]);
+    fs.copyFileSync(FIXTURE, path.join(dir, 'harbour.mbtiles'));
+    const charts = await findCharts(base);
+    assert.deepStrictEqual(Object.keys(charts).sort(), ['bathymetry-s102', 'harbour']);
+    const scanned = await scanChartsRecursively(base);
+    assert.deepStrictEqual(scanned.map((c) => c.name).sort(), ['bathymetry', 'harbour.mbtiles']);
+  });
+
+  it("gives a set's S-102 chart an identifier no chart named by its file or folder has", async () => {
+    const base = path.join(tmp, 'charts-s102-names');
+    const surfaces: Entry[] = [
+      { file: surfaceFile(S, 1), product: 'S-102', bounds: [-72, 46, -71, 47] }
+    ];
+    writeSet(path.join(base, 'quebec'), [
+      { file: cellFile(A, 1, '000'), bounds: [-72, 46, -71, 47] },
+      ...surfaces
+    ]);
+    // Read before the set's folder, and beside it.
+    fs.mkdirSync(path.join(base, 'a'));
+    fs.copyFileSync(FIXTURE, path.join(base, 'a', 'quebec-s102.mbtiles'));
+    writeSet(path.join(base, 'quebec-s102-2'), [
+      { file: cellFile(B, 1, '000'), bounds: [-72, 46, -71, 47] }
+    ]);
+    const charts = await findCharts(base);
+    assert.deepStrictEqual(Object.keys(charts).sort(), [
+      'quebec',
+      'quebec-s102',
+      'quebec-s102-2',
+      'quebec-s102-3'
+    ]);
+    assert.strictEqual(charts['quebec-s102']._fileFormat, 'mbtiles');
+    assert.strictEqual(charts['quebec-s102-2']._fileFormat, 's101');
+    const surfacesChart = charts['quebec-s102-3'];
+    assert.strictEqual(surfacesChart._fileFormat, 's102');
+    assert.strictEqual(surfacesChart.v2.url, '~tilePath~/quebec-s102-3/datasets');
+    for (const chart of Object.values(charts)) {
+      closeChartHandle(chart);
+    }
   });
 
   it('lists an exchange set whose metadata.json cannot be read', async () => {

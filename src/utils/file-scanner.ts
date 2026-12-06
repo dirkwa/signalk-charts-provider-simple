@@ -4,7 +4,12 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ScannedChart } from '../types.js';
 import { isOnlineChartFile, readOnlineChartFile } from './online-charts.js';
 import { PMTilesReader } from './pmtiles-reader.js';
-import { readExchangeSets, S101_PRODUCT, S102_PRODUCT } from './s100-exchange-set.js';
+import {
+  isSetRootFolder,
+  readExchangeSets,
+  S101_PRODUCT,
+  S102_PRODUCT
+} from './s100-exchange-set.js';
 
 interface ChartMetadata {
   name?: string;
@@ -60,7 +65,9 @@ function readMetadataJson(dirPath: string): ChartMetadata | null {
  */
 async function chartDirectory(
   dirPath: string
-): Promise<{ isChart: false } | { isChart: true; metadata: ChartMetadata | null }> {
+): Promise<
+  { isChart: false } | { isChart: true; metadata: ChartMetadata | null; chartsInside?: boolean }
+> {
   const metadata = readMetadataJson(dirPath);
   if (metadata) {
     return { isChart: true, metadata };
@@ -72,7 +79,9 @@ async function chartDirectory(
       isChart: true,
       metadata: products.s101
         ? { format: 'iso8211', type: S101_PRODUCT }
-        : { format: 'hdf5', type: S102_PRODUCT }
+        : { format: 'hdf5', type: S102_PRODUCT },
+      // As in the loader, a set of S-102 surfaces alone does not hide the charts beside it.
+      chartsInside: !products.s101
     };
   }
   return fs.existsSync(path.join(dirPath, 'metadata.json')) ||
@@ -83,7 +92,9 @@ async function chartDirectory(
 
 export async function scanChartsRecursively(
   basePath: string,
-  currentPath: string = basePath
+  currentPath: string = basePath,
+  /** Whether `currentPath` is an exchange set's folder (see the chart loader). */
+  inSet = false
 ): Promise<ScannedChart[]> {
   const charts: ScannedChart[] = [];
 
@@ -97,7 +108,11 @@ export async function scanChartsRecursively(
     const fullPath = path.join(currentPath, entry.name);
 
     if (entry.isDirectory()) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules') {
+      if (
+        entry.name.startsWith('.') ||
+        entry.name === 'node_modules' ||
+        (inSet && isSetRootFolder(entry.name))
+      ) {
         continue;
       }
 
@@ -124,10 +139,12 @@ export async function scanChartsRecursively(
             isDirectory: true
           });
         }
-        continue;
+        if (!dir.chartsInside) {
+          continue;
+        }
       }
 
-      const subCharts = await scanChartsRecursively(basePath, fullPath);
+      const subCharts = await scanChartsRecursively(basePath, fullPath, dir.isChart);
       charts.push(...subCharts);
     } else if (
       entry.isFile() &&
