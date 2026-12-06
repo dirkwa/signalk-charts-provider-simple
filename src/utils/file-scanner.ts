@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ScannedChart } from '../types.js';
 import { isOnlineChartFile, readOnlineChartFile } from './online-charts.js';
 import { PMTilesReader } from './pmtiles-reader.js';
+import { exchangeSetCatalog, S101_PRODUCT } from './s100-exchange-set.js';
 
 interface ChartMetadata {
   name?: string;
@@ -43,7 +44,8 @@ async function getPmtilesChartName(filePath: string): Promise<string | null> {
 function isChartDirectory(dirPath: string): boolean {
   return (
     fs.existsSync(path.join(dirPath, 'metadata.json')) ||
-    fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))
+    fs.existsSync(path.join(dirPath, 'tilemapresource.xml')) ||
+    exchangeSetCatalog(dirPath) !== null
   );
 }
 
@@ -56,7 +58,8 @@ function readChartMetadata(dirPath: string): ChartMetadata | null {
   } catch {
     // ignore
   }
-  return null;
+  // The chart loader reads a tile folder before an exchange set, so this does too.
+  return exchangeSetCatalog(dirPath) !== null ? { format: 'iso8211', type: S101_PRODUCT } : null;
 }
 
 export async function scanChartsRecursively(
