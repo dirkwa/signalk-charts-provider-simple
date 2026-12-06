@@ -114,6 +114,17 @@ describe('S-100 exchange sets', () => {
     );
   });
 
+  it('gives a set with a cell across the antimeridian every longitude', async () => {
+    const dir = path.join(tmp, 'antimeridian');
+    writeSet(dir, [
+      { file: cellFile(A, 1, '000'), bounds: [170, -10, -170, 10] },
+      { file: cellFile(B, 1, '000'), bounds: [175, -5, 179, 5] }
+    ]);
+    const set = await readExchangeSet(dir);
+    assert.ok(set);
+    assert.deepStrictEqual(setBounds(set.cells), [-180, -10, 180, 10]);
+  });
+
   it('keeps only the newest edition and stops an update chain at a gap', async () => {
     const dir = path.join(tmp, 'editions');
     writeSet(dir, [

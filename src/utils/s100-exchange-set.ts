@@ -251,9 +251,13 @@ export async function readExchangeSet(dir: string): Promise<S101ExchangeSet | nu
   return { root: dir, cells, paths };
 }
 
-/** [west, south, east, north] around every cell. */
+/**
+ * [west, south, east, north] around every cell. A cell crossing the
+ * antimeridian (west > east) widens the set to every longitude, which
+ * never leaves a cell outside it.
+ */
 export function setBounds(cells: S101Cell[]): [number, number, number, number] {
-  return cells.reduce<[number, number, number, number]>(
+  const box = cells.reduce<[number, number, number, number]>(
     (b, c) => [
       Math.min(b[0], c.bounds[0]),
       Math.min(b[1], c.bounds[1]),
@@ -262,4 +266,5 @@ export function setBounds(cells: S101Cell[]): [number, number, number, number] {
     ],
     [180, 90, -180, -90]
   );
+  return cells.some((c) => c.bounds[0] > c.bounds[2]) ? [-180, box[1], 180, box[3]] : box;
 }
