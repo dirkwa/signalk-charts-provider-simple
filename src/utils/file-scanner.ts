@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ScannedChart } from '../types.js';
 import { isOnlineChartFile, readOnlineChartFile } from './online-charts.js';
 import { PMTilesReader } from './pmtiles-reader.js';
+import { readExchangeSet, S101_PRODUCT } from './s100-exchange-set.js';
 
 interface ChartMetadata {
   name?: string;
@@ -40,14 +41,7 @@ async function getPmtilesChartName(filePath: string): Promise<string | null> {
   }
 }
 
-function isChartDirectory(dirPath: string): boolean {
-  return (
-    fs.existsSync(path.join(dirPath, 'metadata.json')) ||
-    fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))
-  );
-}
-
-function readChartMetadata(dirPath: string): ChartMetadata | null {
+function readMetadataJson(dirPath: string): ChartMetadata | null {
   try {
     const metadataPath = path.join(dirPath, 'metadata.json');
     if (fs.existsSync(metadataPath)) {
@@ -57,6 +51,28 @@ function readChartMetadata(dirPath: string): ChartMetadata | null {
     // ignore
   }
   return null;
+}
+
+/**
+ * Whether a folder is one chart, as the chart loader reads it (a tile folder
+ * before an exchange set with S-101 cells), and its metadata if it has any,
+ * so a catalog is parsed once per folder.
+ */
+async function chartDirectory(
+  dirPath: string
+): Promise<{ isChart: false } | { isChart: true; metadata: ChartMetadata | null }> {
+  const metadata = readMetadataJson(dirPath);
+  if (metadata) {
+    return { isChart: true, metadata };
+  }
+  // The loader also serves an exchange set whose metadata.json it cannot read.
+  if ((await readExchangeSet(dirPath)) !== null) {
+    return { isChart: true, metadata: { format: 'iso8211', type: S101_PRODUCT } };
+  }
+  return fs.existsSync(path.join(dirPath, 'metadata.json')) ||
+    fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))
+    ? { isChart: true, metadata: null }
+    : { isChart: false };
 }
 
 export async function scanChartsRecursively(
@@ -79,8 +95,9 @@ export async function scanChartsRecursively(
         continue;
       }
 
-      if (isChartDirectory(fullPath)) {
-        const metadata = readChartMetadata(fullPath);
+      const dir = await chartDirectory(fullPath);
+      if (dir.isChart) {
+        const metadata = dir.metadata;
         if (metadata) {
           const relativePath = path.relative(basePath, fullPath);
           const folder = path.dirname(relativePath) || '/';
@@ -190,7 +207,7 @@ export async function scanAllFolders(
       const fullPath = path.join(currentPath, entry.name);
       const relativePath = path.relative(basePath, fullPath);
 
-      if (isChartDirectory(fullPath)) {
+      if ((await chartDirectory(fullPath)).isChart) {
         continue;
       }
 

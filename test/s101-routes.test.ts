@@ -1,0 +1,239 @@
+/**
+ * Route-level tests for S-101 charts: an exchange set in the chart folder is
+ * served on the v2 provider (not on v1, nor to peer plugins as tiles), its
+ * URL lists the cells, and only the files its catalog names are served.
+ */
+
+import { describe, it, before, after, mock } from 'node:test';
+import assert from 'node:assert';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+
+import type { Plugin } from '@signalk/server-api';
+import type { ExtendedServerAPI } from '../dist/types.js';
+import pluginFactoryDefault from '../dist/index.js';
+import { downloadManager } from '../dist/utils/download-manager.js';
+
+const pluginFactory = pluginFactoryDefault as unknown as (app: ExtendedServerAPI) => Plugin;
+
+type ResourceProvider = Parameters<ExtendedServerAPI['registerResourceProvider']>[0];
+type PluginRouter = Parameters<NonNullable<Plugin['registerWithRouter']>>[0];
+type RouteHandler = (req: unknown, res: unknown) => void;
+
+interface Answer {
+  status: number;
+  body?: unknown;
+  file?: string;
+  fileOptions?: unknown;
+  type?: string;
+}
+
+/** Call a route and wait for its answer: a status, JSON, or a file sent. */
+async function call(handler: RouteHandler | undefined, params: Record<string, string>) {
+  assert.ok(handler, 'route should be registered');
+  const out: Answer = { status: 200 };
+  await new Promise<void>((resolve) => {
+    const res = {
+      headersSent: false,
+      status(code: number) {
+        out.status = code;
+        return res;
+      },
+      type(t: string) {
+        out.type = t;
+        return res;
+      },
+      json(body: unknown) {
+        out.body = body;
+        resolve();
+      },
+      send(body?: unknown) {
+        out.body = body;
+        resolve();
+      },
+      sendFile(file: string, options: unknown) {
+        out.file = file;
+        out.fileOptions = options;
+        resolve();
+      }
+    };
+    handler({ params }, res);
+  });
+  return out;
+}
+
+const CELL = '101AA00AAAAAAAAA';
+
+/** A cell file that is a symbolic link to a file outside the set. */
+const LINKED = '101AA00BBBBBBBBB';
+
+const dataset = (cell: string): string => `
+    <S100XC:S100_DatasetDiscoveryMetadata>
+      <S100XC:fileName>file:/S-101/DATASET_FILES/${cell}.000</S100XC:fileName>
+      <S100XC:notForNavigation>false</S100XC:notForNavigation>
+      <S100XC:editionNumber>1</S100XC:editionNumber>
+      <S100XC:updateNumber>0</S100XC:updateNumber>
+      <S100XC:boundingBox>
+        <gex:westBoundLongitude><gco:Decimal>-72</gco:Decimal></gex:westBoundLongitude>
+        <gex:eastBoundLongitude><gco:Decimal>-71</gco:Decimal></gex:eastBoundLongitude>
+        <gex:southBoundLatitude><gco:Decimal>46</gco:Decimal></gex:southBoundLatitude>
+        <gex:northBoundLatitude><gco:Decimal>47</gco:Decimal></gex:northBoundLatitude>
+      </S100XC:boundingBox>
+      <S100XC:productSpecification><S100XC:productIdentifier>S-101</S100XC:productIdentifier></S100XC:productSpecification>
+    </S100XC:S100_DatasetDiscoveryMetadata>`;
+
+const CATALOG = `<?xml version="1.0" encoding="UTF-8"?>
+<S100XC:S100_ExchangeCatalogue xmlns:S100XC="http://www.iho.int/s100/xc/5.2" xmlns:gco="http://standards.iso.org/iso/19115/-3/gco/1.0" xmlns:gex="http://standards.iso.org/iso/19115/-3/gex/1.0">
+  <S100XC:datasetDiscoveryMetadata>${dataset(CELL)}${dataset(LINKED)}
+  </S100XC:datasetDiscoveryMetadata>
+</S100XC:S100_ExchangeCatalogue>`;
+
+describe('S-101 chart routes', () => {
+  let tempDir: string;
+  let setRoot: string;
+  let symlinked = false;
+  let plugin: Plugin;
+  let provider: ResourceProvider | undefined;
+  const v1Handlers = new Map<string, RouteHandler>();
+
+  before(async () => {
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-routes-'));
+    const chartPath = path.join(tempDir, 'charts');
+    setRoot = path.join(chartPath, 'quebec', 'S100_ROOT');
+    fs.mkdirSync(path.join(setRoot, 'S-101', 'DATASET_FILES'), { recursive: true });
+    fs.writeFileSync(path.join(setRoot, 'CATALOG.XML'), CATALOG);
+    fs.writeFileSync(path.join(setRoot, 'S-101', 'DATASET_FILES', `${CELL}.000`), 'cell');
+    fs.writeFileSync(path.join(setRoot, 'secret.txt'), 'not a cell');
+    fs.writeFileSync(path.join(tempDir, 'outside.txt'), 'outside the set');
+    try {
+      fs.symlinkSync(
+        path.join(tempDir, 'outside.txt'),
+        path.join(setRoot, 'S-101', 'DATASET_FILES', `${LINKED}.000`)
+      );
+      symlinked = true;
+    } catch {
+      // Windows without the symlink privilege: that case is not tested there.
+    }
+
+    const pluginDataDir = path.join(
+      tempDir,
+      'plugin-config-data',
+      'signalk-charts-provider-simple'
+    );
+    fs.mkdirSync(pluginDataDir, { recursive: true });
+    mock.method(globalThis, 'fetch', () => Promise.reject(new TypeError('offline')));
+    const app = {
+      config: { configPath: tempDir, ssl: false, version: '2.0.0', getExternalPort: () => 3000 },
+      debug: () => {},
+      error: () => {},
+      setPluginStatus: () => {},
+      setPluginError: () => {},
+      getDataDirPath: () => pluginDataDir,
+      registerResourceProvider: (p: ResourceProvider) => {
+        provider = p;
+      },
+      handleMessage: () => {},
+      subscriptionmanager: { subscribe: () => {}, unsubscribe: () => {} },
+      getSelfPath: () => undefined
+    } as unknown as ExtendedServerAPI;
+    plugin = pluginFactory(app);
+    const handlers = new Map<string, RouteHandler>();
+    const router = {
+      get: (routePath: string, handler: RouteHandler) => handlers.set(`get ${routePath}`, handler),
+      post: () => router,
+      put: () => router,
+      delete: () => router
+    } as unknown as PluginRouter;
+    (plugin as unknown as { signalKApiRoutes: (r: PluginRouter) => void }).signalKApiRoutes(router);
+    for (const [k, v] of handlers) {
+      v1Handlers.set(k, v);
+    }
+    plugin.start({ chartPath, wfsProxy: false }, () => {});
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const charts = provider
+        ? ((await provider.methods.listResources({})) as Record<string, unknown>)
+        : {};
+      if ('quebec' in charts) {
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 50));
+    }
+  });
+
+  after(() => {
+    plugin.stop?.();
+    mock.restoreAll();
+    downloadManager.removeAllListeners();
+    fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  it('serves the set on v2 with its cell list as URL, not on v1', async () => {
+    assert.ok(provider);
+    const v2 = (await provider.methods.listResources({})) as Record<
+      string,
+      { type: string; format: string; url: string; bounds: number[] }
+    >;
+    assert.deepStrictEqual(
+      {
+        type: v2.quebec.type,
+        format: v2.quebec.format,
+        url: v2.quebec.url,
+        bounds: v2.quebec.bounds
+      },
+      {
+        type: 'S-101',
+        format: 'iso8211',
+        url: '/signalk/v1/api/resources/charts/quebec/cells',
+        bounds: [-72, 46, -71, 47]
+      }
+    );
+    const v1 = await call(v1Handlers.get('get /resources/charts'), {});
+    assert.ok(!('quebec' in (v1.body as Record<string, unknown>)));
+    const one = await call(v1Handlers.get('get /resources/charts/:identifier'), {
+      identifier: 'quebec'
+    });
+    assert.strictEqual(one.status, 404);
+  });
+
+  it('lists the cells with the URLs of their files', async () => {
+    const list = await call(v1Handlers.get('get /resources/charts/:identifier/cells'), {
+      identifier: 'quebec'
+    });
+    const body = list.body as { product: string; cells: { name: string; files: string[] }[] };
+    assert.strictEqual(body.product, 'S-101');
+    assert.deepStrictEqual(body.cells[0].files, [`cells/${CELL}.000`]);
+    assert.strictEqual(
+      new URL(body.cells[0].files[0], 'http://boat/signalk/v1/api/resources/charts/quebec/cells')
+        .pathname,
+      `/signalk/v1/api/resources/charts/quebec/cells/${CELL}.000`
+    );
+  });
+
+  it('serves only the files the catalog lists', async () => {
+    const route = v1Handlers.get('get /resources/charts/:identifier/cells/:file');
+    const cell = await call(route, { identifier: 'quebec', file: `${CELL}.000` });
+    assert.strictEqual(
+      cell.file,
+      fs.realpathSync(path.join(setRoot, 'S-101', 'DATASET_FILES', `${CELL}.000`))
+    );
+    assert.strictEqual(cell.type, 'application/octet-stream');
+    // The chart folder is often under ~/.signalk.
+    assert.deepStrictEqual(cell.fileOptions, { dotfiles: 'allow' });
+    if (symlinked) {
+      const linked = await call(route, { identifier: 'quebec', file: `${LINKED}.000` });
+      assert.strictEqual(linked.status, 404, 'a link leading out of the set');
+      assert.strictEqual(linked.file, undefined);
+    }
+    for (const file of ['secret.txt', 'CATALOG.XML', `../S100_ROOT/CATALOG.XML`]) {
+      const other = await call(route, { identifier: 'quebec', file });
+      assert.strictEqual(other.status, 404, file);
+      assert.strictEqual(other.file, undefined);
+    }
+    const unknown = await call(v1Handlers.get('get /resources/charts/:identifier/cells'), {
+      identifier: 'nope'
+    });
+    assert.strictEqual(unknown.status, 404);
+  });
+});

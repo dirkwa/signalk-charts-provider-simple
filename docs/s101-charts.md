@@ -1,0 +1,74 @@
+# S-101 charts
+
+An S-100 exchange set (S-100 Part 17) in the chart folder is served as one
+chart of type `S-101`: the folder holding its `CATALOG.XML`, or holding the
+`S100_ROOT` folder that does, as hydrographic offices deliver it. Nothing is
+converted. The plugin reads the catalog and serves the cells as delivered;
+a chart plotter portrays them itself, for example with the
+[s-100](https://www.npmjs.com/package/s-100) library.
+
+Only S-101 ENC cells are served. The other products a set may carry
+(S-102 bathymetry, S-104 water levels, S-111 surface currents, ...) are
+left out for now. Encrypted cells (S-100 Part 15) are not supported.
+
+## Which cells
+
+For each cell name, the newest edition the catalog lists, its base cell
+(`.000`) and the updates after it in order. The chain stops at a missing
+update, as an ECDIS would stop loading there. A cell whose base cell or
+bounding box is missing is left out. The catalog's signature is not
+checked.
+
+## The chart resource
+
+The chart is listed on the Signal K v2 Resources API only, since its URL is
+not a tile template:
+
+```json
+{
+  "identifier": "quebec",
+  "name": "quebec",
+  "description": "2 S-101 cells",
+  "type": "S-101",
+  "format": "iso8211",
+  "bounds": [-72, 46.43, -71, 46.99],
+  "scale": 22000,
+  "url": "/signalk/v1/api/resources/charts/quebec/cells",
+  "layers": []
+}
+```
+
+`bounds` surround every cell, and `scale` is the largest optimum display
+scale of the cells. It is not offered to other plugins as tiles
+(`chartTiles`).
+
+## The cell list
+
+`GET <url>` answers with the cells:
+
+```json
+{
+  "product": "S-101",
+  "cells": [
+    {
+      "name": "101CA00P468N0712W",
+      "edition": 2,
+      "update": 1,
+      "issueDate": "2025-05-20",
+      "bounds": [-71.2, 46.8, -71.13, 46.89],
+      "optimumDisplayScale": 12000,
+      "maximumDisplayScale": 6000,
+      "minimumDisplayScale": 22000,
+      "navigationPurpose": "port",
+      "notForNavigation": false,
+      "files": ["cells/101CA00P468N0712W.000", "cells/101CA00P468N0712W.001"]
+    }
+  ]
+}
+```
+
+A client loads `files` in order: the base cell, then each update applied to
+it. Their URLs are relative to the cell list's (`new URL(file, listUrl)`),
+so they lead to the files through a proxy too, such as Multihelm's to the
+boat's master server. Only the files the list names are served. Fields are added to this
+answer, never renamed or removed.

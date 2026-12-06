@@ -10,6 +10,7 @@ import type { ChartMask, CustomOnlineChart } from './utils/online-charts.js';
 import type { PluginListEntry } from './utils/internet-state.js';
 import type { ConversionBackend } from './utils/conversion-backend.js';
 import type { EncAreaCell } from './utils/enc-area.js';
+import type { S101ExchangeSet } from './utils/s100-exchange-set.js';
 import type { EncAreaRequestResult } from './utils/enc-area-request.js';
 import type { EncCollection, EncCollectionSummary } from './utils/enc-store.js';
 
@@ -57,7 +58,7 @@ export interface ChartV2Data {
   tileSize?: number;
 }
 
-export type ChartFileFormat = 'mbtiles' | 'pmtiles' | 'directory' | 'online';
+export type ChartFileFormat = 'mbtiles' | 'pmtiles' | 'directory' | 'online' | 's101';
 export type ChartType = 'tilelayer' | string;
 
 export interface ChartProvider {
@@ -106,6 +107,8 @@ export interface ChartProvider {
   _vectorLayers?: VectorLayer[];
   /** A directory chart's attribution from its metadata.json; archives keep theirs in their handle. */
   _attribution?: string;
+  /** An S-100 exchange set's S-101 cells, served as delivered (`_fileFormat` 's101'). */
+  _s101?: S101ExchangeSet;
 
   v1: ChartV1Data;
   v2: ChartV2Data;

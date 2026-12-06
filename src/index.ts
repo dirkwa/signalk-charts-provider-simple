@@ -7,6 +7,8 @@ import https from 'https';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import { closeChartHandle, findCharts, findRepairableCharts } from './charts-loader.js';
+import { S101_PRODUCT } from './utils/s100-exchange-set.js';
+import type { S101CellList, S101ExchangeSet } from './utils/s100-exchange-set.js';
 import {
   checkForUpdates,
   classifyUrl,
@@ -126,6 +128,7 @@ import {
   hasHostChartsMountEnv,
   isHostMountPath,
   isWithinBase,
+  realPathWithin,
   resolveDefaultChartsPath,
   validateChartName
 } from './utils/path-safety.js';
@@ -812,6 +815,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
                 res.sendStatus(404);
               }
               return;
+            case 's101':
+              res.sendStatus(404);
+              return;
             default:
               console.log(`Unknown chart provider fileformat ${String(provider._fileFormat)}`);
               res.status(500).send();
@@ -840,13 +846,58 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         }
       });
 
-      // Online charts are v2-only: v1 clients expect a {z}/{x}/{y} tile
-      // template in tilemapUrl, and an online chart's URL is a WMS/WMTS
-      // endpoint or a style document.
+      // An S-101 chart's URL: its cells, each with the files a plotter
+      // loads (the base cell, then its updates in order).
+      router.get('/resources/charts/:identifier/cells', (req: Request, res: Response) => {
+        const { identifier } = req.params as Record<string, string>;
+        const set = Object.hasOwn(chartProviders, identifier)
+          ? chartProviders[identifier]._s101
+          : undefined;
+        if (set) {
+          res.json(s101CellList(set));
+        } else {
+          res.status(404).send('Not found');
+        }
+      });
+
+      // Only the files the set's catalog lists, by name, never a path.
+      // A symbolic link in the set is followed only to a file inside it.
+      router.get(
+        '/resources/charts/:identifier/cells/:file',
+        async (req: Request, res: Response) => {
+          const { identifier, file } = req.params as Record<string, string>;
+          const set = Object.hasOwn(chartProviders, identifier)
+            ? chartProviders[identifier]._s101
+            : undefined;
+          const listed = set?.paths.get(file);
+          const filePath = set && listed ? await realPathWithin(listed, set.root) : null;
+          if (!filePath) {
+            res.status(404).send('Not found');
+            return;
+          }
+          res.type('application/octet-stream');
+          // The chart folder may sit under ~/.signalk, which send() would
+          // refuse as a dotfile; the path comes from the set's catalog.
+          res.sendFile(filePath, { dotfiles: 'allow' }, (err) => {
+            if (!err) {
+              return;
+            }
+            if (res.headersSent) {
+              res.destroy();
+            } else {
+              res.status(404).send('Not found');
+            }
+          });
+        }
+      );
+
+      // Online and S-101 charts are v2-only: v1 clients expect a {z}/{x}/{y}
+      // tile template in tilemapUrl, and an online chart's URL is a WMS/WMTS
+      // endpoint or a style document, an S-101 chart's its cell list.
       router.get('/resources/charts/:identifier', (req: Request, res: Response) => {
         const { identifier } = req.params as Record<string, string>;
         const provider = chartProviders[identifier];
-        if (provider && provider._fileFormat !== 'online') {
+        if (provider && servedOnV1(provider)) {
           res.json(sanitizeProvider(provider));
         } else {
           res.status(404).send('Not found');
@@ -856,7 +907,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       router.get('/resources/charts', (_req: Request, res: Response) => {
         const sanitized = Object.fromEntries(
           Object.entries(chartProviders)
-            .filter(([, provider]) => provider._fileFormat !== 'online')
+            .filter(([, provider]) => servedOnV1(provider))
             .map(([k, provider]) => [k, sanitizeProvider(provider)])
         );
         res.json(sanitized);
@@ -6870,6 +6921,25 @@ const responseHttpOptions = {
   }
 };
 
+/** Charts whose tiles this plugin has: not online charts, nor S-101 cells. */
+const hasTiles = (provider: ChartProvider): boolean =>
+  provider._fileFormat !== 'online' && provider._fileFormat !== 's101';
+
+const servedOnV1 = hasTiles;
+
+/**
+ * An S-101 chart's cell list. Each file's URL is relative to the list's, so
+ * it also leads to the file through a proxy, such as Multihelm's to a master.
+ */
+const s101CellList = (set: S101ExchangeSet): S101CellList => ({
+  product: S101_PRODUCT,
+  cells: set.cells.map((cell) => ({
+    ...cell,
+    bounds: [...cell.bounds],
+    files: cell.files.map((file) => `cells/${encodeURIComponent(file)}`)
+  }))
+});
+
 const sanitizeProvider = (provider: ChartProvider, version: 1 | 2 = 1): SanitizedChart => {
   let v: Record<string, unknown>;
   if (version === 1) {
@@ -6901,6 +6971,7 @@ const sanitizeProvider = (provider: ChartProvider, version: 1 | 2 = 1): Sanitize
     _attribution,
     _openDataSet,
     _revision,
+    _s101,
     v1: _v1,
     v2: _v2,
     ...rest
@@ -7252,13 +7323,13 @@ const chartTilesChart = (id: string, provider: ChartProvider): ChartTilesChart =
 export const chartTilesOf = (charts: () => Record<string, ChartProvider>): ChartTiles => ({
   getTile: (chartId, z, x, y) => {
     const provider = Object.hasOwn(charts(), chartId) ? charts()[chartId] : undefined;
-    return provider && provider._fileFormat !== 'online'
+    return provider && hasTiles(provider)
       ? readLocalTile(provider, z, x, y)
       : Promise.resolve(undefined);
   },
   charts: () =>
     Object.entries(charts())
-      .filter(([, provider]) => provider._fileFormat !== 'online')
+      .filter(([, provider]) => hasTiles(provider))
       .map(([id, provider]) => chartTilesChart(id, provider))
 });
 

@@ -5,6 +5,7 @@ import { open as openMbtiles } from './utils/mbtiles-reader.js';
 import { PMTilesReader, pmtilesBounds } from './utils/pmtiles-reader.js';
 import { COVERAGE_METADATA_KEY, parseCoverage } from './utils/chart-coverage.js';
 import { OPEN_DATA_SET_METADATA_KEY } from './utils/open-data/tiles.js';
+import { readExchangeSet, S101_PRODUCT, setBounds } from './utils/s100-exchange-set.js';
 import {
   isOnlineChartFile,
   onlineChartProvider,
@@ -148,7 +149,9 @@ async function findChartsRecursive(
         continue;
       }
 
-      const chartInfo = await directoryToMapInfo(filePath, file.name);
+      const chartInfo =
+        (await directoryToMapInfo(filePath, file.name)) ??
+        (await exchangeSetProvider(filePath, file.name));
       if (chartInfo) {
         results.push([chartInfo]);
       } else {
@@ -319,6 +322,40 @@ function mbtilesBounds(bounds: number[], reader: MBTilesReader): number[] {
 
 function parseVectorLayers(layers: VectorLayer[]): string[] {
   return layers.map((l) => l.id);
+}
+
+/** The scale a cell's catalog entry gives when it gives none: the usual chart default. */
+const DEFAULT_SCALE = 250000;
+
+/**
+ * An S-100 exchange set's S-101 cells as one chart. Its URL lists the cells
+ * (`/cells`); a plotter fetches them as delivered and portrays them itself.
+ */
+async function exchangeSetProvider(dir: string, identifier: string): Promise<ChartProvider | null> {
+  const set = await readExchangeSet(dir);
+  if (!set) {
+    return null;
+  }
+  const url = `~tilePath~/${encodeURIComponent(identifier)}/cells`;
+  return {
+    _fileFormat: 's101',
+    _filePath: dir,
+    _flipY: false,
+    _s101: set,
+    identifier,
+    name: identifier,
+    description: `${set.cells.length} ${S101_PRODUCT} ${set.cells.length === 1 ? 'cell' : 'cells'}`,
+    bounds: setBounds(set.cells),
+    minzoom: undefined,
+    maxzoom: undefined,
+    format: 'iso8211',
+    type: S101_PRODUCT,
+    scale: Math.max(
+      ...set.cells.map((c) => c.optimumDisplayScale ?? c.minimumDisplayScale ?? DEFAULT_SCALE)
+    ),
+    v1: { tilemapUrl: url, chartLayers: [] },
+    v2: { url, layers: [] }
+  };
 }
 
 async function directoryToMapInfo(file: string, identifier: string): Promise<ChartProvider | null> {

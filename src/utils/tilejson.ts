@@ -27,7 +27,7 @@ function tileJsonBounds(bounds: number[]): number[] {
  * from the chart's own provider.
  */
 export function tileJson(provider: ChartProvider, tileUrl: string): TileJson | null {
-  if (provider._fileFormat === 'online') {
+  if (provider._fileFormat === 'online' || provider._fileFormat === 's101') {
     return null;
   }
   const metadata = provider._mbtilesHandle?.getInfo() ?? provider._pmtilesHandle?.metadata;

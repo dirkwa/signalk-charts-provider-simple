@@ -1,0 +1,270 @@
+/**
+ * S-100 exchange sets (S-100 Part 17): a folder with a CATALOG.XML that
+ * lists every dataset in it with its bounding box, display scales, edition
+ * and update. The S-101 ENC cells of a set are served as one chart: the
+ * plotter reads the cell list and the cells themselves, as delivered, and
+ * portrays them (the s-100 library). Nothing is converted.
+ */
+
+import { readdirSync } from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { parseStringPromise, processors } from 'xml2js';
+
+export const S101_PRODUCT = 'S-101';
+const CATALOG_NAME = /^catalog\.xml$/i;
+/** Part 17 puts the catalog in S100_ROOT; a set copied without that folder has it at the top. */
+const ROOT_NAME = /^s100_root$/i;
+const S101_FILE = /^101[A-Z0-9]{4}[A-Z0-9_-]*\.(\d{3})$/i;
+
+export interface S101Cell {
+  /** The cell name without extension, e.g. 101CA00P468N0712W. */
+  name: string;
+  edition: number;
+  /** The last update the set holds for this edition, 0 for none. */
+  update: number;
+  issueDate?: string;
+  /** [west, south, east, north] in degrees. */
+  bounds: [number, number, number, number];
+  optimumDisplayScale?: number;
+  maximumDisplayScale?: number;
+  minimumDisplayScale?: number;
+  navigationPurpose?: string;
+  notForNavigation: boolean;
+  /** The base cell, then its updates in order, as file names (unique in a set). */
+  files: string[];
+}
+
+export interface S101ExchangeSet {
+  /** The set's folder: the one holding CATALOG.XML or its S100_ROOT. */
+  root: string;
+  cells: S101Cell[];
+  /** File name to its absolute path, for every file the cells list. */
+  paths: Map<string, string>;
+}
+
+/** What an S-101 chart's URL answers: its cells, `files` as URLs relative to it, to fetch in order. */
+export interface S101CellList {
+  product: typeof S101_PRODUCT;
+  cells: S101Cell[];
+}
+
+type XmlNode = Record<string, unknown>;
+
+function child(node: XmlNode | undefined, name: string): XmlNode | undefined {
+  const value = (node?.[name] as unknown[] | undefined)?.[0];
+  return value !== null && typeof value === 'object' ? (value as XmlNode) : undefined;
+}
+
+function children(node: XmlNode | undefined, name: string): XmlNode[] {
+  const value = node?.[name];
+  return Array.isArray(value)
+    ? value.filter((v): v is XmlNode => v !== null && typeof v === 'object')
+    : [];
+}
+
+/** The text of an element, also when xml2js wrapped it as `{ _: text }` for its attributes. */
+function text(node: XmlNode | undefined, name: string): string {
+  const value = (node?.[name] as unknown[] | undefined)?.[0];
+  if (typeof value === 'string') {
+    return value.trim();
+  }
+  const inner = (value as XmlNode | undefined)?._;
+  return typeof inner === 'string' ? inner.trim() : '';
+}
+
+/** A gco:Decimal or gco:Integer wrapped value, or a plain one. */
+function numberIn(node: XmlNode | undefined, name: string): number | undefined {
+  const el = child(node, name);
+  const raw = el ? text(el, 'Decimal') || text(el, 'Integer') : text(node, name);
+  if (raw === '') {
+    return undefined;
+  }
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+interface DatasetEntry {
+  file: string;
+  relative: string;
+  extension: number;
+  edition: number;
+  update: number;
+  issueDate: string;
+  bounds?: [number, number, number, number];
+  optimum?: number;
+  maximum?: number;
+  minimum?: number;
+  navigationPurpose: string;
+  notForNavigation: boolean;
+}
+
+/** `file:/S-101/...` (or a bare relative path) as a path inside the set, or null if it leaves it. */
+function relativeDatasetPath(fileName: string): string | null {
+  const stripped = fileName.replace(/^file:/i, '').replace(/^\/+/, '');
+  const normalised = path.posix.normalize(stripped.replace(/\\/g, '/'));
+  if (normalised === '' || normalised.startsWith('..') || path.posix.isAbsolute(normalised)) {
+    return null;
+  }
+  return normalised;
+}
+
+function datasetEntry(meta: XmlNode): DatasetEntry | null {
+  const relative = relativeDatasetPath(text(meta, 'fileName'));
+  if (!relative) {
+    return null;
+  }
+  const file = path.posix.basename(relative);
+  const match = S101_FILE.exec(file);
+  const product = text(child(meta, 'productSpecification'), 'productIdentifier');
+  if (!match || (product !== '' && product !== S101_PRODUCT)) {
+    return null;
+  }
+  const box = child(meta, 'boundingBox');
+  const west = numberIn(box, 'westBoundLongitude');
+  const east = numberIn(box, 'eastBoundLongitude');
+  const south = numberIn(box, 'southBoundLatitude');
+  const north = numberIn(box, 'northBoundLatitude');
+  const coverage = child(meta, 'dataCoverage');
+  const edition = Number(text(meta, 'editionNumber'));
+  return {
+    file,
+    relative,
+    extension: Number(match[1]),
+    edition: Number.isInteger(edition) ? edition : 0,
+    update: Number(text(meta, 'updateNumber')) || 0,
+    issueDate: text(meta, 'issueDate'),
+    bounds:
+      west !== undefined && south !== undefined && east !== undefined && north !== undefined
+        ? [west, south, east, north]
+        : undefined,
+    optimum: numberIn(coverage, 'optimumDisplayScale'),
+    maximum: numberIn(coverage, 'maximumDisplayScale'),
+    minimum: numberIn(coverage, 'minimumDisplayScale'),
+    navigationPurpose: text(meta, 'navigationPurpose'),
+    notForNavigation: text(meta, 'notForNavigation') === 'true'
+  };
+}
+
+/**
+ * The cells of a set: per cell name, its newest edition's base cell and the
+ * updates after it, in order. A cell whose base cell is missing, or whose
+ * updates leave a gap, is left out: an ECDIS would not load it either. The
+ * newest entry gives the cell's update and issue date; its base, which
+ * alone carries them in every catalog seen, its bounds and scales.
+ */
+function cellsOf(entries: DatasetEntry[]): { cells: S101Cell[]; files: Map<string, string> } {
+  const byName = new Map<string, DatasetEntry[]>();
+  for (const e of entries) {
+    const name = e.file.replace(/\.\d{3}$/, '');
+    byName.set(name, [...(byName.get(name) ?? []), e]);
+  }
+  const cells: S101Cell[] = [];
+  const files = new Map<string, string>();
+  for (const [name, list] of byName) {
+    const edition = Math.max(...list.map((e) => e.edition));
+    const ofEdition = list.filter((e) => e.edition === edition);
+    const base = ofEdition.find((e) => e.extension === 0);
+    if (!base?.bounds) {
+      continue;
+    }
+    const updates = ofEdition
+      .filter((e) => e.extension > 0 && e.update > base.update)
+      .sort((a, b) => a.update - b.update);
+    const chain = [base];
+    for (const u of updates) {
+      if (u.update !== chain[chain.length - 1].update + 1) {
+        break;
+      }
+      chain.push(u);
+    }
+    const last = chain[chain.length - 1];
+    cells.push({
+      name,
+      edition,
+      update: last.update,
+      ...(last.issueDate ? { issueDate: last.issueDate } : {}),
+      bounds: base.bounds,
+      ...(base.optimum !== undefined ? { optimumDisplayScale: base.optimum } : {}),
+      ...(base.maximum !== undefined ? { maximumDisplayScale: base.maximum } : {}),
+      ...(base.minimum !== undefined ? { minimumDisplayScale: base.minimum } : {}),
+      ...(base.navigationPurpose ? { navigationPurpose: base.navigationPurpose } : {}),
+      notForNavigation: base.notForNavigation,
+      files: chain.map((e) => e.file)
+    });
+    for (const e of chain) {
+      files.set(e.file, e.relative);
+    }
+  }
+  cells.sort((a, b) => a.name.localeCompare(b.name));
+  return { cells, files };
+}
+
+/** The CATALOG.XML of the exchange set in `dir`, in it or in its S100_ROOT, or null. */
+function exchangeSetCatalog(dir: string): string | null {
+  const find = (folder: string, name: RegExp): string | undefined => {
+    try {
+      return readdirSync(folder).find((entry) => name.test(entry));
+    } catch {
+      return undefined;
+    }
+  };
+  const top = find(dir, CATALOG_NAME);
+  if (top) {
+    return path.join(dir, top);
+  }
+  const root = find(dir, ROOT_NAME);
+  const catalog = root ? find(path.join(dir, root), CATALOG_NAME) : undefined;
+  return root && catalog ? path.join(dir, root, catalog) : null;
+}
+
+/** The S-101 part of the exchange set in `dir` (see `exchangeSetCatalog`), or null if it has none. */
+export async function readExchangeSet(dir: string): Promise<S101ExchangeSet | null> {
+  const catalog = exchangeSetCatalog(dir);
+  if (!catalog) {
+    return null;
+  }
+  const catalogDir = path.dirname(catalog);
+  let doc: XmlNode | null;
+  try {
+    // An empty document parses to null.
+    doc = (await parseStringPromise(await fs.readFile(catalog, 'utf8'), {
+      tagNameProcessors: [processors.stripPrefix]
+    })) as XmlNode | null;
+  } catch {
+    return null;
+  }
+  // xml2js gives the root element itself, not in an array as it does every other.
+  const root = doc?.S100_ExchangeCatalogue as XmlNode | undefined;
+  const entries = children(root, 'datasetDiscoveryMetadata')
+    .flatMap((wrapper) => children(wrapper, 'S100_DatasetDiscoveryMetadata'))
+    .map(datasetEntry)
+    .filter((e): e is DatasetEntry => e !== null);
+  const { cells, files } = cellsOf(entries);
+  if (!cells.length) {
+    return null;
+  }
+  const paths = new Map<string, string>();
+  for (const [file, relative] of files) {
+    paths.set(file, path.join(catalogDir, ...relative.split('/')));
+  }
+  return { root: dir, cells, paths };
+}
+
+/**
+ * [west, south, east, north] around every cell. A cell crossing the
+ * antimeridian (west > east) widens the set to every longitude, which
+ * never leaves a cell outside it.
+ */
+export function setBounds(cells: S101Cell[]): [number, number, number, number] {
+  const box = cells.reduce<[number, number, number, number]>(
+    (b, c) => [
+      Math.min(b[0], c.bounds[0]),
+      Math.min(b[1], c.bounds[1]),
+      Math.max(b[2], c.bounds[2]),
+      Math.max(b[3], c.bounds[3])
+    ],
+    [180, 90, -180, -90]
+  );
+  return cells.some((c) => c.bounds[0] > c.bounds[2]) ? [-180, box[1], 180, box[3]] : box;
+}
