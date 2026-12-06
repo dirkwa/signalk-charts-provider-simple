@@ -2465,6 +2465,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             : isOnlineChartFile(fullPath)
               ? [readOnlineChartFile(fullPath)?.catalogId ?? '']
               : [];
+          const before = chartProviders;
           if (stat.isDirectory()) {
             await fs.promises.rm(fullPath, { recursive: true, force: true });
             cleanupEmptyParents(fullPath, basePath);
@@ -2474,7 +2475,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
           await refreshChartProviders();
           const chartId = chartIdFromFilename(path.basename(chartPathParam));
-          emitChartDelta(chartId, null);
+          // A folder takes every chart it held, an exchange set's S-102 chart too.
+          emitProviderChanges(before);
           for (const catalogId of new Set(deletedCatalogIds.filter(Boolean))) {
             await forgetOfflineTiles(basePath, catalogId);
           }
@@ -2644,19 +2646,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         setFolderEnabled(folderPath, enabled);
         await refreshChartProviders();
 
-        let chartsAffected = 0;
-        for (const id of Object.keys(before)) {
-          if (!chartProviders[id]) {
-            emitChartDelta(id, null);
-            chartsAffected++;
-          }
-        }
-        for (const id of Object.keys(chartProviders)) {
-          if (!before[id]) {
-            emitChartDelta(id, sanitizeProvider(chartProviders[id], 2));
-            chartsAffected++;
-          }
-        }
+        const chartsAffected = emitProviderChanges(before);
 
         app.debug(
           `Folder ${folderPath} set to ${enabled ? 'enabled' : 'disabled'} (${chartsAffected} chart delta(s))`
@@ -2684,27 +2674,16 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       const { enabled } = body;
 
       try {
+        // An exchange set's folder is the source of several charts (its S-101 and S-102
+        // charts), so the deltas come from what the refresh changed, not from the path.
+        const before = chartProviders;
         setChartEnabled(chartPathParam, enabled);
-
-        app.debug(`Chart ${chartPathParam} set to ${enabled ? 'enabled' : 'disabled'}`);
-
         await refreshChartProviders();
+        const chartsAffected = emitProviderChanges(before);
 
-        const chartId = chartIdFromFilename(path.basename(chartPathParam));
-
-        if (enabled) {
-          if (chartProviders[chartId]) {
-            const chart = chartProviders[chartId];
-            const chartData = sanitizeProvider(chart, 2);
-            emitChartDelta(chartId, chartData);
-            app.debug(`Delta emitted for enabled chart: ${chartId}`);
-          } else {
-            app.debug(`Chart ${chartId} not found in providers after enabling`);
-          }
-        } else {
-          emitChartDelta(chartId, null);
-          app.debug(`Delta emitted for disabled chart: ${chartId}`);
-        }
+        app.debug(
+          `Chart ${chartPathParam} set to ${enabled ? 'enabled' : 'disabled'} (${String(chartsAffected)} chart delta(s))`
+        );
 
         res
           .status(200)
@@ -2771,19 +2750,13 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         const newRelative = path.relative(basePath, targetPath);
         renameInstallFilename(chartPathBody, newRelative);
 
+        const before = chartProviders;
         await refreshChartProviders();
 
-        const chartId = chartIdFromFilename(path.basename(chartPathBody));
-
-        if (chartProviders[chartId]) {
-          const chartData = sanitizeProvider(chartProviders[chartId], 2);
-          emitChartDelta(chartId, chartData);
-        } else {
-          // The move can hide the chart from serving (target folder disabled)
-          // — retract it so v2 clients don't keep a stale entry whose tiles
-          // now 404.
-          emitChartDelta(chartId, null);
-        }
+        // The move can hide charts from serving (target folder disabled), an exchange set's
+        // S-102 chart with its set: those are retracted so v2 clients keep no entry whose
+        // files now 404. The charts still served are announced again from their new place.
+        emitProviderChanges(before);
 
         res.status(200).json({ success: true, message: 'Chart moved successfully' });
       } catch (error) {
@@ -6986,6 +6959,28 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         `Failed to emit catalog update notification: ${error instanceof Error ? error.message : String(error)}`
       );
     }
+  };
+
+  /**
+   * Announces what a refresh of the providers changed: a removal for each chart gone, and the
+   * chart for each one new or now read from another place (moved). Returns how many deltas
+   * it emitted.
+   */
+  const emitProviderChanges = (before: Record<string, ChartProvider>): number => {
+    let emitted = 0;
+    for (const id of Object.keys(before)) {
+      if (!chartProviders[id]) {
+        emitChartDelta(id, null);
+        emitted++;
+      }
+    }
+    for (const [id, provider] of Object.entries(chartProviders)) {
+      if (before[id]?._filePath !== provider._filePath) {
+        emitChartDelta(id, sanitizeProvider(provider, 2));
+        emitted++;
+      }
+    }
+    return emitted;
   };
 
   const emitChartDelta = (chartId: string, localValue: SanitizedChart | null): void => {

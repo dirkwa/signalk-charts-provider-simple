@@ -21,6 +21,7 @@ const pluginFactory = pluginFactoryDefault as unknown as (app: ExtendedServerAPI
 type ResourceProvider = Parameters<ExtendedServerAPI['registerResourceProvider']>[0];
 type PluginRouter = Parameters<NonNullable<Plugin['registerWithRouter']>>[0];
 type RouteHandler = (req: unknown, res: unknown) => void;
+type Path = { path: string; value: unknown };
 
 interface Answer {
   status: number;
@@ -32,7 +33,11 @@ interface Answer {
 }
 
 /** Call a route and wait for its answer: a status, JSON, or a file sent. */
-async function call(handler: RouteHandler | undefined, params: Record<string, string>) {
+async function call(
+  handler: RouteHandler | undefined,
+  params: Record<string, string>,
+  body?: unknown
+) {
   assert.ok(handler, 'route should be registered');
   const out: Answer = { status: 200 };
   await new Promise<void>((resolve) => {
@@ -64,7 +69,7 @@ async function call(handler: RouteHandler | undefined, params: Record<string, st
         resolve();
       }
     };
-    handler({ params }, res);
+    handler({ params, body }, res);
   });
   return out;
 }
@@ -120,6 +125,9 @@ describe('S-101 chart routes', () => {
   let plugin: Plugin;
   let provider: ResourceProvider | undefined;
   const v1Handlers = new Map<string, RouteHandler>();
+  const pluginHandlers = new Map<string, RouteHandler>();
+  /** The charts announced in deltas, in order: their id and whether they were withdrawn. */
+  const announced: [string, boolean][] = [];
   let fetches: { callCount: () => number };
   let publishInternetState: (state: string) => void = () => {};
 
@@ -160,7 +168,13 @@ describe('S-101 chart routes', () => {
       registerResourceProvider: (p: ResourceProvider) => {
         provider = p;
       },
-      handleMessage: () => {},
+      handleMessage: (_id: string, delta: { updates?: { values?: Path[] }[] }) => {
+        for (const v of delta.updates?.flatMap((u) => u.values ?? []) ?? []) {
+          if (v.path.startsWith('resources.charts.')) {
+            announced.push([v.path.slice('resources.charts.'.length), v.value === null]);
+          }
+        }
+      },
       subscriptionmanager: {
         subscribe: (
           _subscription: unknown,
@@ -188,6 +202,14 @@ describe('S-101 chart routes', () => {
     for (const [k, v] of handlers) {
       v1Handlers.set(k, v);
     }
+    plugin.registerWithRouter?.({
+      get: () => undefined,
+      post: (routePath: string, handler: RouteHandler) =>
+        pluginHandlers.set(`post ${routePath}`, handler),
+      put: () => undefined,
+      delete: () => undefined,
+      use: () => undefined
+    } as unknown as PluginRouter);
     plugin.start({ chartPath, wfsProxy: false }, () => {});
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
@@ -363,5 +385,21 @@ describe('S-101 chart routes', () => {
 
     const unknown = await call(route, { identifier: 'nope' });
     assert.strictEqual(unknown.status, 404);
+  });
+  it("announces the set's S-102 chart with the set when My Charts turns it off and on", async () => {
+    const toggle = pluginHandlers.get('post /charts/:chartPath/toggle');
+    for (const enabled of [false, true]) {
+      announced.length = 0;
+      const answer = await call(toggle, { chartPath: 'quebec' }, { enabled });
+      assert.strictEqual(answer.status, 200);
+      assert.deepStrictEqual(
+        announced.sort(),
+        [
+          ['quebec', !enabled],
+          ['quebec-s102', !enabled]
+        ],
+        `enabled ${String(enabled)}`
+      );
+    }
   });
 });
