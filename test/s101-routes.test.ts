@@ -185,9 +185,12 @@ describe('S-101 chart routes', () => {
     });
     const body = list.body as { product: string; cells: { name: string; files: string[] }[] };
     assert.strictEqual(body.product, 'S-101');
-    assert.deepStrictEqual(body.cells[0].files, [
+    assert.deepStrictEqual(body.cells[0].files, [`cells/${CELL}.000`]);
+    assert.strictEqual(
+      new URL(body.cells[0].files[0], 'http://boat/signalk/v1/api/resources/charts/quebec/cells')
+        .pathname,
       `/signalk/v1/api/resources/charts/quebec/cells/${CELL}.000`
-    ]);
+    );
   });
 
   it('serves only the files the catalog lists', async () => {

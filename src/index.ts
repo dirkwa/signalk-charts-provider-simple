@@ -853,7 +853,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           ? chartProviders[identifier]._s101
           : undefined;
         if (set) {
-          res.json(s101CellList(identifier, set));
+          res.json(s101CellList(set));
         } else {
           res.status(404).send('Not found');
         }
@@ -872,7 +872,12 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         }
         res.type('application/octet-stream');
         res.sendFile(filePath, (err) => {
-          if (err && !res.headersSent) {
+          if (!err) {
+            return;
+          }
+          if (res.headersSent) {
+            res.destroy();
+          } else {
             res.status(404).send('Not found');
           }
         });
@@ -6914,16 +6919,16 @@ const hasTiles = (provider: ChartProvider): boolean =>
 
 const servedOnV1 = hasTiles;
 
-/** An S-101 chart's cell list, with each file's URL. */
-const s101CellList = (identifier: string, set: S101ExchangeSet): S101CellList => ({
+/**
+ * An S-101 chart's cell list. Each file's URL is relative to the list's, so
+ * it also leads to the file through a proxy, such as Multihelm's to a master.
+ */
+const s101CellList = (set: S101ExchangeSet): S101CellList => ({
   product: S101_PRODUCT,
   cells: set.cells.map((cell) => ({
     ...cell,
     bounds: [...cell.bounds],
-    files: cell.files.map(
-      (file) =>
-        `${chartTilesPath}/${encodeURIComponent(identifier)}/cells/${encodeURIComponent(file)}`
-    )
+    files: cell.files.map((file) => `cells/${encodeURIComponent(file)}`)
   }))
 });
 

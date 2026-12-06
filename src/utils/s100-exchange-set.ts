@@ -43,7 +43,7 @@ export interface S101ExchangeSet {
   paths: Map<string, string>;
 }
 
-/** What an S-101 chart's URL answers: its cells, `files` as URLs to fetch in order. */
+/** What an S-101 chart's URL answers: its cells, `files` as URLs relative to it, to fetch in order. */
 export interface S101CellList {
   product: typeof S101_PRODUCT;
   cells: S101Cell[];
@@ -201,7 +201,7 @@ function cellsOf(entries: DatasetEntry[]): { cells: S101Cell[]; files: Map<strin
 }
 
 /** The CATALOG.XML of the exchange set in `dir`, in it or in its S100_ROOT, or null. */
-export function exchangeSetCatalog(dir: string): string | null {
+function exchangeSetCatalog(dir: string): string | null {
   const find = (folder: string, name: RegExp): string | undefined => {
     try {
       return readdirSync(folder).find((entry) => name.test(entry));
@@ -225,17 +225,19 @@ export async function readExchangeSet(dir: string): Promise<S101ExchangeSet | nu
     return null;
   }
   const catalogDir = path.dirname(catalog);
-  let doc: XmlNode;
+  let doc: XmlNode | null;
   try {
+    // An empty document parses to null.
     doc = (await parseStringPromise(await fs.readFile(catalog, 'utf8'), {
       tagNameProcessors: [processors.stripPrefix]
-    })) as XmlNode;
+    })) as XmlNode | null;
   } catch {
     return null;
   }
   // xml2js gives the root element itself, not in an array as it does every other.
-  const root = doc.S100_ExchangeCatalogue as XmlNode | undefined;
-  const entries = children(child(root, 'datasetDiscoveryMetadata'), 'S100_DatasetDiscoveryMetadata')
+  const root = doc?.S100_ExchangeCatalogue as XmlNode | undefined;
+  const entries = children(root, 'datasetDiscoveryMetadata')
+    .flatMap((wrapper) => children(wrapper, 'S100_DatasetDiscoveryMetadata'))
     .map(datasetEntry)
     .filter((e): e is DatasetEntry => e !== null);
   const { cells, files } = cellsOf(entries);

@@ -336,7 +336,7 @@ async function exchangeSetProvider(dir: string, identifier: string): Promise<Cha
   if (!set) {
     return null;
   }
-  const url = `~tilePath~/${identifier}/cells`;
+  const url = `~tilePath~/${encodeURIComponent(identifier)}/cells`;
   return {
     _fileFormat: 's101',
     _filePath: dir,

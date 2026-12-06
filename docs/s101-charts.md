@@ -61,15 +61,14 @@ scale of the cells. It is not offered to other plugins as tiles
       "minimumDisplayScale": 22000,
       "navigationPurpose": "port",
       "notForNavigation": false,
-      "files": [
-        "/signalk/v1/api/resources/charts/quebec/cells/101CA00P468N0712W.000",
-        "/signalk/v1/api/resources/charts/quebec/cells/101CA00P468N0712W.001"
-      ]
+      "files": ["cells/101CA00P468N0712W.000", "cells/101CA00P468N0712W.001"]
     }
   ]
 }
 ```
 
 A client loads `files` in order: the base cell, then each update applied to
-it. Only the files the list names are served. Fields are added to this
+it. Their URLs are relative to the cell list's (`new URL(file, listUrl)`),
+so they lead to the files through a proxy too, such as Multihelm's to the
+boat's master server. Only the files the list names are served. Fields are added to this
 answer, never renamed or removed.

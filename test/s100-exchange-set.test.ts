@@ -3,6 +3,7 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { readExchangeSet, setBounds } from '../dist/utils/s100-exchange-set.js';
 import { findCharts } from '../dist/charts-loader.js';
@@ -44,22 +45,28 @@ const dataset = (e: Entry): string => {
     </S100XC:S100_DatasetDiscoveryMetadata>`;
 };
 
-const catalog = (entries: Entry[]): string => `<?xml version="1.0" encoding="UTF-8"?>
+/** One `datasetDiscoveryMetadata` wrapper per group of entries. */
+const catalog = (...groups: Entry[][]): string => `<?xml version="1.0" encoding="UTF-8"?>
 <S100XC:S100_ExchangeCatalogue xmlns:S100XC="http://www.iho.int/s100/xc/5.2" xmlns:gco="http://standards.iso.org/iso/19115/-3/gco/1.0" xmlns:gex="http://standards.iso.org/iso/19115/-3/gex/1.0">
-  <S100XC:datasetDiscoveryMetadata>
-    ${entries.map(dataset).join('\n')}
-  </S100XC:datasetDiscoveryMetadata>
+  ${groups
+    .map(
+      (entries) =>
+        `<S100XC:datasetDiscoveryMetadata>${entries.map(dataset).join('\n')}</S100XC:datasetDiscoveryMetadata>`
+    )
+    .join('\n')}
 </S100XC:S100_ExchangeCatalogue>`;
+
+const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtures');
 
 const A = '101AA00AAAAAAAAA';
 const B = '101AA00BBBBBBBBB';
 
 /** Writes the set under `dir/S100_ROOT` and creates every file its entries name. */
-function writeSet(dir: string, entries: Entry[]): void {
+function writeSet(dir: string, entries: Entry[], ...moreWrappers: Entry[][]): void {
   const root = path.join(dir, 'S100_ROOT');
   fs.mkdirSync(root, { recursive: true });
-  fs.writeFileSync(path.join(root, 'CATALOG.XML'), catalog(entries));
-  for (const e of entries) {
+  fs.writeFileSync(path.join(root, 'CATALOG.XML'), catalog(entries, ...moreWrappers));
+  for (const e of [entries, ...moreWrappers].flat()) {
     const rel = e.file.replace(/^file:\/?/, '');
     if (!rel.startsWith('..')) {
       fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
@@ -150,9 +157,47 @@ describe('S-100 exchange sets', () => {
     assert.strictEqual(await readExchangeSet(plain), null);
   });
 
+  it('reads the datasets of every datasetDiscoveryMetadata wrapper', async () => {
+    const dir = path.join(tmp, 'wrappers');
+    writeSet(
+      dir,
+      [{ file: cellFile(A, 1, '000'), bounds: [0, 0, 1, 1] }],
+      [{ file: cellFile(B, 1, '000'), bounds: [1, 0, 2, 1] }]
+    );
+    const set = await readExchangeSet(dir);
+    assert.deepStrictEqual(
+      set?.cells.map((c) => c.name),
+      [A, B]
+    );
+  });
+
+  it('is no set when the catalog is empty', async () => {
+    const dir = path.join(tmp, 'blank');
+    fs.mkdirSync(dir);
+    fs.writeFileSync(path.join(dir, 'CATALOG.XML'), '   \n');
+    assert.strictEqual(await readExchangeSet(dir), null);
+  });
+
+  it('lists the charts in a folder whose catalog has no S-101 cells', async () => {
+    const base = path.join(tmp, 'charts-s102');
+    const dir = path.join(base, 'bathymetry');
+    writeSet(dir, [
+      { file: 'file:/S-102/DATASET_FILES/102AA00X.h5', product: 'S-102', bounds: [0, 0, 1, 1] }
+    ]);
+    fs.copyFileSync(path.join(FIXTURES, 'test-chart.mbtiles'), path.join(dir, 'existing.mbtiles'));
+    const scanned = await scanChartsRecursively(base);
+    assert.deepStrictEqual(
+      scanned.map((c) => c.name),
+      ['existing.mbtiles']
+    );
+  });
+
   it('is served as an S-101 chart and listed in My Charts', async () => {
     const base = path.join(tmp, 'charts');
     writeSet(path.join(base, 'quebec'), [
+      { file: cellFile(A, 1, '000'), bounds: [-72, 46, -71, 47], optimum: 22000 }
+    ]);
+    writeSet(path.join(base, 'Quebec#1'), [
       { file: cellFile(A, 1, '000'), bounds: [-72, 46, -71, 47], optimum: 22000 }
     ]);
     const charts = await findCharts(base);
@@ -163,11 +208,12 @@ describe('S-100 exchange sets', () => {
     assert.strictEqual(chart.scale, 22000);
     assert.deepStrictEqual(chart.bounds, [-72, 46, -71, 47]);
     assert.strictEqual(chart.v2.url, '~tilePath~/quebec/cells');
+    assert.strictEqual(charts['Quebec#1']?.v2.url, '~tilePath~/Quebec%231/cells');
 
     const scanned = await scanChartsRecursively(base);
-    assert.deepStrictEqual(
-      scanned.map((c) => [c.name, c.type, c.isDirectory]),
-      [['quebec', 'S-101', true]]
-    );
+    assert.deepStrictEqual(scanned.map((c) => [c.name, c.type, c.isDirectory]).sort(), [
+      ['Quebec#1', 'S-101', true],
+      ['quebec', 'S-101', true]
+    ]);
   });
 });

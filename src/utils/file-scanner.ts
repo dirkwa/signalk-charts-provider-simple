@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ScannedChart } from '../types.js';
 import { isOnlineChartFile, readOnlineChartFile } from './online-charts.js';
 import { PMTilesReader } from './pmtiles-reader.js';
-import { exchangeSetCatalog, S101_PRODUCT } from './s100-exchange-set.js';
+import { readExchangeSet, S101_PRODUCT } from './s100-exchange-set.js';
 
 interface ChartMetadata {
   name?: string;
@@ -41,15 +41,20 @@ async function getPmtilesChartName(filePath: string): Promise<string | null> {
   }
 }
 
-function isChartDirectory(dirPath: string): boolean {
+/** Whether the folder holds an exchange set with S-101 cells, as the chart loader serves. */
+async function isS101Set(dirPath: string): Promise<boolean> {
+  return (await readExchangeSet(dirPath)) !== null;
+}
+
+async function isChartDirectory(dirPath: string): Promise<boolean> {
   return (
     fs.existsSync(path.join(dirPath, 'metadata.json')) ||
     fs.existsSync(path.join(dirPath, 'tilemapresource.xml')) ||
-    exchangeSetCatalog(dirPath) !== null
+    (await isS101Set(dirPath))
   );
 }
 
-function readChartMetadata(dirPath: string): ChartMetadata | null {
+async function readChartMetadata(dirPath: string): Promise<ChartMetadata | null> {
   try {
     const metadataPath = path.join(dirPath, 'metadata.json');
     if (fs.existsSync(metadataPath)) {
@@ -59,7 +64,7 @@ function readChartMetadata(dirPath: string): ChartMetadata | null {
     // ignore
   }
   // The chart loader reads a tile folder before an exchange set, so this does too.
-  return exchangeSetCatalog(dirPath) !== null ? { format: 'iso8211', type: S101_PRODUCT } : null;
+  return (await isS101Set(dirPath)) ? { format: 'iso8211', type: S101_PRODUCT } : null;
 }
 
 export async function scanChartsRecursively(
@@ -82,8 +87,8 @@ export async function scanChartsRecursively(
         continue;
       }
 
-      if (isChartDirectory(fullPath)) {
-        const metadata = readChartMetadata(fullPath);
+      if (await isChartDirectory(fullPath)) {
+        const metadata = await readChartMetadata(fullPath);
         if (metadata) {
           const relativePath = path.relative(basePath, fullPath);
           const folder = path.dirname(relativePath) || '/';
@@ -193,7 +198,7 @@ export async function scanAllFolders(
       const fullPath = path.join(currentPath, entry.name);
       const relativePath = path.relative(basePath, fullPath);
 
-      if (isChartDirectory(fullPath)) {
+      if (await isChartDirectory(fullPath)) {
         continue;
       }
 
