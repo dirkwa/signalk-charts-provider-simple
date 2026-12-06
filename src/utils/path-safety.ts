@@ -9,6 +9,7 @@
  * `/srv/charts`, it would also accept `/srv/charts-evil/foo`.
  */
 
+import { promises as fsp } from 'fs';
 import path from 'path';
 
 export function isWithinBase(candidate: string, basePath: string): boolean {
@@ -166,4 +167,17 @@ export function classifyChartDirAccess(
     return createdOrWritable ? { ok: true } : { ok: false, reason: 'exists-unwritable' };
   }
   return createdOrWritable ? { ok: true } : { ok: false, reason: 'not-writable' };
+}
+
+/**
+ * The file's real path if it is within `basePath` once symbolic links are
+ * followed on both sides, else null (also when either does not exist).
+ */
+export async function realPathWithin(candidate: string, basePath: string): Promise<string | null> {
+  try {
+    const [real, base] = await Promise.all([fsp.realpath(candidate), fsp.realpath(basePath)]);
+    return isWithinBase(real, base) ? real : null;
+  } catch {
+    return null;
+  }
 }

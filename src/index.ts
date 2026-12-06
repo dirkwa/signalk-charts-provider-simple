@@ -128,6 +128,7 @@ import {
   hasHostChartsMountEnv,
   isHostMountPath,
   isWithinBase,
+  realPathWithin,
   resolveDefaultChartsPath,
   validateChartName
 } from './utils/path-safety.js';
@@ -860,30 +861,35 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       });
 
       // Only the files the set's catalog lists, by name, never a path.
-      router.get('/resources/charts/:identifier/cells/:file', (req: Request, res: Response) => {
-        const { identifier, file } = req.params as Record<string, string>;
-        const set = Object.hasOwn(chartProviders, identifier)
-          ? chartProviders[identifier]._s101
-          : undefined;
-        const filePath = set?.paths.get(file);
-        if (!filePath) {
-          res.status(404).send('Not found');
-          return;
-        }
-        res.type('application/octet-stream');
-        // The chart folder may sit under ~/.signalk, which send() would
-        // refuse as a dotfile; the path comes from the set's catalog.
-        res.sendFile(filePath, { dotfiles: 'allow' }, (err) => {
-          if (!err) {
+      // A symbolic link in the set is followed only to a file inside it.
+      router.get(
+        '/resources/charts/:identifier/cells/:file',
+        async (req: Request, res: Response) => {
+          const { identifier, file } = req.params as Record<string, string>;
+          const set = Object.hasOwn(chartProviders, identifier)
+            ? chartProviders[identifier]._s101
+            : undefined;
+          const listed = set?.paths.get(file);
+          const filePath = set && listed ? await realPathWithin(listed, set.root) : null;
+          if (!filePath) {
+            res.status(404).send('Not found');
             return;
           }
-          if (res.headersSent) {
-            res.destroy();
-          } else {
-            res.status(404).send('Not found');
-          }
-        });
-      });
+          res.type('application/octet-stream');
+          // The chart folder may sit under ~/.signalk, which send() would
+          // refuse as a dotfile; the path comes from the set's catalog.
+          res.sendFile(filePath, { dotfiles: 'allow' }, (err) => {
+            if (!err) {
+              return;
+            }
+            if (res.headersSent) {
+              res.destroy();
+            } else {
+              res.status(404).send('Not found');
+            }
+          });
+        }
+      );
 
       // Online and S-101 charts are v2-only: v1 clients expect a {z}/{x}/{y}
       // tile template in tilemapUrl, and an online chart's URL is a WMS/WMTS

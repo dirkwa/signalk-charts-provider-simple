@@ -65,11 +65,12 @@ async function call(handler: RouteHandler | undefined, params: Record<string, st
 
 const CELL = '101AA00AAAAAAAAA';
 
-const CATALOG = `<?xml version="1.0" encoding="UTF-8"?>
-<S100XC:S100_ExchangeCatalogue xmlns:S100XC="http://www.iho.int/s100/xc/5.2" xmlns:gco="http://standards.iso.org/iso/19115/-3/gco/1.0" xmlns:gex="http://standards.iso.org/iso/19115/-3/gex/1.0">
-  <S100XC:datasetDiscoveryMetadata>
+/** A cell file that is a symbolic link to a file outside the set. */
+const LINKED = '101AA00BBBBBBBBB';
+
+const dataset = (cell: string): string => `
     <S100XC:S100_DatasetDiscoveryMetadata>
-      <S100XC:fileName>file:/S-101/DATASET_FILES/${CELL}.000</S100XC:fileName>
+      <S100XC:fileName>file:/S-101/DATASET_FILES/${cell}.000</S100XC:fileName>
       <S100XC:notForNavigation>false</S100XC:notForNavigation>
       <S100XC:editionNumber>1</S100XC:editionNumber>
       <S100XC:updateNumber>0</S100XC:updateNumber>
@@ -80,13 +81,18 @@ const CATALOG = `<?xml version="1.0" encoding="UTF-8"?>
         <gex:northBoundLatitude><gco:Decimal>47</gco:Decimal></gex:northBoundLatitude>
       </S100XC:boundingBox>
       <S100XC:productSpecification><S100XC:productIdentifier>S-101</S100XC:productIdentifier></S100XC:productSpecification>
-    </S100XC:S100_DatasetDiscoveryMetadata>
+    </S100XC:S100_DatasetDiscoveryMetadata>`;
+
+const CATALOG = `<?xml version="1.0" encoding="UTF-8"?>
+<S100XC:S100_ExchangeCatalogue xmlns:S100XC="http://www.iho.int/s100/xc/5.2" xmlns:gco="http://standards.iso.org/iso/19115/-3/gco/1.0" xmlns:gex="http://standards.iso.org/iso/19115/-3/gex/1.0">
+  <S100XC:datasetDiscoveryMetadata>${dataset(CELL)}${dataset(LINKED)}
   </S100XC:datasetDiscoveryMetadata>
 </S100XC:S100_ExchangeCatalogue>`;
 
 describe('S-101 chart routes', () => {
   let tempDir: string;
   let setRoot: string;
+  let symlinked = false;
   let plugin: Plugin;
   let provider: ResourceProvider | undefined;
   const v1Handlers = new Map<string, RouteHandler>();
@@ -99,6 +105,16 @@ describe('S-101 chart routes', () => {
     fs.writeFileSync(path.join(setRoot, 'CATALOG.XML'), CATALOG);
     fs.writeFileSync(path.join(setRoot, 'S-101', 'DATASET_FILES', `${CELL}.000`), 'cell');
     fs.writeFileSync(path.join(setRoot, 'secret.txt'), 'not a cell');
+    fs.writeFileSync(path.join(tempDir, 'outside.txt'), 'outside the set');
+    try {
+      fs.symlinkSync(
+        path.join(tempDir, 'outside.txt'),
+        path.join(setRoot, 'S-101', 'DATASET_FILES', `${LINKED}.000`)
+      );
+      symlinked = true;
+    } catch {
+      // Windows without the symlink privilege: that case is not tested there.
+    }
 
     const pluginDataDir = path.join(
       tempDir,
@@ -202,6 +218,11 @@ describe('S-101 chart routes', () => {
     assert.strictEqual(cell.type, 'application/octet-stream');
     // The chart folder is often under ~/.signalk.
     assert.deepStrictEqual(cell.fileOptions, { dotfiles: 'allow' });
+    if (symlinked) {
+      const linked = await call(route, { identifier: 'quebec', file: `${LINKED}.000` });
+      assert.strictEqual(linked.status, 404, 'a link leading out of the set');
+      assert.strictEqual(linked.file, undefined);
+    }
     for (const file of ['secret.txt', 'CATALOG.XML', `../S100_ROOT/CATALOG.XML`]) {
       const other = await call(route, { identifier: 'quebec', file });
       assert.strictEqual(other.status, 404, file);

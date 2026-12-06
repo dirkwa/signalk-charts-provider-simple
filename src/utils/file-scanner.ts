@@ -61,16 +61,18 @@ function readMetadataJson(dirPath: string): ChartMetadata | null {
 async function chartDirectory(
   dirPath: string
 ): Promise<{ isChart: false } | { isChart: true; metadata: ChartMetadata | null }> {
-  if (
-    fs.existsSync(path.join(dirPath, 'metadata.json')) ||
-    fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))
-  ) {
-    return { isChart: true, metadata: readMetadataJson(dirPath) };
+  const metadata = readMetadataJson(dirPath);
+  if (metadata) {
+    return { isChart: true, metadata };
   }
+  // The loader also serves an exchange set whose metadata.json it cannot read.
   if ((await readExchangeSet(dirPath)) !== null) {
     return { isChart: true, metadata: { format: 'iso8211', type: S101_PRODUCT } };
   }
-  return { isChart: false };
+  return fs.existsSync(path.join(dirPath, 'metadata.json')) ||
+    fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))
+    ? { isChart: true, metadata: null }
+    : { isChart: false };
 }
 
 export async function scanChartsRecursively(

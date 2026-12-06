@@ -203,6 +203,19 @@ describe('S-100 exchange sets', () => {
     );
   });
 
+  it('lists an exchange set whose metadata.json cannot be read', async () => {
+    const base = path.join(tmp, 'charts-bad-metadata');
+    const dir = path.join(base, 'harbour');
+    writeSet(dir, [{ file: cellFile(A, 1, '000'), bounds: [0, 0, 1, 1] }]);
+    fs.writeFileSync(path.join(dir, 'metadata.json'), '{ not json');
+    const scanned = await scanChartsRecursively(base);
+    assert.deepStrictEqual(
+      scanned.map((c) => [c.name, c.type]),
+      [['harbour', 'S-101']]
+    );
+    assert.strictEqual((await findCharts(base)).harbour?._fileFormat, 's101');
+  });
+
   it('is served as an S-101 chart and listed in My Charts', async () => {
     const base = path.join(tmp, 'charts');
     writeSet(path.join(base, 'quebec'), [
