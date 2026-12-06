@@ -1,8 +1,9 @@
 /**
  * S-100 exchange sets (S-100 Part 17): a folder with a CATALOG.XML that
  * lists every dataset in it with its bounding box, display scales, edition
- * and update. The S-101 ENC cells of a set are served as one chart and its
- * S-102 bathymetric surfaces as another: the plotter reads the list and the
+ * and update. The S-101 ENC cells of a set are served as one chart, and the
+ * datasets of each HDF5 product (S-102 depths, S-104 water levels, S-111
+ * surface currents) as one more each: the plotter reads the list and the
  * files themselves, as delivered, and draws them (the s-100 library).
  * Nothing is converted.
  */
@@ -13,12 +14,16 @@ import path from 'node:path';
 import { parseStringPromise, processors } from 'xml2js';
 
 export const S101_PRODUCT = 'S-101';
-export const S102_PRODUCT = 'S-102';
+/** The HDF5 products served, each as a chart of its own. */
+export const HDF5_PRODUCTS = ['S-102', 'S-104', 'S-111'] as const;
+export type Hdf5Product = (typeof HDF5_PRODUCTS)[number];
 const CATALOG_NAME = /^catalog\.xml$/i;
 /** Part 17 puts the catalog in S100_ROOT; a set copied without that folder has it at the top. */
 const ROOT_NAME = /^s100_root$/i;
 const S101_FILE = /^101[A-Z0-9]{4}[A-Z0-9_-]*\.(\d{3})$/i;
-const S102_FILE = /^102[A-Z0-9]{4}[A-Z0-9_-]*\.h5$/i;
+/** S-1xx datasets are named 1xx, a four-character producer code, then free text. */
+const hdf5File = (product: Hdf5Product): RegExp =>
+  new RegExp(`^${product.slice(2)}[A-Z0-9]{4}[A-Z0-9_-]*\\.h5$`, 'i');
 
 export interface S101Cell {
   /** The cell name without extension, e.g. 101CA00P468N0712W. */
@@ -54,7 +59,7 @@ export interface S101CellList {
   cells: S101Cell[];
 }
 
-export interface S102Dataset {
+export interface Hdf5Dataset {
   /** The dataset name without extension, e.g. 102CA0064682N07116W. */
   name: string;
   edition: number;
@@ -63,28 +68,31 @@ export interface S102Dataset {
   /** [west, south, east, north] in degrees. */
   bounds: [number, number, number, number];
   notForNavigation: boolean;
+  /** The first and last instant the dataset covers (ISO 8601), where the catalog gives them. */
+  temporalExtent?: { begin: string; end: string };
   /** The HDF5 file's name (unique in a set). */
   file: string;
 }
 
-export interface S102ExchangeSet {
+export interface Hdf5ExchangeSet {
+  product: Hdf5Product;
   /** The set's folder: the one holding CATALOG.XML or its S100_ROOT. */
   root: string;
-  datasets: S102Dataset[];
+  datasets: Hdf5Dataset[];
   /** File name to its absolute path, for every file the datasets list. */
   paths: Map<string, string>;
 }
 
-/** What an S-102 chart's URL answers: its datasets, `file` as a URL relative to it. */
-export interface S102DatasetList {
-  product: typeof S102_PRODUCT;
-  datasets: S102Dataset[];
+/** What an HDF5 product's chart URL answers: its datasets, `file` as a URL relative to it. */
+export interface Hdf5DatasetList {
+  product: Hdf5Product;
+  datasets: Hdf5Dataset[];
 }
 
-/** The products of one exchange set this plugin serves, each null where the set has none. */
+/** The products of one exchange set this plugin serves: S-101 if it has cells, each HDF5 product it has datasets of. */
 export interface ExchangeSetProducts {
   s101: S101ExchangeSet | null;
-  s102: S102ExchangeSet | null;
+  hdf5: Hdf5ExchangeSet[];
 }
 
 type XmlNode = Record<string, unknown>;
@@ -136,6 +144,7 @@ interface DatasetEntry {
   minimum?: number;
   navigationPurpose: string;
   notForNavigation: boolean;
+  temporalExtent?: { begin: string; end: string };
 }
 
 /** `file:/S-101/...` (or a bare relative path) as a path inside the set, or null if it leaves it. */
@@ -160,6 +169,9 @@ function datasetEntry(meta: XmlNode): DatasetEntry | null {
   const north = numberIn(box, 'northBoundLatitude');
   const coverage = child(meta, 'dataCoverage');
   const edition = Number(text(meta, 'editionNumber'));
+  const temporal = child(meta, 'temporalExtent');
+  const begin = text(temporal, 'timeInstantBegin');
+  const end = text(temporal, 'timeInstantEnd');
   return {
     file: path.posix.basename(relative),
     relative,
@@ -175,8 +187,17 @@ function datasetEntry(meta: XmlNode): DatasetEntry | null {
     maximum: numberIn(coverage, 'maximumDisplayScale'),
     minimum: numberIn(coverage, 'minimumDisplayScale'),
     navigationPurpose: text(meta, 'navigationPurpose'),
-    notForNavigation: text(meta, 'notForNavigation') === 'true'
+    notForNavigation: text(meta, 'notForNavigation') === 'true',
+    ...(isInstant(begin) && isInstant(end) && Date.parse(begin) <= Date.parse(end)
+      ? {
+          temporalExtent: { begin: new Date(begin).toISOString(), end: new Date(end).toISOString() }
+        }
+      : {})
   };
+}
+
+function isInstant(value: string): boolean {
+  return value !== '' && !Number.isNaN(Date.parse(value));
 }
 
 /**
@@ -245,15 +266,15 @@ function cellsOf(entries: DatasetEntry[]): { cells: S101Cell[]; files: Map<strin
 }
 
 /**
- * The S-102 datasets of a set: per dataset name, its newest edition and
- * update. Each is a whole surface; a newer one replaces it, never amends
- * it. A dataset without a bounding box is left out.
+ * The datasets of an HDF5 product: per dataset name, its newest edition
+ * and update. Each is whole; a newer one replaces it, never amends it. A
+ * dataset without a bounding box is left out.
  */
 function datasetsOf(entries: DatasetEntry[]): {
-  datasets: S102Dataset[];
+  datasets: Hdf5Dataset[];
   files: Map<string, string>;
 } {
-  const datasets: S102Dataset[] = [];
+  const datasets: Hdf5Dataset[] = [];
   const files = new Map<string, string>();
   for (const [name, list] of byName(entries)) {
     const newest = list.reduce((a, b) =>
@@ -269,6 +290,7 @@ function datasetsOf(entries: DatasetEntry[]): {
       ...(newest.issueDate ? { issueDate: newest.issueDate } : {}),
       bounds: newest.bounds,
       notForNavigation: newest.notForNavigation,
+      ...(newest.temporalExtent ? { temporalExtent: newest.temporalExtent } : {}),
       file: newest.file
     });
     files.set(newest.file, newest.relative);
@@ -309,7 +331,7 @@ function exchangeSetCatalog(dir: string): string | null {
   return root && catalog ? path.join(dir, root, catalog) : null;
 }
 
-/** The S-101 and S-102 parts of the exchange set in `dir` (see `exchangeSetCatalog`), or null if it has neither. */
+/** The S-101 and HDF5 parts of the exchange set in `dir` (see `exchangeSetCatalog`), or null if it has none. */
 export async function readExchangeSets(dir: string): Promise<ExchangeSetProducts | null> {
   const catalog = exchangeSetCatalog(dir);
   if (!catalog) {
@@ -334,16 +356,18 @@ export async function readExchangeSets(dir: string): Promise<ExchangeSetProducts
   const { cells, files: cellFiles } = cellsOf(
     entries.filter((e) => isProduct(e, S101_PRODUCT, S101_FILE))
   );
-  const { datasets, files: datasetFiles } = datasetsOf(
-    entries.filter((e) => isProduct(e, S102_PRODUCT, S102_FILE))
-  );
   const s101 = cells.length
     ? { root: dir, cells, paths: absolutePaths(catalogDir, cellFiles) }
     : null;
-  const s102 = datasets.length
-    ? { root: dir, datasets, paths: absolutePaths(catalogDir, datasetFiles) }
-    : null;
-  return s101 || s102 ? { s101, s102 } : null;
+  const hdf5 = HDF5_PRODUCTS.flatMap((product) => {
+    const { datasets, files } = datasetsOf(
+      entries.filter((e) => isProduct(e, product, hdf5File(product)))
+    );
+    return datasets.length
+      ? [{ product, root: dir, datasets, paths: absolutePaths(catalogDir, files) }]
+      : [];
+  });
+  return s101 || hdf5.length ? { s101, hdf5 } : null;
 }
 
 /** The S-101 part of the exchange set in `dir` (see `exchangeSetCatalog`), or null if it has none. */

@@ -7,13 +7,13 @@ import https from 'https';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import { closeChartHandle, findCharts, findRepairableCharts } from './charts-loader.js';
-import { S101_PRODUCT, S102_PRODUCT } from './utils/s100-exchange-set.js';
+import { S101_PRODUCT } from './utils/s100-exchange-set.js';
 import { S101Catalogue } from './utils/s101-catalogue.js';
 import type {
   S101CellList,
   S101ExchangeSet,
-  S102DatasetList,
-  S102ExchangeSet
+  Hdf5DatasetList,
+  Hdf5ExchangeSet
 } from './utils/s100-exchange-set.js';
 import {
   checkForUpdates,
@@ -856,7 +856,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
               }
               return;
             case 's101':
-            case 's102':
+            case 'hdf5':
               res.sendStatus(404);
               return;
             default:
@@ -974,14 +974,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         }
       );
 
-      // An S-102 chart's URL: its bathymetric surfaces, one HDF5 file each.
+      // An HDF5 product's chart URL: its datasets, one file each.
       router.get('/resources/charts/:identifier/datasets', (req: Request, res: Response) => {
         const { identifier } = req.params as Record<string, string>;
         const set = Object.hasOwn(chartProviders, identifier)
-          ? chartProviders[identifier]._s102
+          ? chartProviders[identifier]._hdf5
           : undefined;
         if (set) {
-          res.json(s102DatasetList(set));
+          res.json(hdf5DatasetList(set));
         } else {
           res.status(404).send('Not found');
         }
@@ -994,7 +994,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           await serveListedFile(
             res,
             Object.hasOwn(chartProviders, identifier)
-              ? chartProviders[identifier]._s102
+              ? chartProviders[identifier]._hdf5
               : undefined,
             file
           );
@@ -1003,7 +1003,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
       // Online and S-100 charts are v2-only: v1 clients expect a {z}/{x}/{y}
       // tile template in tilemapUrl, and an online chart's URL is a WMS/WMTS
-      // endpoint or a style document, an S-101 or S-102 chart's its file list.
+      // endpoint or a style document, an S-100 chart's its file list.
       router.get('/resources/charts/:identifier', (req: Request, res: Response) => {
         const { identifier } = req.params as Record<string, string>;
         const provider = chartProviders[identifier];
@@ -7031,7 +7031,7 @@ const responseHttpOptions = {
 const hasTiles = (provider: ChartProvider): boolean =>
   provider._fileFormat !== 'online' &&
   provider._fileFormat !== 's101' &&
-  provider._fileFormat !== 's102';
+  provider._fileFormat !== 'hdf5';
 
 const servedOnV1 = hasTiles;
 
@@ -7049,9 +7049,9 @@ const s101CellList = (set: S101ExchangeSet): S101CellList => ({
   }))
 });
 
-/** An S-102 chart's dataset list, each file's URL relative to the list's. */
-const s102DatasetList = (set: S102ExchangeSet): S102DatasetList => ({
-  product: S102_PRODUCT,
+/** An HDF5 product's dataset list, each file's URL relative to the list's. */
+const hdf5DatasetList = (set: Hdf5ExchangeSet): Hdf5DatasetList => ({
+  product: set.product,
   datasets: set.datasets.map((dataset) => ({
     ...dataset,
     bounds: [...dataset.bounds],
@@ -7091,7 +7091,7 @@ const sanitizeProvider = (provider: ChartProvider, version: 1 | 2 = 1): Sanitize
     _openDataSet,
     _revision,
     _s101,
-    _s102,
+    _hdf5,
     v1: _v1,
     v2: _v2,
     ...rest

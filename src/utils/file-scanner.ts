@@ -5,12 +5,7 @@ import type { ScannedChart } from '../types.js';
 import { isOnlineChartFile, readOnlineChartFile } from './online-charts.js';
 import { PMTilesReader } from './pmtiles-reader.js';
 import { isTileFolder } from '../charts-loader.js';
-import {
-  isSetRootFolder,
-  readExchangeSets,
-  S101_PRODUCT,
-  S102_PRODUCT
-} from './s100-exchange-set.js';
+import { isSetRootFolder, readExchangeSets, S101_PRODUCT } from './s100-exchange-set.js';
 
 interface ChartMetadata {
   name?: string;
@@ -61,7 +56,7 @@ function readMetadataJson(dirPath: string): ChartMetadata | null {
 
 /**
  * Whether a folder is one chart, as the chart loader reads it (a tile folder
- * before an exchange set with S-101 cells or S-102 surfaces), and its metadata if it has any,
+ * before an exchange set with S-101 cells or HDF5 datasets), and its metadata if it has any,
  * so a catalog is parsed once per folder.
  */
 async function chartDirectory(
@@ -84,8 +79,8 @@ async function chartDirectory(
       isChart: true,
       metadata: products.s101
         ? { format: 'iso8211', type: S101_PRODUCT }
-        : { format: 'hdf5', type: S102_PRODUCT },
-      // As in the loader, a set of S-102 surfaces alone does not hide the charts beside it.
+        : { format: 'hdf5', type: products.hdf5.map((set) => set.product).join(', ') },
+      // As in the loader, a set of HDF5 products alone does not hide the charts beside it.
       chartsInside: !products.s101
     };
   }
