@@ -144,6 +144,10 @@ describe('S-101 chart routes', () => {
       'surface'
     );
     fs.writeFileSync(path.join(setRoot, 'secret.txt'), 'not a cell');
+    // A set named like an Object property: its charts are `constructor` and `constructor-s102`.
+    fs.cpSync(path.join(chartPath, 'quebec'), path.join(chartPath, 'sets', 'constructor'), {
+      recursive: true
+    });
     fs.writeFileSync(path.join(tempDir, 'outside.txt'), 'outside the set');
     try {
       fs.symlinkSync(
@@ -207,7 +211,8 @@ describe('S-101 chart routes', () => {
       post: (routePath: string, handler: RouteHandler) =>
         pluginHandlers.set(`post ${routePath}`, handler),
       put: () => undefined,
-      delete: () => undefined,
+      delete: (routePath: string, handler: RouteHandler) =>
+        pluginHandlers.set(`delete ${routePath}`, handler),
       use: () => undefined
     } as unknown as PluginRouter);
     plugin.start({ chartPath, wfsProxy: false }, () => {});
@@ -399,6 +404,40 @@ describe('S-101 chart routes', () => {
           ['quebec-s102', !enabled]
         ],
         `enabled ${String(enabled)}`
+      );
+    }
+  });
+  it("announces the set's S-102 chart with the set when it is moved", async () => {
+    announced.length = 0;
+    const answer = await call(
+      pluginHandlers.get('post /move-chart'),
+      {},
+      { chartPath: 'quebec', targetFolder: 'moved' }
+    );
+    assert.strictEqual(answer.status, 200);
+    assert.deepStrictEqual(announced.sort(), [
+      ['quebec', false],
+      ['quebec-s102', false]
+    ]);
+  });
+
+  it("withdraws the set's S-102 chart with the set when it is deleted, whatever its name", async () => {
+    for (const [chartPath, id] of [
+      ['moved/quebec', 'quebec'],
+      ['sets/constructor', 'constructor']
+    ]) {
+      announced.length = 0;
+      const answer = await call(pluginHandlers.get('delete /local-charts/:chartPath'), {
+        chartPath
+      });
+      assert.strictEqual(answer.status, 200);
+      assert.deepStrictEqual(
+        announced.sort(),
+        [
+          [id, true],
+          [`${id}-s102`, true]
+        ],
+        chartPath
       );
     }
   });

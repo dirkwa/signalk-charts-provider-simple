@@ -6968,14 +6968,16 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
    */
   const emitProviderChanges = (before: Record<string, ChartProvider>): number => {
     let emitted = 0;
+    // Own keys only: a chart may be named like an Object property (`constructor`).
     for (const id of Object.keys(before)) {
-      if (!chartProviders[id]) {
+      if (!Object.hasOwn(chartProviders, id)) {
         emitChartDelta(id, null);
         emitted++;
       }
     }
     for (const [id, provider] of Object.entries(chartProviders)) {
-      if (before[id]?._filePath !== provider._filePath) {
+      const was = Object.hasOwn(before, id) ? before[id] : undefined;
+      if (was?._filePath !== provider._filePath) {
         emitChartDelta(id, sanitizeProvider(provider, 2));
         emitted++;
       }
