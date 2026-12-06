@@ -46,6 +46,8 @@ export interface S101ExchangeSet {
 /** What an S-101 chart's URL answers: its cells, `files` as URLs relative to it, to fetch in order. */
 export interface S101CellList {
   product: typeof S101_PRODUCT;
+  /** The portrayal catalogue's URL, relative to the list's. */
+  catalogue: string;
   cells: S101Cell[];
 }
 

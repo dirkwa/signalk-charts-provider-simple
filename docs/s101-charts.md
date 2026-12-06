@@ -5,7 +5,7 @@ chart of type `S-101`: the folder holding its `CATALOG.XML`, or holding the
 `S100_ROOT` folder that does, as hydrographic offices deliver it. Nothing is
 converted. The plugin reads the catalog and serves the cells as delivered;
 a chart plotter portrays them itself, for example with the
-[s-100](https://www.npmjs.com/package/s-100) library.
+[@dirkwa/s-100](https://www.npmjs.com/package/@dirkwa/s-100) library.
 
 Only S-101 ENC cells are served. The other products a set may carry
 (S-102 bathymetry, S-104 water levels, S-111 surface currents, ...) are
@@ -49,6 +49,7 @@ scale of the cells. It is not offered to other plugins as tiles
 ```json
 {
   "product": "S-101",
+  "catalogue": "catalogue",
   "cells": [
     {
       "name": "101CA00P468N0712W",
@@ -72,3 +73,20 @@ it. Their URLs are relative to the cell list's (`new URL(file, listUrl)`),
 so they lead to the files through a proxy too, such as Multihelm's to the
 boat's master server. Only the files the list names are served. Fields are added to this
 answer, never renamed or removed.
+
+## The portrayal catalogue
+
+`catalogue` is the URL, relative to the list's, of the S-101 portrayal
+catalogue packed for the [@dirkwa/s-100](https://www.npmjs.com/package/@dirkwa/s-100)
+library (its `Catalogue`: rules, symbols, colour palettes, line styles,
+area fills, context parameters, the feature catalogue as Lua). A plotter
+draws the cells with it.
+
+The IHO catalogues cannot ship with the plugin. Once the server has an S-101
+chart, it downloads them from
+[OpenS100](https://github.com/S-100ExpertTeam/OpenS100) (about 1,000 files,
+5 MB), packs them and keeps the result in its data dir
+(`s101-catalogue/catalogue.json`). It waits for a usable internet link like
+the other background downloads. Until the catalogue is there, its URL
+answers 503 with `Retry-After` and `{ "status": "downloading", "error" }`,
+where `error` is why the last download failed, or `null`.

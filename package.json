@@ -44,6 +44,7 @@
     "name": "Dirk Wahrheit"
   },
   "dependencies": {
+    "@dirkwa/s-100": "^0.1.0",
     "@mapbox/vector-tile": "^3.0.0",
     "@signalk/server-api": "^2.0.0",
     "busboy": "^1.6.0",

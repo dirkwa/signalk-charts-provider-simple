@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import { closeChartHandle, findCharts, findRepairableCharts } from './charts-loader.js';
 import { S101_PRODUCT } from './utils/s100-exchange-set.js';
+import { S101Catalogue } from './utils/s101-catalogue.js';
 import type { S101CellList, S101ExchangeSet } from './utils/s100-exchange-set.js';
 import {
   checkForUpdates,
@@ -296,6 +297,8 @@ import type {
   SanitizedChart
 } from './types.js';
 const pluginVersion: string = (packageJson as { version: string }).version;
+// A plotter asking for the S-101 catalogue while it downloads tries again after this.
+const S101_CATALOGUE_RETRY_S = 30;
 
 // The startup-global 'job-completed' handler is re-registered on every
 // start() because its closure captures the current chartPath. Track the
@@ -478,6 +481,38 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   let openDataCheckInterval: ReturnType<typeof setInterval> | null = null;
   // signalk-internet's view of the link; null while the plugin is stopped.
   let internet: InternetGate | null = null;
+  let s101Catalogue: S101Catalogue | null = null;
+  const getS101Catalogue = (): S101Catalogue =>
+    (s101Catalogue ??= new S101Catalogue({
+      dataDir: app.getDataDirPath(),
+      userAgent: `signalk-charts-provider-simple/${pluginVersion} (+https://github.com/dirkwa/signalk-charts-provider-simple)`,
+      log: (message) => {
+        console.log(`[charts-provider] ${message}`);
+      }
+    }));
+  // A plotter draws S-101 charts with the portrayal catalogue, so it is
+  // fetched as soon as the server has one.
+  // The gate a catalogue download waits on, so that repeated asks queue it once.
+  let s101CatalogueQueuedOn: InternetGate | null = null;
+  const requestS101Catalogue = (): void => {
+    const gate = internet;
+    const catalogue = getS101Catalogue();
+    if (!gate || catalogue.ready() || catalogue.downloading() || s101CatalogueQueuedOn === gate) {
+      return;
+    }
+    s101CatalogueQueuedOn = gate;
+    void gate.firstStateKnown().then(() => {
+      gate.runWhenBackgroundAllowed(() => {
+        s101CatalogueQueuedOn = null;
+        catalogue.ensure().catch(() => undefined);
+      });
+    });
+  };
+  const syncS101Catalogue = (): void => {
+    if (Object.values(chartProviders).some((p) => p._s101)) {
+      requestS101Catalogue();
+    }
+  };
   let pluginDataDir = '';
   let multihelm: MultihelmLink | null = null;
   let masterCharts: MasterCharts | null = null;
@@ -858,6 +893,37 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         } else {
           res.status(404).send('Not found');
         }
+      });
+
+      // The portrayal catalogue the cells are drawn with, the same for
+      // every S-101 chart; a plotter asking before it is here queues the
+      // download like other background work.
+      router.get('/resources/charts/:identifier/catalogue', (req: Request, res: Response) => {
+        const { identifier } = req.params as Record<string, string>;
+        if (!Object.hasOwn(chartProviders, identifier) || !chartProviders[identifier]._s101) {
+          res.status(404).send('Not found');
+          return;
+        }
+        const catalogue = getS101Catalogue();
+        if (!catalogue.ready()) {
+          requestS101Catalogue();
+          res
+            .status(503)
+            .set('Retry-After', String(S101_CATALOGUE_RETRY_S))
+            .json({ status: 'downloading', error: catalogue.error() });
+          return;
+        }
+        res.type('application/json');
+        res.sendFile(catalogue.file, { dotfiles: 'allow' }, (err) => {
+          if (!err) {
+            return;
+          }
+          if (res.headersSent) {
+            res.destroy();
+          } else {
+            res.status(404).send('Not found');
+          }
+        });
       });
 
       // Only the files the set's catalog lists, by name, never a path.
@@ -1551,6 +1617,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       chartProviders = enabledCharts;
       closeProviderHandles(Object.values(previous));
       syncOnlineTime();
+      syncS101Catalogue();
 
       pruneStaleInstalls(Object.keys(charts));
       return true;
@@ -6795,6 +6862,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       chartProviders = partitionVisibleCharts(chartPath, charts);
       closeProviderHandles(Object.values(previous));
       syncOnlineTime();
+      syncS101Catalogue();
 
       app.debug(`Chart providers refreshed: ${Object.keys(chartProviders).length} enabled charts`);
       multihelm?.changed();
@@ -6933,6 +7001,7 @@ const servedOnV1 = hasTiles;
  */
 const s101CellList = (set: S101ExchangeSet): S101CellList => ({
   product: S101_PRODUCT,
+  catalogue: 'catalogue',
   cells: set.cells.map((cell) => ({
     ...cell,
     bounds: [...cell.bounds],
