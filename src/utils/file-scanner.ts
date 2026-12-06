@@ -72,6 +72,10 @@ async function chartDirectory(
   if (metadata) {
     return { isChart: true, metadata };
   }
+  // The loader takes a tile folder before an exchange set, and reads nothing inside it.
+  if (fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))) {
+    return { isChart: true, metadata: null };
+  }
   // The loader also serves an exchange set whose metadata.json it cannot read.
   const products = await readExchangeSets(dirPath);
   if (products) {
@@ -84,8 +88,7 @@ async function chartDirectory(
       chartsInside: !products.s101
     };
   }
-  return fs.existsSync(path.join(dirPath, 'metadata.json')) ||
-    fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))
+  return fs.existsSync(path.join(dirPath, 'metadata.json'))
     ? { isChart: true, metadata: null }
     : { isChart: false };
 }
@@ -211,7 +214,9 @@ export function getUniqueFolders(charts: ScannedChart[]): string[] {
 
 export async function scanAllFolders(
   basePath: string,
-  currentPath: string = basePath
+  currentPath: string = basePath,
+  /** Whether `currentPath` is an exchange set's folder (see the chart loader). */
+  inSet = false
 ): Promise<string[]> {
   const folders: string[] = [];
 
@@ -223,20 +228,25 @@ export async function scanAllFolders(
 
   for (const entry of entries) {
     if (entry.isDirectory()) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules') {
+      if (
+        entry.name.startsWith('.') ||
+        entry.name === 'node_modules' ||
+        (inSet && isSetRootFolder(entry.name))
+      ) {
         continue;
       }
 
       const fullPath = path.join(currentPath, entry.name);
       const relativePath = path.relative(basePath, fullPath);
 
-      if ((await chartDirectory(fullPath)).isChart) {
+      const dir = await chartDirectory(fullPath);
+      if (dir.isChart && !dir.chartsInside) {
         continue;
       }
 
       folders.push(relativePath || '/');
 
-      const subFolders = await scanAllFolders(basePath, fullPath);
+      const subFolders = await scanAllFolders(basePath, fullPath, dir.isChart);
       folders.push(...subFolders);
     }
   }

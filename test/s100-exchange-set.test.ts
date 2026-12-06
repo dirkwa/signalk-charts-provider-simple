@@ -8,7 +8,7 @@ import { readExchangeSet, readExchangeSets, setBounds } from '../dist/utils/s100
 import { closeChartHandle, findCharts } from '../dist/charts-loader.js';
 
 const FIXTURE = path.join(import.meta.dirname, '..', 'test', 'fixtures', 'test-chart.mbtiles');
-import { scanChartsRecursively } from '../dist/utils/file-scanner.js';
+import { scanAllFolders, scanChartsRecursively } from '../dist/utils/file-scanner.js';
 
 interface Entry {
   file: string;
@@ -250,10 +250,32 @@ describe('S-100 exchange sets', () => {
     const dir = path.join(base, 'bathymetry');
     writeSet(dir, [{ file: surfaceFile(S, 1), product: 'S-102', bounds: [-72, 46, -71, 47] }]);
     fs.copyFileSync(FIXTURE, path.join(dir, 'harbour.mbtiles'));
+    fs.mkdirSync(path.join(dir, 'extras'));
     const charts = await findCharts(base);
-    assert.deepStrictEqual(Object.keys(charts).sort(), ['bathymetry-s102', 'harbour']);
+    try {
+      assert.deepStrictEqual(Object.keys(charts).sort(), ['bathymetry-s102', 'harbour']);
+    } finally {
+      for (const chart of Object.values(charts)) {
+        closeChartHandle(chart);
+      }
+    }
     const scanned = await scanChartsRecursively(base);
     assert.deepStrictEqual(scanned.map((c) => c.name).sort(), ['bathymetry', 'harbour.mbtiles']);
+    assert.deepStrictEqual((await scanAllFolders(base)).sort(), [
+      'bathymetry',
+      path.join('bathymetry', 'extras')
+    ]);
+  });
+
+  it('reads nothing inside a tile folder, as the loader does, even with S-102 surfaces', async () => {
+    const base = path.join(tmp, 'charts-s102-tiles');
+    const dir = path.join(base, 'tiles');
+    writeSet(dir, [{ file: surfaceFile(S, 1), product: 'S-102', bounds: [-72, 46, -71, 47] }]);
+    fs.writeFileSync(path.join(dir, 'tilemapresource.xml'), '<TileMap/>');
+    fs.copyFileSync(FIXTURE, path.join(dir, 'harbour.mbtiles'));
+    const scanned = await scanChartsRecursively(base);
+    assert.ok(!scanned.some((c) => c.name === 'harbour.mbtiles'));
+    assert.deepStrictEqual(await scanAllFolders(base), []);
   });
 
   it("gives a set's S-102 chart an identifier no chart named by its file or folder has", async () => {
