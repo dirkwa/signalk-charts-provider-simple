@@ -5,7 +5,13 @@ import { open as openMbtiles } from './utils/mbtiles-reader.js';
 import { PMTilesReader, pmtilesBounds } from './utils/pmtiles-reader.js';
 import { COVERAGE_METADATA_KEY, parseCoverage } from './utils/chart-coverage.js';
 import { OPEN_DATA_SET_METADATA_KEY } from './utils/open-data/tiles.js';
-import { readExchangeSet, S101_PRODUCT, setBounds } from './utils/s100-exchange-set.js';
+import {
+  readExchangeSets,
+  S101_PRODUCT,
+  S102_PRODUCT,
+  setBounds
+} from './utils/s100-exchange-set.js';
+import type { S101ExchangeSet, S102ExchangeSet } from './utils/s100-exchange-set.js';
 import {
   isOnlineChartFile,
   onlineChartProvider,
@@ -149,11 +155,10 @@ async function findChartsRecursive(
         continue;
       }
 
-      const chartInfo =
-        (await directoryToMapInfo(filePath, file.name)) ??
-        (await exchangeSetProvider(filePath, file.name));
-      if (chartInfo) {
-        results.push([chartInfo]);
+      const tileFolder = await directoryToMapInfo(filePath, file.name);
+      const charts = tileFolder ? [tileFolder] : await exchangeSetProviders(filePath, file.name);
+      if (charts.length) {
+        results.push(charts);
       } else {
         const subResults = await findChartsRecursive(filePath, opened, resolveOnline, masksReady);
         results.push(subResults);
@@ -328,14 +333,22 @@ function parseVectorLayers(layers: VectorLayer[]): string[] {
 const DEFAULT_SCALE = 250000;
 
 /**
- * An S-100 exchange set's S-101 cells as one chart. Its URL lists the cells
- * (`/cells`); a plotter fetches them as delivered and portrays them itself.
+ * An S-100 exchange set's charts: its S-101 cells as one, its S-102
+ * surfaces as another (`<identifier>-s102`), each listing its files at its
+ * URL; a plotter fetches them as delivered and draws them itself.
  */
-async function exchangeSetProvider(dir: string, identifier: string): Promise<ChartProvider | null> {
-  const set = await readExchangeSet(dir);
-  if (!set) {
-    return null;
-  }
+async function exchangeSetProviders(dir: string, identifier: string): Promise<ChartProvider[]> {
+  const products = await readExchangeSets(dir);
+  return [
+    ...(products?.s101 ? [s101Provider(dir, identifier, products.s101)] : []),
+    ...(products?.s102 ? [s102Provider(dir, `${identifier}-s102`, products.s102)] : [])
+  ];
+}
+
+const counted = (n: number, product: string, one: string, many: string): string =>
+  `${String(n)} ${product} ${n === 1 ? one : many}`;
+
+function s101Provider(dir: string, identifier: string, set: S101ExchangeSet): ChartProvider {
   const url = `~tilePath~/${encodeURIComponent(identifier)}/cells`;
   return {
     _fileFormat: 's101',
@@ -344,7 +357,7 @@ async function exchangeSetProvider(dir: string, identifier: string): Promise<Cha
     _s101: set,
     identifier,
     name: identifier,
-    description: `${set.cells.length} ${S101_PRODUCT} ${set.cells.length === 1 ? 'cell' : 'cells'}`,
+    description: counted(set.cells.length, S101_PRODUCT, 'cell', 'cells'),
     bounds: setBounds(set.cells),
     minzoom: undefined,
     maxzoom: undefined,
@@ -353,6 +366,27 @@ async function exchangeSetProvider(dir: string, identifier: string): Promise<Cha
     scale: Math.max(
       ...set.cells.map((c) => c.optimumDisplayScale ?? c.minimumDisplayScale ?? DEFAULT_SCALE)
     ),
+    v1: { tilemapUrl: url, chartLayers: [] },
+    v2: { url, layers: [] }
+  };
+}
+
+function s102Provider(dir: string, identifier: string, set: S102ExchangeSet): ChartProvider {
+  const url = `~tilePath~/${encodeURIComponent(identifier)}/datasets`;
+  return {
+    _fileFormat: 's102',
+    _filePath: dir,
+    _flipY: false,
+    _s102: set,
+    identifier,
+    name: identifier,
+    description: counted(set.datasets.length, S102_PRODUCT, 'dataset', 'datasets'),
+    bounds: setBounds(set.datasets),
+    minzoom: undefined,
+    maxzoom: undefined,
+    format: 'hdf5',
+    type: S102_PRODUCT,
+    scale: DEFAULT_SCALE,
     v1: { tilemapUrl: url, chartLayers: [] },
     v2: { url, layers: [] }
   };

@@ -7,9 +7,10 @@ converted. The plugin reads the catalog and serves the cells as delivered;
 a chart plotter portrays them itself, for example with the
 [@dirkwa/s-100](https://www.npmjs.com/package/@dirkwa/s-100) library.
 
-Only S-101 ENC cells are served. The other products a set may carry
-(S-102 bathymetry, S-104 water levels, S-111 surface currents, ...) are
-left out for now. Encrypted cells (S-100 Part 15) are not supported.
+Only S-101 ENC cells are served here. A set's S-102 bathymetric surfaces are
+a chart of their own ([S-102 charts](s102-charts.md)); its other products
+(S-104 water levels, S-111 surface currents, ...) are left out for now.
+Encrypted cells (S-100 Part 15) are not supported.
 
 ## Which cells
 

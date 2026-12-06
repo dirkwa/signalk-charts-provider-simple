@@ -3,9 +3,8 @@ import assert from 'node:assert';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
-import { readExchangeSet, setBounds } from '../dist/utils/s100-exchange-set.js';
+import { readExchangeSet, readExchangeSets, setBounds } from '../dist/utils/s100-exchange-set.js';
 import { findCharts } from '../dist/charts-loader.js';
 import { scanChartsRecursively } from '../dist/utils/file-scanner.js';
 
@@ -56,8 +55,6 @@ const catalog = (...groups: Entry[][]): string => `<?xml version="1.0" encoding=
     .join('\n')}
 </S100XC:S100_ExchangeCatalogue>`;
 
-const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'test', 'fixtures');
-
 const A = '101AA00AAAAAAAAA';
 const B = '101AA00BBBBBBBBB';
 
@@ -74,6 +71,12 @@ function writeSet(dir: string, entries: Entry[], ...moreWrappers: Entry[][]): vo
     }
   }
 }
+
+const S = '102AA0012345N01234W';
+const T = '102AA0012346N01234W';
+
+const surfaceFile = (name: string, edition: number): string =>
+  `file:/S-102/DATASET_FILES/AA00/${name}/${String(edition)}/${name}.h5`;
 
 const cellFile = (name: string, edition: number, ext: string): string =>
   `file:/S-101/DATASET_FILES/AA00/${name}/${String(edition)}/${name}.${ext}`;
@@ -157,12 +160,18 @@ describe('S-100 exchange sets', () => {
     );
   });
 
-  it('is no set without S-101 cells or without a catalog', async () => {
-    const empty = path.join(tmp, 's102-only');
-    writeSet(empty, [
+  it('is no set without S-101 cells or S-102 surfaces, or without a catalog', async () => {
+    const s102 = path.join(tmp, 's102-only');
+    writeSet(s102, [
       { file: 'file:/S-102/DATASET_FILES/102AA00X.h5', product: 'S-102', bounds: [0, 0, 1, 1] }
     ]);
-    assert.strictEqual(await readExchangeSet(empty), null);
+    assert.strictEqual(await readExchangeSet(s102), null);
+    assert.ok((await readExchangeSets(s102))?.s102);
+    const other = path.join(tmp, 's104-only');
+    writeSet(other, [
+      { file: 'file:/S-104/DATASET_FILES/104AA00X.h5', product: 'S-104', bounds: [0, 0, 1, 1] }
+    ]);
+    assert.strictEqual(await readExchangeSets(other), null);
     const plain = path.join(tmp, 'plain');
     fs.mkdirSync(plain);
     assert.strictEqual(await readExchangeSet(plain), null);
@@ -189,17 +198,48 @@ describe('S-100 exchange sets', () => {
     assert.strictEqual(await readExchangeSet(dir), null);
   });
 
-  it('lists the charts in a folder whose catalog has no S-101 cells', async () => {
-    const base = path.join(tmp, 'charts-s102');
-    const dir = path.join(base, 'bathymetry');
+  it('reads the newest edition and update of each S-102 surface', async () => {
+    const dir = path.join(tmp, 'surfaces');
     writeSet(dir, [
-      { file: 'file:/S-102/DATASET_FILES/102AA00X.h5', product: 'S-102', bounds: [0, 0, 1, 1] }
+      { file: surfaceFile(S, 15), edition: 15, product: 'S-102', bounds: [0, 0, 1, 1] },
+      { file: surfaceFile(S, 16), edition: 16, product: 'S-102', bounds: [0, 0, 2, 1] },
+      { file: surfaceFile(T, 1), product: 'S-102' },
+      { file: cellFile(A, 1, '000'), bounds: [0, 0, 1, 1] }
     ]);
-    fs.copyFileSync(path.join(FIXTURES, 'test-chart.mbtiles'), path.join(dir, 'existing.mbtiles'));
+    const products = await readExchangeSets(dir);
+    assert.ok(products?.s101 && products.s102);
+    assert.deepStrictEqual(
+      products.s102.datasets.map((d) => [d.name, d.edition, d.file, d.bounds]),
+      [[S, 16, `${S}.h5`, [0, 0, 2, 1]]],
+      'the surface without a bounding box is left out'
+    );
+    assert.strictEqual(
+      products.s102.paths.get(`${S}.h5`),
+      path.join(dir, 'S100_ROOT', 'S-102', 'DATASET_FILES', 'AA00', S, '16', `${S}.h5`)
+    );
+    assert.deepStrictEqual(
+      products.s101.cells.map((c) => c.name),
+      [A]
+    );
+  });
+
+  it('serves an S-102-only set as one chart and lists it in My Charts', async () => {
+    const base = path.join(tmp, 'charts-s102');
+    writeSet(path.join(base, 'bathymetry'), [
+      { file: surfaceFile(S, 1), product: 'S-102', bounds: [-72, 46, -71, 47] }
+    ]);
+    const charts = await findCharts(base);
+    assert.deepStrictEqual(Object.keys(charts), ['bathymetry-s102']);
+    const chart = charts['bathymetry-s102'];
+    assert.strictEqual(chart._fileFormat, 's102');
+    assert.strictEqual(chart.type, 'S-102');
+    assert.strictEqual(chart.format, 'hdf5');
+    assert.deepStrictEqual(chart.bounds, [-72, 46, -71, 47]);
+    assert.strictEqual(chart.v2.url, '~tilePath~/bathymetry-s102/datasets');
     const scanned = await scanChartsRecursively(base);
     assert.deepStrictEqual(
-      scanned.map((c) => c.name),
-      ['existing.mbtiles']
+      scanned.map((c) => [c.name, c.type]),
+      [['bathymetry', 'S-102']]
     );
   });
 

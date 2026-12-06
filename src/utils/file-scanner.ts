@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ScannedChart } from '../types.js';
 import { isOnlineChartFile, readOnlineChartFile } from './online-charts.js';
 import { PMTilesReader } from './pmtiles-reader.js';
-import { readExchangeSet, S101_PRODUCT } from './s100-exchange-set.js';
+import { readExchangeSets, S101_PRODUCT, S102_PRODUCT } from './s100-exchange-set.js';
 
 interface ChartMetadata {
   name?: string;
@@ -55,7 +55,7 @@ function readMetadataJson(dirPath: string): ChartMetadata | null {
 
 /**
  * Whether a folder is one chart, as the chart loader reads it (a tile folder
- * before an exchange set with S-101 cells), and its metadata if it has any,
+ * before an exchange set with S-101 cells or S-102 surfaces), and its metadata if it has any,
  * so a catalog is parsed once per folder.
  */
 async function chartDirectory(
@@ -66,8 +66,14 @@ async function chartDirectory(
     return { isChart: true, metadata };
   }
   // The loader also serves an exchange set whose metadata.json it cannot read.
-  if ((await readExchangeSet(dirPath)) !== null) {
-    return { isChart: true, metadata: { format: 'iso8211', type: S101_PRODUCT } };
+  const products = await readExchangeSets(dirPath);
+  if (products) {
+    return {
+      isChart: true,
+      metadata: products.s101
+        ? { format: 'iso8211', type: S101_PRODUCT }
+        : { format: 'hdf5', type: S102_PRODUCT }
+    };
   }
   return fs.existsSync(path.join(dirPath, 'metadata.json')) ||
     fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))
