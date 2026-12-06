@@ -421,6 +421,47 @@ describe('S-101 chart routes', () => {
     ]);
   });
 
+  it("moves the set's S-102 chart when a renamed chart takes or frees its identifier", async () => {
+    const fixture = path.join(import.meta.dirname, '..', 'test', 'fixtures', 'test-chart.mbtiles');
+    fs.copyFileSync(fixture, path.join(tempDir, 'charts', 'harbour.mbtiles'));
+    const rename = pluginHandlers.get('post /rename-chart');
+    announced.length = 0;
+    let answer = await call(
+      rename,
+      {},
+      {
+        chartPath: 'harbour.mbtiles',
+        newName: 'quebec-s102.mbtiles'
+      }
+    );
+    assert.strictEqual(answer.status, 200);
+    assert.deepStrictEqual(announced.sort(), [
+      ['quebec-s102', false],
+      ['quebec-s102-2', false]
+    ]);
+    announced.length = 0;
+    answer = await call(
+      rename,
+      {},
+      {
+        chartPath: 'quebec-s102.mbtiles',
+        newName: 'harbour.mbtiles'
+      }
+    );
+    assert.strictEqual(answer.status, 200);
+    assert.deepStrictEqual(announced.sort(), [
+      ['harbour', false],
+      ['quebec-s102', false],
+      ['quebec-s102-2', true]
+    ]);
+    announced.length = 0;
+    answer = await call(pluginHandlers.get('delete /local-charts/:chartPath'), {
+      chartPath: 'harbour.mbtiles'
+    });
+    assert.strictEqual(answer.status, 200);
+    assert.deepStrictEqual(announced, [['harbour', true]]);
+  });
+
   it("withdraws the set's S-102 chart with the set when it is deleted, whatever its name", async () => {
     for (const [chartPath, id] of [
       ['moved/quebec', 'quebec'],

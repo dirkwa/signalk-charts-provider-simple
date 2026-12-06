@@ -2852,17 +2852,12 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         const newRelative = path.relative(basePath, targetPath);
         renameInstallFilename(chartPathBody, newRelative);
 
+        const before = chartProviders;
         await refreshChartProviders();
 
-        const oldChartId = chartIdFromFilename(path.basename(chartPathBody));
-        const newChartId = chartIdFromFilename(path.basename(targetPath));
-
-        emitChartDelta(oldChartId, null);
-
-        if (chartProviders[newChartId]) {
-          const chartData = sanitizeProvider(chartProviders[newChartId], 2);
-          emitChartDelta(newChartId, chartData);
-        }
+        // The new name can take or free an exchange set's `<set>-s102` identifier, which then
+        // moves that S-102 chart: announced too, with the renamed chart.
+        emitProviderChanges(before);
 
         res.status(200).json({ success: true, message: 'Chart renamed successfully' });
       } catch (error) {
