@@ -164,6 +164,34 @@ describe('the cache on disk', () => {
     fs.rmSync(staging, { recursive: true, force: true });
   });
 
+  it('keeps the layout that docs/chart-conversion.md promises other tools', async () => {
+    const staging = createStagingDir('Set_Docs');
+    const raw = stage(staging, 'AA1DOCS1', ['LNDARE', 'SOUNDG']);
+    await commitCells(
+      'Set_Docs',
+      staging,
+      path.join(staging, 'export-out'),
+      [{ name: 'AA1DOCS1', rawDir: raw, version: 'AA1DOCS1_ED001_UP000' }],
+      'img:1'
+    );
+    const cell = path.join(dataDir, 'chart-set-cache', 'Set_Docs', 'cells', 'AA1DOCS1');
+    const info = JSON.parse(fs.readFileSync(path.join(cell, 'cell.json'), 'utf8')) as {
+      version: string;
+      exportRevision: number;
+    };
+    assert.strictEqual(info.version, 'AA1DOCS1_ED001_UP000');
+    assert.strictEqual(info.exportRevision, 2);
+    assert.ok(fs.existsSync(path.join(cell, 'raw', 'AA1DOCS1.000')));
+    for (const layer of ['LNDARE', 'SOUNDG']) {
+      const text = zlib
+        .gunzipSync(fs.readFileSync(path.join(cell, 'geojson', `${layer}__AA1DOCS1.geojson.gz`)))
+        .toString('utf8');
+      assert.strictEqual(text, `{"layer":"${layer}","cell":"AA1DOCS1"}`);
+    }
+    fs.rmSync(staging, { recursive: true, force: true });
+    removeSetCache('Set_Docs');
+  });
+
   it('files GDAL output under cells whose names contain underscores', async () => {
     const staging = createStagingDir('Set_U');
     const waspik = stage(staging, 'IENC_Haven_Waspik_7_', ['DEPARE', 'M_COVR']);
