@@ -2741,6 +2741,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           await fs.promises.mkdir(targetDir, { recursive: true });
         }
 
+        // Before the move: a refresh while it runs would otherwise leave nothing to announce.
+        const before = chartProviders;
         await moveChartWithCells(basePath, sourcePath, targetPath);
         app.debug(`Moved chart from ${sourcePath} to ${targetPath}`);
 
@@ -2750,7 +2752,6 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         const newRelative = path.relative(basePath, targetPath);
         renameInstallFilename(chartPathBody, newRelative);
 
-        const before = chartProviders;
         await refreshChartProviders();
 
         // The move can hide charts from serving (target folder disabled), an exchange set's
@@ -2823,6 +2824,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           return;
         }
 
+        // Before the move: a refresh while it runs would otherwise leave nothing to announce.
+        const before = chartProviders;
         await moveChartWithCells(basePath, sourcePath, targetPath);
         app.debug(`Renamed chart from ${sourcePath} to ${targetPath}`);
 
@@ -2852,7 +2855,6 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         const newRelative = path.relative(basePath, targetPath);
         renameInstallFilename(chartPathBody, newRelative);
 
-        const before = chartProviders;
         await refreshChartProviders();
 
         // The new name can take or free an exchange set's `<set>-s102` identifier, which then
