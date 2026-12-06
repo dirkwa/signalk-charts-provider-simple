@@ -475,6 +475,15 @@ async function directoryToMapInfo(file: string, identifier: string): Promise<Cha
   }
 }
 
+/** Whether the loader serves this folder as a tile folder: its tilemapresource.xml names a format. */
+export async function isTileFolder(dir: string): Promise<boolean> {
+  try {
+    return (await parseTilemapResource(path.join(dir, 'tilemapresource.xml'))).format !== '';
+  } catch {
+    return false;
+  }
+}
+
 async function parseTilemapResource(tilemapResource: string): Promise<Partial<ChartProvider>> {
   const data = await fs.readFile(tilemapResource);
   const parsed = (await parseStringPromise(data)) as TilemapXml;

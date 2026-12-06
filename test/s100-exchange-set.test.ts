@@ -271,11 +271,34 @@ describe('S-100 exchange sets', () => {
     const base = path.join(tmp, 'charts-s102-tiles');
     const dir = path.join(base, 'tiles');
     writeSet(dir, [{ file: surfaceFile(S, 1), product: 'S-102', bounds: [-72, 46, -71, 47] }]);
-    fs.writeFileSync(path.join(dir, 'tilemapresource.xml'), '<TileMap/>');
+    fs.writeFileSync(
+      path.join(dir, 'tilemapresource.xml'),
+      '<TileMap><Title>Tiles</Title><TileFormat extension="png"/></TileMap>'
+    );
     fs.copyFileSync(FIXTURE, path.join(dir, 'harbour.mbtiles'));
+    assert.deepStrictEqual(Object.keys(await findCharts(base)), ['tiles']);
     const scanned = await scanChartsRecursively(base);
     assert.ok(!scanned.some((c) => c.name === 'harbour.mbtiles'));
     assert.deepStrictEqual(await scanAllFolders(base), []);
+  });
+
+  it('reads a set behind a tilemapresource.xml naming no format, as the loader does', async () => {
+    const base = path.join(tmp, 'charts-s102-bad-tiles');
+    const dir = path.join(base, 'bathymetry');
+    writeSet(dir, [{ file: surfaceFile(S, 1), product: 'S-102', bounds: [-72, 46, -71, 47] }]);
+    fs.writeFileSync(path.join(dir, 'tilemapresource.xml'), '<TileMap/>');
+    fs.copyFileSync(FIXTURE, path.join(dir, 'harbour.mbtiles'));
+    const charts = await findCharts(base);
+    try {
+      assert.deepStrictEqual(Object.keys(charts).sort(), ['bathymetry-s102', 'harbour']);
+    } finally {
+      for (const chart of Object.values(charts)) {
+        closeChartHandle(chart);
+      }
+    }
+    const scanned = await scanChartsRecursively(base);
+    assert.deepStrictEqual(scanned.map((c) => c.name).sort(), ['bathymetry', 'harbour.mbtiles']);
+    assert.deepStrictEqual(await scanAllFolders(base), ['bathymetry']);
   });
 
   it("gives a set's S-102 chart an identifier no chart named by its file or folder has", async () => {

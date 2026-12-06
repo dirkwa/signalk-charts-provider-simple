@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ScannedChart } from '../types.js';
 import { isOnlineChartFile, readOnlineChartFile } from './online-charts.js';
 import { PMTilesReader } from './pmtiles-reader.js';
+import { isTileFolder } from '../charts-loader.js';
 import {
   isSetRootFolder,
   readExchangeSets,
@@ -73,7 +74,7 @@ async function chartDirectory(
     return { isChart: true, metadata };
   }
   // The loader takes a tile folder before an exchange set, and reads nothing inside it.
-  if (fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))) {
+  if (await isTileFolder(dirPath)) {
     return { isChart: true, metadata: null };
   }
   // The loader also serves an exchange set whose metadata.json it cannot read.
