@@ -214,7 +214,10 @@ describe('S-101 chart routes', () => {
   it('serves only the files the catalog lists', async () => {
     const route = v1Handlers.get('get /resources/charts/:identifier/cells/:file');
     const cell = await call(route, { identifier: 'quebec', file: `${CELL}.000` });
-    assert.strictEqual(cell.file, path.join(setRoot, 'S-101', 'DATASET_FILES', `${CELL}.000`));
+    assert.strictEqual(
+      cell.file,
+      fs.realpathSync(path.join(setRoot, 'S-101', 'DATASET_FILES', `${CELL}.000`))
+    );
     assert.strictEqual(cell.type, 'application/octet-stream');
     // The chart folder is often under ~/.signalk.
     assert.deepStrictEqual(cell.fileOptions, { dotfiles: 'allow' });
