@@ -25,6 +25,7 @@ interface Answer {
   status: number;
   body?: unknown;
   file?: string;
+  fileOptions?: unknown;
   type?: string;
 }
 
@@ -51,8 +52,9 @@ async function call(handler: RouteHandler | undefined, params: Record<string, st
         out.body = body;
         resolve();
       },
-      sendFile(file: string) {
+      sendFile(file: string, options: unknown) {
         out.file = file;
+        out.fileOptions = options;
         resolve();
       }
     };
@@ -198,6 +200,8 @@ describe('S-101 chart routes', () => {
     const cell = await call(route, { identifier: 'quebec', file: `${CELL}.000` });
     assert.strictEqual(cell.file, path.join(setRoot, 'S-101', 'DATASET_FILES', `${CELL}.000`));
     assert.strictEqual(cell.type, 'application/octet-stream');
+    // The chart folder is often under ~/.signalk.
+    assert.deepStrictEqual(cell.fileOptions, { dotfiles: 'allow' });
     for (const file of ['secret.txt', 'CATALOG.XML', `../S100_ROOT/CATALOG.XML`]) {
       const other = await call(route, { identifier: 'quebec', file });
       assert.strictEqual(other.status, 404, file);

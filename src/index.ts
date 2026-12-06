@@ -871,7 +871,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           return;
         }
         res.type('application/octet-stream');
-        res.sendFile(filePath, (err) => {
+        // The chart folder may sit under ~/.signalk, which send() would
+        // refuse as a dotfile; the path comes from the set's catalog.
+        res.sendFile(filePath, { dotfiles: 'allow' }, (err) => {
           if (!err) {
             return;
           }
