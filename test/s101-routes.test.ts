@@ -27,6 +27,7 @@ interface Answer {
   file?: string;
   fileOptions?: unknown;
   type?: string;
+  headers?: Record<string, string>;
 }
 
 /** Call a route and wait for its answer: a status, JSON, or a file sent. */
@@ -42,6 +43,10 @@ async function call(handler: RouteHandler | undefined, params: Record<string, st
       },
       type(t: string) {
         out.type = t;
+        return res;
+      },
+      set(name: string, value: string) {
+        out.headers = { ...out.headers, [name]: value };
         return res;
       },
       json(body: unknown) {
@@ -92,6 +97,7 @@ const CATALOG = `<?xml version="1.0" encoding="UTF-8"?>
 describe('S-101 chart routes', () => {
   let tempDir: string;
   let setRoot: string;
+  let pluginDataDir: string;
   let symlinked = false;
   let plugin: Plugin;
   let provider: ResourceProvider | undefined;
@@ -116,11 +122,7 @@ describe('S-101 chart routes', () => {
       // Windows without the symlink privilege: that case is not tested there.
     }
 
-    const pluginDataDir = path.join(
-      tempDir,
-      'plugin-config-data',
-      'signalk-charts-provider-simple'
-    );
+    pluginDataDir = path.join(tempDir, 'plugin-config-data', 'signalk-charts-provider-simple');
     fs.mkdirSync(pluginDataDir, { recursive: true });
     mock.method(globalThis, 'fetch', () => Promise.reject(new TypeError('offline')));
     const app = {
@@ -201,8 +203,13 @@ describe('S-101 chart routes', () => {
     const list = await call(v1Handlers.get('get /resources/charts/:identifier/cells'), {
       identifier: 'quebec'
     });
-    const body = list.body as { product: string; cells: { name: string; files: string[] }[] };
+    const body = list.body as {
+      product: string;
+      catalogue: string;
+      cells: { name: string; files: string[] }[];
+    };
     assert.strictEqual(body.product, 'S-101');
+    assert.strictEqual(body.catalogue, 'catalogue');
     assert.deepStrictEqual(body.cells[0].files, [`cells/${CELL}.000`]);
     assert.strictEqual(
       new URL(body.cells[0].files[0], 'http://boat/signalk/v1/api/resources/charts/quebec/cells')
@@ -234,6 +241,25 @@ describe('S-101 chart routes', () => {
     const unknown = await call(v1Handlers.get('get /resources/charts/:identifier/cells'), {
       identifier: 'nope'
     });
+    assert.strictEqual(unknown.status, 404);
+  });
+
+  it('serves the portrayal catalogue once it is downloaded', async () => {
+    const route = v1Handlers.get('get /resources/charts/:identifier/catalogue');
+    // Downloads fail in this test (fetch is offline).
+    const waiting = await call(route, { identifier: 'quebec' });
+    assert.strictEqual(waiting.status, 503);
+    assert.strictEqual(waiting.headers?.['Retry-After'], '30');
+    assert.strictEqual((waiting.body as { status: string }).status, 'downloading');
+
+    const file = path.join(pluginDataDir, 's101-catalogue', 'catalogue.json');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, '{}');
+    const ready = await call(route, { identifier: 'quebec' });
+    assert.strictEqual(ready.file, file);
+    assert.strictEqual(ready.type, 'application/json');
+
+    const unknown = await call(route, { identifier: 'nope' });
     assert.strictEqual(unknown.status, 404);
   });
 });
