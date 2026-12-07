@@ -118,8 +118,8 @@ async function createMarkedFolder(dir: string, setId: string): Promise<void> {
   }
 }
 
-/** Puts `file` at `target` whole: a hard link where the file system allows one, else a copy. */
-async function placeWhole(file: string, target: string): Promise<void> {
+/** Stages `file` beside `target` whole: a hard link where the file system allows one, else a copy. */
+async function stageWhole(file: string, target: string): Promise<string> {
   const tmp = path.join(path.dirname(target), `.${path.basename(target)}.tmp`);
   await fs.promises.rm(tmp, { force: true });
   try {
@@ -127,17 +127,18 @@ async function placeWhole(file: string, target: string): Promise<void> {
   } catch {
     await fs.promises.copyFile(file, tmp);
   }
-  await fs.promises.rename(tmp, target);
+  return tmp;
 }
 
 /**
  * Brings the exchange set in `dir` to `entries`: the new and changed
- * surfaces go in first, then the catalog, then the files it no longer
- * lists, so the loader never sees a catalog naming a missing file. With no
+ * surfaces and the catalog are staged beside their places, then renamed
+ * into them, surfaces first, then the files the catalog no longer lists
+ * go, so the loader never sees a catalog naming a missing file. With no
  * entries the set's own files go and the folder too, if nothing else is in it.
  * Files are placed asynchronously: a copy across file systems takes a while.
- * `commit` runs right before the catalog is published or taken out, in the
- * same turn, so a build that it stops changes nothing the loader reads.
+ * `commit` runs after the staging, in the same turn as the renames or the
+ * catalog's removal, so a build that it stops changes nothing the loader reads.
  */
 export async function writeSurfaces(
   dir: string,
@@ -154,15 +155,20 @@ export async function writeSurfaces(
     }
     throw new Error(`${path.basename(dir)} holds files of another set or of the user`);
   }
-  for (const s of add) {
-    await placeWhole(s.file, path.join(dir, surfaceFileName(s.id)));
-  }
   const keep = new Set(entries.map((e) => surfaceFileName(e.id)));
   if (entries.length > 0) {
-    const tmp = path.join(dir, `.${CATALOG}.tmp`);
-    await fs.promises.writeFile(tmp, surfaceCatalog(entries));
+    const staged: [string, string][] = [];
+    for (const s of add) {
+      const target = path.join(dir, surfaceFileName(s.id));
+      staged.push([await stageWhole(s.file, target), target]);
+    }
+    const catalog = path.join(dir, `.${CATALOG}.tmp`);
+    await fs.promises.writeFile(catalog, surfaceCatalog(entries));
+    staged.push([catalog, path.join(dir, CATALOG)]);
     commit();
-    fs.renameSync(tmp, path.join(dir, CATALOG));
+    for (const [tmp, target] of staged) {
+      fs.renameSync(tmp, target);
+    }
   } else {
     commit();
     fs.rmSync(path.join(dir, CATALOG), { force: true });

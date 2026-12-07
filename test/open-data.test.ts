@@ -1363,7 +1363,28 @@ describe('building a set from a local index', () => {
       )
     );
     assert.ok(!fs.existsSync(path.join(folder, 'CATALOG.XML')));
-    await writeSurfaces(folder, 'set-1', [], [{ id: 'z9-493-288', built: '2026-12-01' }]);
+    await writeSurfaces(
+      folder,
+      'set-1',
+      [{ id: 'z9-493-288', file }],
+      [{ id: 'z9-493-288', built: '2026-12-01' }]
+    );
+    const changed = path.join(dir, 'changed.h5');
+    fs.writeFileSync(changed, 'changed surface');
+    await assert.rejects(
+      writeSurfaces(
+        folder,
+        'set-1',
+        [{ id: 'z9-493-288', file: changed }],
+        [{ id: 'z9-493-288', built: '2026-12-05' }],
+        cancelled
+      )
+    );
+    assert.strictEqual(
+      fs.readFileSync(path.join(folder, '102ODCXZ9-493-288.h5'), 'utf8'),
+      'surface'
+    );
+    assert.match(fs.readFileSync(path.join(folder, 'CATALOG.XML'), 'utf8'), /2026-12-01/);
     await assert.rejects(writeSurfaces(folder, 'set-1', [], [], cancelled));
     assert.ok(fs.existsSync(path.join(folder, 'CATALOG.XML')));
     fs.rmSync(dir, { recursive: true, force: true });
