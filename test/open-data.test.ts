@@ -1417,16 +1417,16 @@ describe('building a set from a local index', () => {
       await new Promise((r) => setImmediate(r));
       progress = odc.decorate(odc.sets.get(set.id) as OpenDataSet).progress;
     }
-    odc.cancel(set.id);
+    // Downloads are done: the chart is being assembled.
+    assert.strictEqual(progress?.phase, 'building');
+    assert.ok(odc.cancel(set.id));
     while (progress && !['completed', 'failed', 'cancelled'].includes(progress.phase)) {
       await new Promise((r) => setTimeout(r, 20));
       progress = odc.decorate(odc.sets.get(set.id) as OpenDataSet).progress;
     }
-    assert.notStrictEqual(progress?.phase, 'failed', progress?.message);
-    const chart = path.join(chartPath, 'Open Data Charts', 'Reef.mbtiles');
-    if (fs.existsSync(chart)) {
-      assert.ok((odc.sets.get(set.id) as OpenDataSet).chartFile);
-    }
+    assert.strictEqual(progress?.phase, 'cancelled', progress?.message);
+    assert.ok(fs.existsSync(path.join(chartPath, 'Open Data Charts', 'Reef.mbtiles')));
+    assert.ok((odc.sets.get(set.id) as OpenDataSet).chartFile);
     await build(set.id);
     assert.ok((odc.sets.get(set.id) as OpenDataSet).chartFile);
   });
