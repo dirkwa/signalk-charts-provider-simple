@@ -148,6 +148,7 @@ import {
 } from './utils/quarantine.js';
 import { serialQueue } from './utils/serial-queue.js';
 import { parseBody, parseShape } from './utils/rest-validation.js';
+import { surfaceChartsToAnnounce } from './utils/open-data/surface-deltas.js';
 import { DEFAULT_OPEN_DATA_INDEX_URL } from './utils/open-data/index-manager.js';
 import { OpenDataCharts, registerOpenDataRoutes } from './utils/open-data/service.js';
 import {
@@ -6701,30 +6702,25 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }
   };
 
-  // A set's depth surfaces are an exchange set folder. The loader names its chart, which a
-  // collision can give another identifier, so the charts are found by their folder.
+  // A set's depth surfaces are an exchange set folder, whose chart the loader names; a
+  // collision can move that identifier, or another exchange set's, on any refresh.
   const surfacesChanged = async (change: { written?: string; removed?: string }): Promise<void> => {
-    const chartsIn = (relative: string | undefined): string[] => {
-      if (relative === undefined) {
-        return [];
-      }
-      const folder = path.resolve(props.chartPath || defaultChartsPath, relative);
-      return Object.keys(chartProviders).filter(
-        (id) =>
-          chartProviders[id]._fileFormat === 'hdf5' &&
-          path.resolve(chartProviders[id]._filePath) === folder
+    const chartPaths = (): Map<string, string> =>
+      new Map(
+        Object.entries(chartProviders).map(([id, provider]) => [
+          id,
+          path.resolve(provider._filePath)
+        ])
       );
-    };
-    const before = [...chartsIn(change.removed), ...chartsIn(change.written)];
+    const before = chartPaths();
     await refreshChartProviders();
-    const after = chartsIn(change.written);
-    for (const id of before.filter((id) => !after.includes(id))) {
-      // An identifier the surfaces gave up may now name another chart.
-      const now = chartProviders[id] as ChartProvider | undefined;
+    const folder =
+      change.written === undefined
+        ? undefined
+        : path.resolve(props.chartPath || defaultChartsPath, change.written);
+    for (const id of surfaceChartsToAnnounce(before, chartPaths(), folder)) {
+      const now = Object.hasOwn(chartProviders, id) ? chartProviders[id] : undefined;
       emitChartDelta(id, now ? sanitizeProvider(now, 2) : null);
-    }
-    for (const id of after) {
-      emitChartDelta(id, sanitizeProvider(chartProviders[id], 2));
     }
   };
 

@@ -71,12 +71,30 @@ ${datasets.join('\n')}
 `;
 }
 
+const OWNER_TMP = `${OWNER}.tmp`;
+
 /** The id of the set that wrote the exchange set in `dir`, or null for a folder no set wrote. */
 export function surfaceFolderOwner(dir: string): string | null {
   try {
     return fs.readFileSync(path.join(dir, OWNER), 'utf8').trim() || null;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Whether set `setId` may write its surfaces into `dir`: a folder it marked
+ * as its own, or one holding nothing but a marker still being written, which
+ * a build stopped between creating the folder and marking it leaves behind.
+ */
+export function surfaceFolderClaimable(dir: string, setId: string): boolean {
+  if (surfaceFolderOwner(dir) === setId) {
+    return true;
+  }
+  try {
+    return fs.readdirSync(dir).every((name) => name === OWNER_TMP);
+  } catch {
+    return true;
   }
 }
 
@@ -106,8 +124,9 @@ export async function writeSurfaces(
   entries: readonly SurfaceEntry[]
 ): Promise<void> {
   await fs.promises.mkdir(dir, { recursive: true });
-  // Written before anything else, so a retry knows the folder as this set's.
-  await fs.promises.writeFile(path.join(dir, OWNER), `${setId}\n`);
+  // Written before anything else, and whole, so a retry knows the folder as this set's.
+  await fs.promises.writeFile(path.join(dir, OWNER_TMP), `${setId}\n`);
+  await fs.promises.rename(path.join(dir, OWNER_TMP), path.join(dir, OWNER));
   for (const s of add) {
     await placeWhole(s.file, path.join(dir, surfaceFileName(s.id)));
   }

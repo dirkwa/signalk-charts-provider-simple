@@ -26,6 +26,7 @@ import {
   UNIT_ROWS_SQL
 } from '../dist/utils/open-data/tiles.js';
 import { interpretOpenDataIndex } from '../dist/utils/open-data/index-schema.js';
+import { surfaceChartsToAnnounce } from '../dist/utils/open-data/surface-deltas.js';
 import type { OpenDataIndex, OpenDataUnit } from '../dist/utils/open-data/index-schema.js';
 import {
   afterPlan,
@@ -1269,6 +1270,20 @@ describe('building a set from a local index', () => {
     assert.ok(!fs.existsSync(path.join(folder, '.102ODCXZ9-493-288.h5.tmp')));
   });
 
+  it('takes back a folder a build made but had not marked yet', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-unmarked', true);
+    const set = { ...odc.sets.create('Atoll'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    const folder = path.join(chartPath, 'Open Data Charts', 'Atoll');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, '.open-data-set.tmp'), '');
+    await build(set.id);
+    assert.strictEqual(fs.readFileSync(path.join(folder, '.open-data-set'), 'utf8'), `${set.id}\n`);
+    assert.ok(!fs.existsSync(path.join(folder, '.open-data-set.tmp')));
+    const products = await readExchangeSets(folder);
+    assert.strictEqual(products?.hdf5[0]?.datasets.length, 1);
+  });
+
   it('leaves a folder of the surfaces’ name alone', async () => {
     const { odc, chartPath, units, finish } = await shadingFixture('surface-place', true);
     const set = { ...odc.sets.create('Lagoon'), unitIds: units.map((u) => u.id), terrain: false };
@@ -1391,5 +1406,42 @@ describe('building a set from a local index', () => {
     assert.strictEqual(progress.phase, 'failed');
     assert.strictEqual(readMetadata(path.join(chartPath, built.chartFile ?? '')).format, 'pbf');
     assert.match(progress.message, /would replace its chart Lagoon_terrain_shading\.mbtiles/);
+  });
+});
+
+describe('surface chart deltas', () => {
+  const at = (entries: [string, string][]) => new Map(entries);
+
+  it('announces the charts in the folder even when nothing moved', () => {
+    const paths = at([
+      ['Lagoon', '/c/Lagoon.mbtiles'],
+      ['Lagoon-s102', '/c/Lagoon']
+    ]);
+    assert.deepStrictEqual(surfaceChartsToAnnounce(paths, paths, '/c/Lagoon'), ['Lagoon-s102']);
+  });
+
+  it('takes back the identifier a collision freed when another set moves up', () => {
+    const before = at([
+      ['Lagoon-s102', '/c/Lagoon'],
+      ['Lagoon-s102-2', '/c/other/Lagoon']
+    ]);
+    const after = at([['Lagoon-s102', '/c/other/Lagoon']]);
+    assert.deepStrictEqual(surfaceChartsToAnnounce(before, after, undefined).sort(), [
+      'Lagoon-s102',
+      'Lagoon-s102-2'
+    ]);
+  });
+
+  it('leaves charts alone that kept their place', () => {
+    const before = at([
+      ['Harbour', '/c/Harbour.mbtiles'],
+      ['Reef-s102', '/c/Reef']
+    ]);
+    const after = at([
+      ['Harbour', '/c/Harbour.mbtiles'],
+      ['Reef-s102', '/c/Reef'],
+      ['Atoll-s102', '/c/Atoll']
+    ]);
+    assert.deepStrictEqual(surfaceChartsToAnnounce(before, after, '/c/Atoll'), ['Atoll-s102']);
   });
 });

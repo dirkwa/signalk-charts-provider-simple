@@ -40,7 +40,7 @@ import {
   type ShadingPlan,
   type SurfacePlan
 } from './sets.js';
-import { removeSurfaces, surfaceFolderOwner, writeSurfaces } from './surfaces.js';
+import { removeSurfaces, surfaceFolderClaimable, writeSurfaces } from './surfaces.js';
 import { parseUnitId, type UnitTile } from './tiles.js';
 import { UnitCache, type CacheKind } from './unit-cache.js';
 
@@ -436,8 +436,7 @@ export class OpenDataCharts {
     if (
       set.surfaceFolder === null &&
       surfaces.add.length > 0 &&
-      fs.existsSync(surfaceTarget) &&
-      surfaceFolderOwner(surfaceTarget) !== set.id
+      !surfaceFolderClaimable(surfaceTarget, set.id)
     ) {
       throw new UserError(
         `A folder named ${path.basename(surfaceRelative)} already exists in ${set.folder}. Rename the set, then try again.`,
