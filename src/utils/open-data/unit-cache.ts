@@ -24,7 +24,10 @@ const IDLE_TIMEOUT_MS = 60_000;
 const CACHEDIR_TAG =
   'Signature: 8a477f597d28d172789f06886806bc55\n# Open Data Charts downloads; they are downloaded again when needed.\n';
 
-export type CacheKind = 'units' | 'overviews' | 'hillshade';
+export type CacheKind = 'units' | 'overviews' | 'hillshade' | 's102';
+
+const fileName = (kind: CacheKind, id: string, version: string): string =>
+  `${id}.${version}.${kind === 's102' ? 'h5' : 'mbtiles'}`;
 
 export interface DownloadTarget {
   url: string;
@@ -50,7 +53,7 @@ export class UnitCache {
   }
 
   file(kind: CacheKind, id: string, version: string): string {
-    return path.join(this.root, kind, `${id}.${version}.mbtiles`);
+    return path.join(this.root, kind, fileName(kind, id, version));
   }
 
   has(kind: CacheKind, id: string, version: string): boolean {
@@ -147,7 +150,7 @@ export class UnitCache {
    */
   prune(keep: ReadonlySet<string>): string[] {
     const removed: string[] = [];
-    for (const kind of ['units', 'overviews', 'hillshade'] as const) {
+    for (const kind of ['units', 'overviews', 'hillshade', 's102'] as const) {
       const dir = path.join(this.root, kind);
       let names: string[];
       try {
@@ -167,7 +170,7 @@ export class UnitCache {
 
   /** The `prune` key of a cached file. */
   static key(kind: CacheKind, id: string, version: string): string {
-    return path.join(kind, `${id}.${version}.mbtiles`);
+    return path.join(kind, fileName(kind, id, version));
   }
 
   /** The `prune` key of a cached file's partial download. */

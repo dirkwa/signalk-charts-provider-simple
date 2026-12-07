@@ -83,6 +83,10 @@ interface OdcSet {
   shadingFile: string | null;
   shadingExists: boolean;
   shadingBytes: number;
+  depths: boolean;
+  surfaceFolder: string | null;
+  surfacesExist: boolean;
+  surfaceBytes: number;
   lastBuiltAt: string | null;
   status: 'empty' | 'not_built' | 'changed' | 'update_available' | 'up_to_date';
   updates: { id: string; from: string; to: string; changes?: string }[];
@@ -798,6 +802,10 @@ function odcRenderDetail(): void {
       <input type="checkbox" data-odc-terrain data-needs="readwrite"${set.terrain ? ' checked' : ''}${set.busy ? ' disabled' : ''} />
       Terrain shading${set.shadingBytes > 0 ? ` (${odcFormatSize(set.shadingBytes)})` : ''}
     </label>
+    <label class="mask-option" title="The depths as S-102 surfaces, a separate chart that plotters reading S-102 shade by depth and draw a safety contour on">
+      <input type="checkbox" data-odc-depths data-needs="readwrite"${set.depths ? ' checked' : ''}${set.busy ? ' disabled' : ''} />
+      Depth surfaces (S-102)${set.surfaceBytes > 0 ? ` (${odcFormatSize(set.surfaceBytes)})` : ''}
+    </label>
     <div class="cc-detail-date">To download: ${odcFormatSize(set.downloadBytes)} · Free in the chart folder: ${
       set.freeBytes !== null ? odcFormatSize(set.freeBytes) : 'unknown'
     }</div>
@@ -811,6 +819,11 @@ function odcRenderDetail(): void {
     ${
       set.shadingFile && set.shadingExists
         ? `<div class="cc-detail-date">Terrain shading: ${odcEsc(set.shadingFile)}</div>`
+        : ''
+    }
+    ${
+      set.surfaceFolder && set.surfacesExist
+        ? `<div class="cc-detail-date">Depth surfaces: ${odcEsc(set.surfaceFolder)}</div>`
         : ''
     }
     ${
@@ -880,7 +893,7 @@ async function odcRequest(
 // bring back a selection older than the one on screen.
 function odcPut(
   id: string,
-  change: { unitIds?: string[]; name?: string; terrain?: boolean }
+  change: { unitIds?: string[]; name?: string; terrain?: boolean; depths?: boolean }
 ): Promise<void> {
   odcPendingSaves++;
   odcSavesStarted++;
@@ -1058,6 +1071,10 @@ function odcWireHandlers(output: HTMLElement): void {
     if (set && target instanceof HTMLInputElement && target.matches('[data-odc-terrain]')) {
       set.terrain = target.checked;
       void odcPut(set.id, { terrain: target.checked });
+    }
+    if (set && target instanceof HTMLInputElement && target.matches('[data-odc-depths]')) {
+      set.depths = target.checked;
+      void odcPut(set.id, { depths: target.checked });
     }
   });
   output.addEventListener('keydown', (ev) => {

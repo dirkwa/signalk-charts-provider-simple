@@ -26,13 +26,17 @@ import {
   UNIT_ROWS_SQL
 } from '../dist/utils/open-data/tiles.js';
 import { interpretOpenDataIndex } from '../dist/utils/open-data/index-schema.js';
+import { surfaceChartsToAnnounce } from '../dist/utils/open-data/surface-deltas.js';
+import { writeSurfaces } from '../dist/utils/open-data/surfaces.js';
 import type { OpenDataIndex, OpenDataUnit } from '../dist/utils/open-data/index-schema.js';
 import {
   afterPlan,
   afterShading,
+  afterSurfaces,
   OpenDataSetStore,
   planSet,
   planShading,
+  planSurfaces,
   setState,
   type OpenDataSet
 } from '../dist/utils/open-data/sets.js';
@@ -44,6 +48,7 @@ import {
 import { UnitCache } from '../dist/utils/open-data/unit-cache.js';
 import { OpenDataCharts } from '../dist/utils/open-data/service.js';
 import { MBTilesReader } from '../dist/utils/mbtiles-reader.js';
+import { readExchangeSets } from '../dist/utils/s100-exchange-set.js';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'open-data-test-'));
 after(() => {
@@ -188,6 +193,9 @@ function emptySet(unitIds: string[], built: Record<string, string> = {}): OpenDa
     terrain: true,
     shaded: {},
     shadingFile: null,
+    depths: true,
+    surfaces: {},
+    surfaceFolder: null,
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-01T00:00:00Z',
     lastBuiltAt: null
@@ -482,6 +490,72 @@ describe('planning a set’s terrain shading', () => {
   it('wants nothing from an index without shading', () => {
     const set = emptySet([sea.id], { [sea.id]: 'v1' });
     assert.strictEqual(setState(set, indexOf([sea]), true, false).status, 'up_to_date');
+  });
+});
+
+describe('planning a set’s depth surfaces', () => {
+  const surface = (version: string) => ({
+    url: `https://example.com/s.${version}.s102.h5`,
+    sha256: 'd'.repeat(64),
+    size: 5,
+    verticalDatum: 23
+  });
+  const a1 = unit('z9-492-288', 'v1', { s102: surface('v1') });
+  const b1 = unit('z9-493-288', 'v1', { s102: surface('v1') });
+  const b2 = unit('z9-493-288', 'v2', { s102: surface('v2') });
+  const land = unit('z9-494-288', 'v1');
+
+  it('adds the surfaces of the selected units that have one', () => {
+    const set = emptySet([a1.id, b1.id, land.id]);
+    const plan = planSurfaces(set, indexOf([a1, b1, land]), false);
+    assert.deepStrictEqual(
+      plan.add.map((s) => `${s.id}@${s.version}`),
+      [`${a1.id}@v1`, `${b1.id}@v1`]
+    );
+    assert.deepStrictEqual(afterSurfaces(set, plan, false), { [a1.id]: 'v1', [b1.id]: 'v1' });
+  });
+
+  it('replaces only a changed surface and reports it as an update', () => {
+    const built = { [a1.id]: 'v1', [b1.id]: 'v1' };
+    const set = { ...emptySet([a1.id, b1.id], built), surfaces: built };
+    assert.strictEqual(setState(set, indexOf([a1, b1]), true, false, true).status, 'up_to_date');
+    assert.strictEqual(
+      setState(set, indexOf([a1, b2]), true, false, true).status,
+      'update_available'
+    );
+    const plan = planSurfaces(set, indexOf([a1, b2]), true);
+    assert.deepStrictEqual(
+      plan.add.map((s) => `${s.id}@${s.version}`),
+      [`${b1.id}@v2`]
+    );
+    assert.deepStrictEqual(plan.remove, []);
+  });
+
+  it('takes the surfaces out when depths are switched off, and keeps a dropped unit’s', () => {
+    const surfaces = { [a1.id]: 'v1', 'z9-1-1': 'v0' };
+    const set = { ...emptySet([a1.id, 'z9-1-1'], surfaces), surfaces };
+    const index = indexOf([a1]);
+    assert.deepStrictEqual(planSurfaces(set, index, true), { add: [], remove: [] });
+    const off = { ...set, depths: false };
+    assert.strictEqual(setState(off, index, true, false, true).status, 'changed');
+    const plan = planSurfaces(off, index, true);
+    assert.deepStrictEqual(plan.remove.sort(), ['z9-1-1', a1.id]);
+    assert.deepStrictEqual(afterSurfaces(off, plan, true), {});
+  });
+
+  it('drops a surface the index entry cannot describe and keeps the unit', () => {
+    const result = interpretOpenDataIndex({
+      schemaVersion: 1,
+      ...indexOf([a1, { ...b1, s102: { ...surface('v1'), sha256: 'nope' } }])
+    });
+    assert.ok(result.ok);
+    assert.deepStrictEqual(
+      result.index.units.map((u) => [u.id, u.s102 !== undefined]),
+      [
+        [a1.id, true],
+        [b1.id, false]
+      ]
+    );
   });
 });
 
@@ -1041,7 +1115,7 @@ describe('building a set from a local index', () => {
     );
   });
 
-  const shadingFixture = async (prefix: string) => {
+  const shadingFixture = async (prefix: string, withSurface = false) => {
     const dir = tmpDir(prefix);
     const dataDir = path.join(dir, 'data');
     const chartPath = path.join(dir, 'charts');
@@ -1056,15 +1130,24 @@ describe('building a set from a local index', () => {
     const land = serveFile('z9-492-288.v1.mbtiles', unitTiles(492, 288, 'v1'));
     const shade = serveFile('z9-492-288.v1.hillshade.mbtiles', unitTiles(492, 288, 'shade', 12));
     const sea = serveFile('z9-493-288.v1.mbtiles', unitTiles(493, 288, 'v1'));
+    const surfaceBody = Buffer.from('not really HDF5, served as delivered');
+    server.files.set(`/${prefix}/z9-493-288.v1.s102.h5`, surfaceBody);
+    const surface = {
+      url: `${server.url}/${prefix}/z9-493-288.v1.s102.h5`,
+      size: surfaceBody.length,
+      sha256: sha256(surfaceBody),
+      verticalDatum: 23
+    };
     const units = [
       unit('z9-492-288', 'v1', { ...land, hillshade: { ...shade, minzoom: 9, maxzoom: 12 } }),
-      unit('z9-493-288', 'v1', sea)
+      unit('z9-493-288', 'v1', { ...sea, ...(withSurface ? { s102: surface } : {}) })
     ];
     server.files.set(
       `/${prefix}/index.json`,
       Buffer.from(JSON.stringify({ schemaVersion: 1, ...indexOf(units) }))
     );
     const changes: { written?: string; removed?: string }[] = [];
+    const notified: { hook?: () => Promise<void> } = {};
     const log: string[] = [];
     const odc = new OpenDataCharts({
       dataDir,
@@ -1077,7 +1160,7 @@ describe('building a set from a local index', () => {
       mayRunBackground: () => true,
       chartsChanged: (change) => {
         changes.push(change);
-        return Promise.resolve();
+        return notified.hook?.() ?? Promise.resolve();
       }
     });
     const finish = async (id: string): Promise<{ phase: string; message: string }> => {
@@ -1102,8 +1185,386 @@ describe('building a set from a local index', () => {
     );
     fs.mkdirSync(dataDir, { recursive: true });
     odc.sets.acknowledge();
-    return { odc, chartPath, changes, units, shade, build, finish };
+    return { odc, chartPath, changes, units, shade, surfaceBody, build, finish, notified };
   };
+
+  it('puts the depth surfaces in an exchange set beside the chart, renames it and takes it out', async () => {
+    const { odc, chartPath, changes, units, surfaceBody, build } = await shadingFixture(
+      'surfaces',
+      true
+    );
+    const set = {
+      ...odc.sets.create('Nouméa'),
+      unitIds: units.map((u) => u.id),
+      terrain: false
+    };
+    odc.sets.save(set);
+    assert.strictEqual(odc.decorate(set).surfaceBytes, surfaceBody.length);
+    await build(set.id);
+
+    const folder = path.join('Open Data Charts', 'Nouméa');
+    assert.deepStrictEqual(changes.at(-1), { written: folder, surfaces: true });
+    const products = await readExchangeSets(path.join(chartPath, folder));
+    assert.ok(products);
+    assert.strictEqual(products.s101, null);
+    const [surfaces] = products.hdf5;
+    assert.strictEqual(surfaces.product, 'S-102');
+    assert.deepStrictEqual(
+      surfaces.datasets.map((d) => [d.name, d.notForNavigation]),
+      [['102ODCXZ9-493-288', true]]
+    );
+    const [w, s, e, n] = unitBounds({ x: 493, y: 288 });
+    assert.deepStrictEqual(surfaces.datasets[0].bounds, [w, s, e, n]);
+    assert.deepStrictEqual(
+      fs.readFileSync(surfaces.paths.get('102ODCXZ9-493-288.h5') ?? ''),
+      surfaceBody
+    );
+    let decorated = odc.decorate(odc.sets.get(set.id) as OpenDataSet);
+    assert.strictEqual(decorated.status, 'up_to_date');
+    assert.strictEqual(decorated.surfaceFolder, folder);
+
+    changes.length = 0;
+    const renamed = await odc.rename(odc.sets.get(set.id) as OpenDataSet, 'Lagoon');
+    const moved = path.join('Open Data Charts', 'Lagoon');
+    assert.strictEqual(renamed.surfaceFolder, moved);
+    assert.ok(!fs.existsSync(path.join(chartPath, folder)));
+    // Announced before the chart's own change, whose refresh would hide the old surface chart.
+    assert.deepStrictEqual(changes[0], { written: moved, removed: folder, surfaces: true });
+
+    changes.length = 0;
+    odc.sets.save({ ...renamed, depths: false });
+    decorated = odc.decorate(odc.sets.get(set.id) as OpenDataSet);
+    assert.strictEqual(decorated.status, 'changed');
+    await build(set.id);
+    assert.deepStrictEqual(changes, [{ removed: moved, surfaces: true }]);
+    assert.ok(!fs.existsSync(path.join(chartPath, moved)));
+    const after = odc.sets.get(set.id) as OpenDataSet;
+    assert.strictEqual(after.surfaceFolder, null);
+    assert.deepStrictEqual(after.surfaces, {});
+    assert.strictEqual(odc.cache.has('s102', 'z9-493-288', 'v1'), false);
+  });
+
+  it('moves the surfaces on a rename when the chart is gone', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-rename', true);
+    const set = { ...odc.sets.create('Atoll'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    fs.rmSync(path.join(chartPath, built.chartFile ?? ''));
+    const renamed = await odc.rename(built, 'Lagoon');
+    assert.strictEqual(renamed.surfaceFolder, path.join('Open Data Charts', 'Lagoon'));
+    assert.ok(fs.existsSync(path.join(chartPath, 'Open Data Charts', 'Lagoon', 'CATALOG.XML')));
+    assert.ok(!fs.existsSync(path.join(chartPath, 'Open Data Charts', 'Atoll')));
+  });
+
+  it('keeps the surface folder a rename moves to from another set’s build', async () => {
+    const { odc, chartPath, units, build, finish } = await shadingFixture('surface-race', true);
+    const unitIds = units.map((u) => u.id);
+    const moving = { ...odc.sets.create('Reef'), unitIds, terrain: false };
+    odc.sets.save(moving);
+    await build(moving.id);
+    // A set named Atoll whose chart kept an older name: its surfaces would go to Atoll too.
+    const other = {
+      ...odc.sets.create('Atoll'),
+      unitIds,
+      terrain: false,
+      chartFile: path.join('Open Data Charts', 'Older.mbtiles')
+    };
+    odc.sets.save(other);
+    const renaming = odc.rename(odc.sets.get(moving.id) as OpenDataSet, 'Atoll');
+    const progress = await finish(other.id);
+    const renamed = await renaming;
+    assert.strictEqual(progress.phase, 'failed');
+    assert.match(progress.message, /Another chart set is writing Atoll/);
+    assert.strictEqual(renamed.surfaceFolder, path.join('Open Data Charts', 'Atoll'));
+    const folder = path.join(chartPath, 'Open Data Charts', 'Atoll');
+    assert.strictEqual(
+      fs.readFileSync(path.join(folder, '.open-data-set'), 'utf8'),
+      `${moving.id}\n`
+    );
+  });
+
+  it('lets go of the shading a rename claimed when the surface folder is taken', async () => {
+    const { odc, units, build, finish } = await shadingFixture('surface-race-shading', true);
+    const unitIds = units.map((u) => u.id);
+    const moving = { ...odc.sets.create('Reef'), unitIds };
+    odc.sets.save(moving);
+    await build(moving.id);
+    const other = {
+      ...odc.sets.create('Atoll'),
+      unitIds,
+      terrain: false,
+      chartFile: path.join('Open Data Charts', 'Older.mbtiles')
+    };
+    odc.sets.save(other);
+    const building = finish(other.id);
+    // The build holds the surface folder once it is past the index.
+    while (
+      odc.decorate(odc.sets.get(other.id) as OpenDataSet).progress?.message ===
+      'Checking the index…'
+    ) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await assert.rejects(odc.rename(odc.sets.get(moving.id) as OpenDataSet, 'Atoll'), {
+      message: /Another chart set is writing Atoll\. /
+    });
+    await building;
+    // A set that wants the shading the refused rename aimed at can still write it.
+    const third = { ...odc.sets.create('Atoll'), unitIds, depths: false };
+    odc.sets.save(third);
+    const progress = await finish(third.id);
+    assert.strictEqual(progress.phase, 'completed', progress.message);
+  });
+
+  it('takes out the surfaces a build cut short left once depths are off', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-leftover', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    const folder = path.join(chartPath, built.surfaceFolder ?? '');
+    fs.writeFileSync(path.join(folder, '.102ODCXZ9-493-288.h5.tmp'), 'half');
+    // As if the build had stopped before it recorded the folder.
+    odc.sets.save({ ...built, surfaceFolder: null, surfaces: {}, depths: false });
+    await build(set.id);
+    assert.ok(!fs.existsSync(folder));
+    assert.strictEqual((odc.sets.get(set.id) as OpenDataSet).surfaceFolder, null);
+  });
+
+  it('leaves a surface folder another set marked when a rename finds the chart gone', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-rename-foreign', true);
+    const set = { ...odc.sets.create('Atoll'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    fs.rmSync(path.join(chartPath, built.chartFile ?? ''));
+    const folder = path.join(chartPath, built.surfaceFolder ?? '');
+    fs.writeFileSync(path.join(folder, '.open-data-set'), 'another-set\n');
+    await odc.rename(built, 'Lagoon');
+    assert.ok(fs.existsSync(path.join(folder, 'CATALOG.XML')));
+    assert.ok(!fs.existsSync(path.join(chartPath, 'Open Data Charts', 'Lagoon')));
+  });
+
+  it('publishes no catalog once the build is cancelled', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfaces-cancel-'));
+    const folder = path.join(dir, 'Reef');
+    const file = path.join(dir, 'surface.h5');
+    fs.writeFileSync(file, 'surface');
+    const cancelled = (): void => {
+      throw new Error('Cancelled');
+    };
+    await assert.rejects(
+      writeSurfaces(
+        folder,
+        'set-1',
+        [{ id: 'z9-493-288', file }],
+        [{ id: 'z9-493-288', built: '2026-12-01' }],
+        cancelled
+      )
+    );
+    assert.ok(!fs.existsSync(path.join(folder, 'CATALOG.XML')));
+    await writeSurfaces(
+      folder,
+      'set-1',
+      [{ id: 'z9-493-288', file }],
+      [{ id: 'z9-493-288', built: '2026-12-01' }]
+    );
+    const changed = path.join(dir, 'changed.h5');
+    fs.writeFileSync(changed, 'changed surface');
+    await assert.rejects(
+      writeSurfaces(
+        folder,
+        'set-1',
+        [{ id: 'z9-493-288', file: changed }],
+        [{ id: 'z9-493-288', built: '2026-12-05' }],
+        cancelled
+      )
+    );
+    assert.strictEqual(
+      fs.readFileSync(path.join(folder, '102ODCXZ9-493-288.h5'), 'utf8'),
+      'surface'
+    );
+    assert.match(fs.readFileSync(path.join(folder, 'CATALOG.XML'), 'utf8'), /2026-12-01/);
+    await assert.rejects(writeSurfaces(folder, 'set-1', [], [], cancelled));
+    assert.ok(fs.existsSync(path.join(folder, 'CATALOG.XML')));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('refuses to cancel a build once it has recorded a result', async () => {
+    const { odc, units, build, finish, notified } = await shadingFixture('surface-commit', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    const refused: boolean[] = [];
+    notified.hook = () => {
+      refused.push(odc.cancel(set.id));
+      return Promise.resolve();
+    };
+    const progress = await finish(set.id);
+    notified.hook = undefined;
+    assert.strictEqual(progress.phase, 'completed', progress.message);
+    assert.ok(refused.length > 0);
+    assert.ok(refused.every((r) => !r));
+    await build(set.id);
+  });
+
+  it('keeps the chart of a first build cancelled while it is assembled', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('chart-cancel', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    odc.startBuild(set);
+    let progress = odc.decorate(set).progress;
+    while (progress && !['building', 'completed', 'failed', 'cancelled'].includes(progress.phase)) {
+      await new Promise((r) => setImmediate(r));
+      progress = odc.decorate(odc.sets.get(set.id) as OpenDataSet).progress;
+    }
+    // Downloads are done: the chart is being assembled.
+    assert.strictEqual(progress?.phase, 'building');
+    assert.ok(odc.cancel(set.id));
+    while (progress && !['completed', 'failed', 'cancelled'].includes(progress.phase)) {
+      await new Promise((r) => setTimeout(r, 20));
+      progress = odc.decorate(odc.sets.get(set.id) as OpenDataSet).progress;
+    }
+    assert.strictEqual(progress?.phase, 'cancelled', progress?.message);
+    assert.ok(fs.existsSync(path.join(chartPath, 'Open Data Charts', 'Reef.mbtiles')));
+    assert.ok((odc.sets.get(set.id) as OpenDataSet).chartFile);
+    await build(set.id);
+    assert.ok((odc.sets.get(set.id) as OpenDataSet).chartFile);
+  });
+
+  it('carries the surfaces a build cut short left through a rename', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture(
+      'surface-rename-unrecorded',
+      true
+    );
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    const folder = path.join(chartPath, built.surfaceFolder ?? '');
+    // As if the build had stopped before it recorded the folder.
+    const unrecorded = { ...built, surfaceFolder: null, surfaces: {} };
+    odc.sets.save(unrecorded);
+    const renamed = await odc.rename(unrecorded, 'Lagoon');
+    const moved = path.join(chartPath, 'Open Data Charts', 'Lagoon');
+    assert.ok(!fs.existsSync(folder));
+    assert.ok(fs.existsSync(path.join(moved, 'CATALOG.XML')));
+    assert.strictEqual(renamed.surfaceFolder, null);
+    odc.sets.save({ ...renamed, unitIds: [] });
+    await build(set.id);
+    assert.ok(!fs.existsSync(moved));
+  });
+
+  it('puts the surfaces back when a rename cannot be saved', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-rename-unsaved', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    const charts = path.join(chartPath, 'Open Data Charts');
+    const save = odc.sets.save.bind(odc.sets);
+    odc.sets.save = () => {
+      throw new Error('disk full');
+    };
+    try {
+      await assert.rejects(odc.rename(built, 'Lagoon'), /disk full/);
+      fs.rmSync(path.join(chartPath, built.chartFile ?? ''));
+      await assert.rejects(odc.rename(built, 'Lagoon'), /disk full/);
+    } finally {
+      odc.sets.save = save;
+    }
+    assert.ok(fs.existsSync(path.join(charts, 'Reef', 'CATALOG.XML')));
+    assert.ok(!fs.existsSync(path.join(charts, 'Lagoon')));
+    assert.ok(!fs.existsSync(path.join(charts, 'Lagoon.mbtiles')));
+  });
+
+  it('takes out the surfaces a build cut short left once the set is emptied', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-emptied', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    const folder = path.join(chartPath, built.surfaceFolder ?? '');
+    // As if the build had stopped before it recorded the folder.
+    odc.sets.save({ ...built, surfaceFolder: null, surfaces: {}, unitIds: [] });
+    await build(set.id);
+    assert.ok(!fs.existsSync(folder));
+  });
+
+  it('finishes the surfaces a build cut short began', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-resume', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    const folder = path.join(chartPath, 'Open Data Charts', 'Reef');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, '.open-data-set'), `${set.id}\n`);
+    fs.writeFileSync(path.join(folder, '.102ODCXZ9-493-288.h5.tmp'), 'half');
+    await build(set.id);
+    const products = await readExchangeSets(folder);
+    assert.deepStrictEqual(
+      products?.hdf5[0]?.datasets.map((d) => d.name),
+      ['102ODCXZ9-493-288']
+    );
+    assert.ok(!fs.existsSync(path.join(folder, '.102ODCXZ9-493-288.h5.tmp')));
+  });
+
+  it('starts over the folder a build was preparing when it stopped', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-unmarked', true);
+    const set = { ...odc.sets.create('Atoll'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    const charts = path.join(chartPath, 'Open Data Charts');
+    const staging = path.join(charts, '.Atoll.open-data-a1b2c3');
+    fs.mkdirSync(staging, { recursive: true });
+    fs.writeFileSync(path.join(staging, '.open-data-set'), `${set.id}\n`);
+    // A folder of the same pattern that is not this set's stays as it is.
+    const foreign = path.join(charts, '.Atoll.open-data-mine');
+    fs.mkdirSync(foreign);
+    fs.writeFileSync(path.join(foreign, 'notes.txt'), 'mine');
+    await build(set.id);
+    const folder = path.join(charts, 'Atoll');
+    assert.strictEqual(fs.readFileSync(path.join(folder, '.open-data-set'), 'utf8'), `${set.id}\n`);
+    assert.ok(!fs.existsSync(staging));
+    assert.strictEqual(fs.readFileSync(path.join(foreign, 'notes.txt'), 'utf8'), 'mine');
+    assert.deepStrictEqual(
+      fs.readdirSync(charts).filter((n) => n.startsWith('.Atoll.open-data-')),
+      ['.Atoll.open-data-mine']
+    );
+    const products = await readExchangeSets(folder);
+    assert.strictEqual(products?.hdf5[0]?.datasets.length, 1);
+  });
+
+  for (const [what, files] of [
+    ['an empty folder', []],
+    ['a folder with an unfinished marker', ['.open-data-set.tmp']],
+    ['a folder marked by another set', ['.open-data-set']]
+  ] as const) {
+    it(`leaves ${what} of the surfaces’ name alone`, async () => {
+      const { odc, chartPath, units, finish } = await shadingFixture('surface-foreign', true);
+      const set = { ...odc.sets.create('Lagoon'), unitIds: units.map((u) => u.id), terrain: false };
+      odc.sets.save(set);
+      const theirs = path.join(chartPath, 'Open Data Charts', 'Lagoon');
+      fs.mkdirSync(theirs, { recursive: true });
+      for (const name of files) {
+        fs.writeFileSync(path.join(theirs, name), 'someone-else\n');
+      }
+      const progress = await finish(set.id);
+      assert.strictEqual(progress.phase, 'failed');
+      assert.match(progress.message, /A folder named Lagoon already exists/);
+      assert.deepStrictEqual(fs.readdirSync(theirs).sort(), [...files]);
+    });
+  }
+
+  it('leaves a folder of the surfaces’ name alone', async () => {
+    const { odc, chartPath, units, finish } = await shadingFixture('surface-place', true);
+    const set = { ...odc.sets.create('Lagoon'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    const theirs = path.join(chartPath, 'Open Data Charts', 'Lagoon');
+    fs.mkdirSync(theirs, { recursive: true });
+    fs.writeFileSync(path.join(theirs, 'notes.txt'), 'mine');
+    const progress = await finish(set.id);
+    assert.strictEqual(progress.phase, 'failed');
+    assert.match(progress.message, /A folder named Lagoon already exists/);
+    assert.strictEqual(fs.readFileSync(path.join(theirs, 'notes.txt'), 'utf8'), 'mine');
+  });
 
   it('builds the terrain shading beside the chart, renames it and takes it out', async () => {
     const { odc, chartPath, changes, units, shade, build } = await shadingFixture('shading');
@@ -1214,5 +1675,42 @@ describe('building a set from a local index', () => {
     assert.strictEqual(progress.phase, 'failed');
     assert.strictEqual(readMetadata(path.join(chartPath, built.chartFile ?? '')).format, 'pbf');
     assert.match(progress.message, /would replace its chart Lagoon_terrain_shading\.mbtiles/);
+  });
+});
+
+describe('surface chart deltas', () => {
+  const at = (entries: [string, string][]) => new Map(entries);
+
+  it('announces the charts in the folder even when nothing moved', () => {
+    const paths = at([
+      ['Lagoon', '/c/Lagoon.mbtiles'],
+      ['Lagoon-s102', '/c/Lagoon']
+    ]);
+    assert.deepStrictEqual(surfaceChartsToAnnounce(paths, paths, '/c/Lagoon'), ['Lagoon-s102']);
+  });
+
+  it('takes back the identifier a collision freed when another set moves up', () => {
+    const before = at([
+      ['Lagoon-s102', '/c/Lagoon'],
+      ['Lagoon-s102-2', '/c/other/Lagoon']
+    ]);
+    const after = at([['Lagoon-s102', '/c/other/Lagoon']]);
+    assert.deepStrictEqual(surfaceChartsToAnnounce(before, after, undefined).sort(), [
+      'Lagoon-s102',
+      'Lagoon-s102-2'
+    ]);
+  });
+
+  it('leaves charts alone that kept their place', () => {
+    const before = at([
+      ['Harbour', '/c/Harbour.mbtiles'],
+      ['Reef-s102', '/c/Reef']
+    ]);
+    const after = at([
+      ['Harbour', '/c/Harbour.mbtiles'],
+      ['Reef-s102', '/c/Reef'],
+      ['Atoll-s102', '/c/Atoll']
+    ]);
+    assert.deepStrictEqual(surfaceChartsToAnnounce(before, after, '/c/Atoll'), ['Atoll-s102']);
   });
 });

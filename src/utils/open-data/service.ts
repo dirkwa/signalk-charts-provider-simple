@@ -26,16 +26,26 @@ import { OpenDataIndexManager } from './index-manager.js';
 import {
   afterPlan,
   afterShading,
+  afterSurfaces,
   OpenDataSetStore,
   planSet,
   planShading,
+  planSurfaces,
   setState,
   shadingHasWork,
+  surfacesHaveWork,
   type OpenDataSet,
   type SetPlan,
   type SetState,
-  type ShadingPlan
+  type ShadingPlan,
+  type SurfacePlan
 } from './sets.js';
+import {
+  removeSurfaces,
+  surfaceFolderClaimable,
+  surfaceFolderOwner,
+  writeSurfaces
+} from './surfaces.js';
 import { parseUnitId, type UnitTile } from './tiles.js';
 import { UnitCache, type CacheKind } from './unit-cache.js';
 
@@ -54,6 +64,8 @@ interface Run {
   progress: RunProgress;
   controller: AbortController;
   finished: boolean;
+  /** Set once the run records its first result; from then on it runs to the end. */
+  committed: boolean;
 }
 
 export interface OpenDataDeps {
@@ -63,8 +75,11 @@ export interface OpenDataDeps {
   debug: DebugFunction;
   error: (message: string) => void;
   mayRunBackground: () => boolean;
-  /** A chart file was written or removed; paths are relative to the chart folder. */
-  chartsChanged: (change: { written?: string; removed?: string }) => Promise<void>;
+  /**
+   * A chart file, or the folder of a set's depth surfaces (`surfaces: true`), was written or
+   * removed; paths are relative to the chart folder.
+   */
+  chartsChanged: (change: { written?: string; removed?: string; surfaces?: true }) => Promise<void>;
 }
 
 export interface DecoratedUnit {
@@ -82,9 +97,12 @@ export type DecoratedSet = OpenDataSet &
   SetState & {
     chartExists: boolean;
     shadingExists: boolean;
+    surfacesExist: boolean;
     selectedBytes: number;
     /** What the selected units' terrain shading adds, whether or not the set wants it. */
     shadingBytes: number;
+    /** What the selected units' S-102 depth surfaces add, whether or not the set wants them. */
+    surfaceBytes: number;
     downloadBytes: number;
     freeBytes: number | null;
     units: DecoratedUnit[];
@@ -116,6 +134,22 @@ class UserError extends Error {
     readonly status: number
   ) {
     super(message);
+  }
+}
+
+/** Stops a cancelled run before it records a result, and keeps it from being cancelled after. */
+function commit(run: Run): void {
+  run.controller.signal.throwIfAborted();
+  run.committed = true;
+}
+
+/**
+ * For a result already on disk, which is recorded even when a cancel came while it was
+ * written, so the set knows its file; such a run stops once that is recorded.
+ */
+function settle(run: Run): void {
+  if (!run.controller.signal.aborted) {
+    run.committed = true;
   }
 }
 
@@ -186,6 +220,11 @@ export class OpenDataCharts {
     return path.join(set.folder, `${distinct ? stem : `${set.id}-terrain`}.mbtiles`);
   }
 
+  /** The exchange set of the depth surfaces: a folder named like the chart, so its chart is `<chart>-s102`. */
+  private surfaceTarget(set: OpenDataSet, name = set.name): string {
+    return path.join(set.folder, sanitizeChartFilename(name) || set.id);
+  }
+
   private absolute(relative: string): string {
     const root = this.deps.chartPath();
     const file = path.join(root, relative);
@@ -203,10 +242,25 @@ export class OpenDataCharts {
     return set.shadingFile !== null && fs.existsSync(this.absolute(set.shadingFile));
   }
 
+  private surfacesExist(set: OpenDataSet): boolean {
+    return set.surfaceFolder !== null && fs.existsSync(this.absolute(set.surfaceFolder));
+  }
+
+  /** The recorded surface folder, as long as it still carries this set's marker. */
+  /**
+   * The surface folder marked as this set's: the recorded one, or, where none is
+   * recorded, the one a build cut short left under the set's name.
+   */
+  private ownedSurfaceFolder(set: OpenDataSet): string | null {
+    const folder = set.surfaceFolder ?? this.surfaceTarget(set);
+    return surfaceFolderOwner(this.absolute(folder)) === set.id ? folder : null;
+  }
+
   decorate(set: OpenDataSet): DecoratedSet {
     const index = this.index.index();
     const chartExists = this.chartExists(set);
     const shadingExists = this.shadingExists(set);
+    const surfacesExist = this.surfacesExist(set);
     const units = new Map((index?.units ?? []).map((u) => [u.id, u]));
     const ids = [...new Set([...set.unitIds, ...Object.keys(set.built)])];
     const decorated: DecoratedUnit[] = ids.map((id) => {
@@ -227,20 +281,27 @@ export class OpenDataCharts {
     const selected = set.unitIds.map((id) => units.get(id)).filter((u) => u !== undefined);
     const plan = index && set.unitIds.length > 0 ? planSet(set, index, chartExists) : null;
     const shading = index && set.unitIds.length > 0 ? planShading(set, index, shadingExists) : null;
+    const surfaces =
+      index && set.unitIds.length > 0 ? planSurfaces(set, index, surfacesExist) : null;
     const run = runs.get(set.id);
     return {
       ...set,
-      ...setState(set, index, chartExists, shadingExists),
+      ...setState(set, index, chartExists, shadingExists, surfacesExist),
       chartExists,
       shadingExists,
+      surfacesExist,
       selectedBytes: selected.reduce((sum, u) => sum + u.size, 0),
       shadingBytes: selected.reduce((sum, u) => sum + (u.hillshade?.size ?? 0), 0),
+      surfaceBytes: selected.reduce((sum, u) => sum + (u.s102?.size ?? 0), 0),
       downloadBytes:
         (plan?.add ?? [])
           .filter((u) => !this.cache.has('units', u.id, u.version))
           .reduce((sum, u) => sum + u.size, 0) +
         (shading?.add ?? [])
           .filter((s) => !this.cache.has('hillshade', s.id, s.version))
+          .reduce((sum, s) => sum + s.size, 0) +
+        (surfaces?.add ?? [])
+          .filter((s) => !this.cache.has('s102', s.id, s.version))
           .reduce((sum, s) => sum + s.size, 0),
       freeBytes: freeDiskBytes(this.existingFolder(set)),
       units: decorated,
@@ -284,6 +345,26 @@ export class OpenDataCharts {
   }
 
   /** Reserves `target` for the set until `release` is called. */
+  /** Claims every target or none: a refused one releases those claimed before it. */
+  private claimAll(targets: readonly string[], setId: string): () => void {
+    const releases: (() => void)[] = [];
+    try {
+      for (const target of targets) {
+        releases.push(this.claim(target, setId));
+      }
+    } catch (error) {
+      releases.forEach((release) => {
+        release();
+      });
+      throw error;
+    }
+    return () => {
+      releases.forEach((release) => {
+        release();
+      });
+    };
+  }
+
   private claim(target: string, setId: string): () => void {
     const owner = claimedTargets.get(target);
     if (owner !== undefined && owner !== setId) {
@@ -318,7 +399,8 @@ export class OpenDataCharts {
         bytesTotal: 0
       },
       controller: new AbortController(),
-      finished: false
+      finished: false,
+      committed: false
     };
     runs.set(set.id, run);
     void this.build(set.id, run)
@@ -350,7 +432,7 @@ export class OpenDataCharts {
 
   cancel(id: string): boolean {
     const run = runs.get(id);
-    if (!run || run.finished) {
+    if (!run || run.finished || run.committed) {
       return false;
     }
     run.controller.abort(new Error('Cancelled'));
@@ -372,7 +454,7 @@ export class OpenDataCharts {
       throw new Error('The set was deleted');
     }
     if (set.unitIds.length === 0) {
-      return this.removeChart(set);
+      return this.removeChart(set, run);
     }
     const relative = set.chartFile ?? this.chartTarget(set);
     const target = this.absolute(relative);
@@ -397,18 +479,46 @@ export class OpenDataCharts {
         409
       );
     }
+    const surfaceRelative = set.surfaceFolder ?? this.surfaceTarget(set);
+    const surfaceTarget = this.absolute(surfaceRelative);
+    // A build cut short before it recorded its folder leaves one marked as this set's:
+    // the next build finishes it, or takes it out when the set no longer wants surfaces.
+    const unrecorded = set.surfaceFolder === null && surfaceFolderOwner(surfaceTarget) === set.id;
+    const surfaces: SurfacePlan = {
+      ...planSurfaces(set, index, set.surfaceFolder !== null && fs.existsSync(surfaceTarget)),
+      ...(unrecorded ? { clear: true } : {})
+    };
+    // A folder this set began and did not record (a build cut short) is its own to finish.
+    if (
+      set.surfaceFolder === null &&
+      surfaces.add.length > 0 &&
+      !surfaceFolderClaimable(surfaceTarget, set.id)
+    ) {
+      throw new UserError(
+        `A folder named ${path.basename(surfaceRelative)} already exists in ${set.folder}. Rename the set, then try again.`,
+        409
+      );
+    }
     const release = this.claim(target, set.id);
     try {
       const releaseShading = shadingWork ? this.claim(shadingTarget, set.id) : () => undefined;
       try {
-        return await this.buildInto(
-          set,
-          index,
-          { relative, target },
-          { relative: shadingRelative, target: shadingTarget },
-          shading,
-          run
-        );
+        const releaseSurfaces = surfacesHaveWork(surfaces)
+          ? this.claim(surfaceTarget, set.id)
+          : () => undefined;
+        try {
+          return await this.buildInto(
+            set,
+            index,
+            { relative, target },
+            { relative: shadingRelative, target: shadingTarget },
+            shading,
+            { relative: surfaceRelative, plan: surfaces },
+            run
+          );
+        } finally {
+          releaseSurfaces();
+        }
       } finally {
         releaseShading();
       }
@@ -423,6 +533,7 @@ export class OpenDataCharts {
     { relative, target }: { relative: string; target: string },
     { relative: shadingRelative, target: shadingTarget }: { relative: string; target: string },
     plannedShading: ShadingPlan,
+    surfaces: { relative: string; plan: SurfacePlan },
     run: Run
   ): Promise<string> {
     let plan = planSet(set, index, fs.existsSync(target));
@@ -432,7 +543,7 @@ export class OpenDataCharts {
       plan.remove.length > 0 ||
       plan.overviews !== null ||
       (!plan.fresh && Object.keys(set.built).length > 0 && lacksCoverage(target));
-    if (!chartWork && !shadingHasWork(shading)) {
+    if (!chartWork && !shadingHasWork(shading) && !surfacesHaveWork(surfaces.plan)) {
       return 'Nothing changed; the chart is up to date';
     }
     if (set.shadingFile === null && shading.add.length > 0 && fs.existsSync(shadingTarget)) {
@@ -447,9 +558,10 @@ export class OpenDataCharts {
       plan,
       chartWork ? target : null,
       shading,
-      shadingHasWork(shading) && shadingAssembles ? shadingTarget : null
+      shadingHasWork(shading) && shadingAssembles ? shadingTarget : null,
+      surfaces.plan
     );
-    await this.download(plan, shading, run);
+    await this.download(plan, shading, surfaces.plan, run);
     if (chartWork) {
       try {
         await runAssembly(this.assemblyInput(set, index, plan, target));
@@ -459,17 +571,20 @@ export class OpenDataCharts {
         }
         this.deps.debug(`Open Data Charts: ${error.message}; building it anew`);
         plan = planSet(set, index, false);
-        await this.download(plan, shading, run);
+        await this.download(plan, shading, surfaces.plan, run);
         await runAssembly(this.assemblyInput(set, index, plan, target));
       }
       // Recorded before the shading runs, so a failure there leaves the new chart known.
+      settle(run);
       this.saveBuilt(set, { ...afterPlan(set, plan), chartFile: relative });
       await this.deps.chartsChanged({ written: relative });
+      run.controller.signal.throwIfAborted();
     }
     if (shadingHasWork(shading)) {
       let shadingFile: string | null = shadingRelative;
       let shaded = afterShading(set, shading);
       if (Object.keys(shaded).length === 0) {
+        commit(run);
         fs.rmSync(shadingTarget, { force: true });
         shadingFile = null;
       } else {
@@ -481,17 +596,50 @@ export class OpenDataCharts {
           }
           shading = planShading(set, index, false);
           shaded = afterShading(set, shading);
-          await this.download(plan, shading, run);
+          await this.download(plan, shading, surfaces.plan, run);
           await runAssembly(this.shadingInput(set, index, shading, shadingTarget, shaded));
         }
       }
+      settle(run);
       this.saveBuilt(set, { shaded, shadingFile });
       await this.deps.chartsChanged(
         shadingFile !== null ? { written: shadingFile } : { removed: shadingRelative }
       );
+      run.controller.signal.throwIfAborted();
+    }
+    if (surfacesHaveWork(surfaces.plan)) {
+      await this.writeSurfaces(set, index, surfaces.relative, surfaces.plan, run);
     }
     const missing = plan.missing.length > 0 ? `; not published: ${plan.missing.join(', ')}` : '';
     return `Chart ${path.basename(relative)} is ready${missing}`;
+  }
+
+  private async writeSurfaces(
+    set: OpenDataSet,
+    index: OpenDataIndex,
+    relative: string,
+    plan: SurfacePlan,
+    run: Run
+  ): Promise<void> {
+    const dir = this.absolute(relative);
+    const current = this.sets.get(set.id) ?? set;
+    const surfaces = afterSurfaces(current, plan, set.surfaceFolder !== null && fs.existsSync(dir));
+    const built = new Map(index.units.map((u) => [u.id, u.built]));
+    await writeSurfaces(
+      dir,
+      set.id,
+      plan.add.map((s) => ({ id: s.id, file: this.cache.file('s102', s.id, s.version) })),
+      Object.keys(surfaces).map((id) => ({ id, built: built.get(id) })),
+      () => {
+        commit(run);
+      }
+    );
+    const kept = Object.keys(surfaces).length > 0;
+    this.saveBuilt(set, { surfaces, surfaceFolder: kept ? relative : null });
+    await this.deps.chartsChanged({
+      ...(kept ? { written: relative } : { removed: relative }),
+      surfaces: true
+    });
   }
 
   private saveBuilt(set: OpenDataSet, changes: Partial<OpenDataSet>): void {
@@ -504,12 +652,18 @@ export class OpenDataCharts {
     });
   }
 
-  private async removeChart(set: OpenDataSet): Promise<string> {
+  private async removeChart(set: OpenDataSet, run: Run): Promise<string> {
+    const surfaceFolder = set.surfaceFolder ?? this.ownedSurfaceFolder(set);
+    commit(run);
     for (const file of [set.chartFile, set.shadingFile]) {
       if (file !== null) {
         fs.rmSync(this.absolute(file), { force: true });
         await this.deps.chartsChanged({ removed: file });
       }
+    }
+    if (surfaceFolder !== null) {
+      await removeSurfaces(this.absolute(surfaceFolder), set.id);
+      await this.deps.chartsChanged({ removed: surfaceFolder, surfaces: true });
     }
     this.sets.save({
       ...set,
@@ -517,7 +671,9 @@ export class OpenDataCharts {
       overviews: {},
       chartFile: null,
       shaded: {},
-      shadingFile: null
+      shadingFile: null,
+      surfaces: {},
+      surfaceFolder: null
     });
     return 'The set is empty; its chart was removed';
   }
@@ -527,11 +683,13 @@ export class OpenDataCharts {
     plan: SetPlan,
     target: string | null,
     shading: ShadingPlan,
-    shadingTarget: string | null
+    shadingTarget: string | null,
+    surfaces: SurfacePlan
   ): void {
     const adding =
       plan.add.reduce((sum, u) => sum + u.size, 0) +
-      shading.add.reduce((sum, s) => sum + s.size, 0);
+      shading.add.reduce((sum, s) => sum + s.size, 0) +
+      surfaces.add.reduce((sum, s) => sum + s.size, 0);
     // An update is written beside the current chart before it replaces it; a
     // chart that is not assembled again, or only removed, needs no copy.
     const size = (file: string | null): number =>
@@ -546,7 +704,12 @@ export class OpenDataCharts {
     }
   }
 
-  private async download(plan: SetPlan, shading: ShadingPlan, run: Run): Promise<void> {
+  private async download(
+    plan: SetPlan,
+    shading: ShadingPlan,
+    surfaces: SurfacePlan,
+    run: Run
+  ): Promise<void> {
     const jobs = [
       ...(plan.overviews ?? []).map((o) => ({
         kind: 'overviews' as const,
@@ -557,6 +720,12 @@ export class OpenDataCharts {
       ...plan.add.map((u) => ({ kind: 'units' as const, id: u.id, version: u.version, target: u })),
       ...shading.add.map((s) => ({
         kind: 'hillshade' as const,
+        id: s.id,
+        version: s.version,
+        target: s
+      })),
+      ...surfaces.add.map((s) => ({
+        kind: 's102' as const,
         id: s.id,
         version: s.version,
         target: s
@@ -678,8 +847,7 @@ export class OpenDataCharts {
   private async renameChart(set: OpenDataSet, name: string): Promise<OpenDataSet> {
     const renamed = { ...set, name, updatedAt: new Date().toISOString() };
     if (set.chartFile === null || !this.chartExists(set)) {
-      this.sets.save(renamed);
-      return renamed;
+      return this.renameSurfacesOnly(set, renamed);
     }
     const relative = this.chartTarget(set, name);
     const from = this.absolute(set.chartFile);
@@ -693,15 +861,37 @@ export class OpenDataCharts {
             to: this.absolute(this.shadingTarget(set, name))
           }
         : null;
-    for (const move of [{ from, to }, ...(shading ? [shading] : [])]) {
+    const surfaceFolder = this.ownedSurfaceFolder(set);
+    const surfaces =
+      surfaceFolder !== null
+        ? {
+            previous: surfaceFolder,
+            relative: this.surfaceTarget(set, name),
+            from: this.absolute(surfaceFolder),
+            to: this.absolute(this.surfaceTarget(set, name))
+          }
+        : null;
+    for (const move of [
+      { from, to },
+      ...(shading ? [shading] : []),
+      ...(surfaces ? [surfaces] : [])
+    ]) {
       if (move.to !== move.from && fs.existsSync(move.to)) {
         throw new UserError(`A chart named ${path.basename(move.to)} already exists`, 409);
       }
     }
     const index = this.index.index();
+    let saved: OpenDataSet;
     const releaseChart = this.claim(to, set.id);
     try {
-      const releaseShading = shading ? this.claim(shading.to, set.id) : () => undefined;
+      // The surface folder is claimed before the assembly: another set's build may target it.
+      const releaseMoves = this.claimAll(
+        [
+          ...(shading ? [shading.to] : []),
+          ...(surfaces && surfaces.to !== surfaces.from ? [surfaces.to] : [])
+        ],
+        set.id
+      );
       try {
         await runAssembly({
           kind: 'chart',
@@ -737,19 +927,59 @@ export class OpenDataCharts {
             throw error;
           }
         }
+        const removeCopies = (): void => {
+          for (const copy of [{ from, to }, ...(shading ? [shading] : [])]) {
+            if (copy.to !== copy.from) {
+              fs.rmSync(copy.to, { force: true });
+            }
+          }
+        };
+        const moved = surfaces !== null && surfaces.to !== surfaces.from;
+        if (moved) {
+          try {
+            fs.renameSync(surfaces.from, surfaces.to);
+          } catch (error) {
+            // Nothing was saved yet: the set keeps its original files.
+            removeCopies();
+            throw error;
+          }
+        }
+        saved = {
+          ...renamed,
+          chartFile: relative,
+          shadingFile: shading ? shading.relative : null,
+          // An unrecorded folder moves with the name and stays unrecorded for the next build.
+          ...(surfaces && set.surfaceFolder !== null ? { surfaceFolder: surfaces.relative } : {})
+        };
+        try {
+          this.sets.save(saved);
+        } catch (error) {
+          // The set keeps its old name, so its files go back where that name leads.
+          if (moved) {
+            fs.renameSync(surfaces.to, surfaces.from);
+          }
+          removeCopies();
+          throw error;
+        }
       } finally {
-        releaseShading();
+        releaseMoves();
       }
     } finally {
       releaseChart();
     }
-    const shadingFile = shading ? shading.relative : null;
-    const saved = { ...renamed, chartFile: relative, shadingFile };
-    this.sets.save(saved);
     for (const move of [{ from, to }, ...(shading ? [shading] : [])]) {
       if (move.to !== move.from) {
         fs.rmSync(move.from, { force: true });
       }
+    }
+    // First, while the chart list still holds the old surface chart: the surface change
+    // announces every identifier its refresh moved, and a later refresh would hide it.
+    if (surfaces && surfaces.to !== surfaces.from) {
+      await this.deps.chartsChanged({
+        written: surfaces.relative,
+        removed: surfaces.previous,
+        surfaces: true
+      });
     }
     await this.deps.chartsChanged({
       written: relative,
@@ -761,6 +991,44 @@ export class OpenDataCharts {
         ...(shading.to !== shading.from ? { removed: shading.previous } : {})
       });
     }
+    return saved;
+  }
+
+  /** A set whose chart is gone may still have its depth surfaces, which follow the new name. */
+  private async renameSurfacesOnly(set: OpenDataSet, renamed: OpenDataSet): Promise<OpenDataSet> {
+    const surfaceFolder = this.ownedSurfaceFolder(set);
+    if (surfaceFolder === null) {
+      this.sets.save(renamed);
+      return renamed;
+    }
+    const relative = this.surfaceTarget(set, renamed.name);
+    const from = this.absolute(surfaceFolder);
+    const to = this.absolute(relative);
+    if (to === from) {
+      this.sets.save(renamed);
+      return renamed;
+    }
+    if (fs.existsSync(to)) {
+      throw new UserError(`A chart named ${path.basename(to)} already exists`, 409);
+    }
+    const saved = { ...renamed, surfaceFolder: set.surfaceFolder === null ? null : relative };
+    const release = this.claim(to, set.id);
+    try {
+      fs.renameSync(from, to);
+      try {
+        this.sets.save(saved);
+      } catch (error) {
+        fs.renameSync(to, from);
+        throw error;
+      }
+    } finally {
+      release();
+    }
+    await this.deps.chartsChanged({
+      written: relative,
+      removed: surfaceFolder,
+      surfaces: true
+    });
     return saved;
   }
 
@@ -787,12 +1055,18 @@ export class OpenDataCharts {
       for (const [id, version] of Object.entries(set.shaded)) {
         keepFile('hillshade', id, version);
       }
+      for (const [id, version] of Object.entries(set.surfaces)) {
+        keepFile('s102', id, version);
+      }
       for (const id of set.unitIds) {
         const unit = units.get(id);
         if (unit) {
           keepFile('units', id, unit.version);
           if (unit.hillshade && set.terrain) {
             keepFile('hillshade', id, unit.version);
+          }
+          if (unit.s102 && set.depths) {
+            keepFile('s102', id, unit.version);
           }
           const overview = index?.regions.find((r) => r.id === unit.region)?.overview;
           if (overview) {
@@ -834,6 +1108,7 @@ const NameBody = Type.Object({ name: Type.String({ minLength: 1, maxLength: 120 
 const UpdateBody = Type.Object({
   name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
   terrain: Type.Optional(Type.Boolean()),
+  depths: Type.Optional(Type.Boolean()),
   unitIds: Type.Optional(
     Type.Array(Type.String({ pattern: '^z9-[0-9]{1,3}-[0-9]{1,3}$' }), { maxItems: 20000 })
   )
@@ -953,6 +1228,10 @@ export function registerOpenDataRoutes(
       let next = set;
       if (body.terrain !== undefined && body.terrain !== next.terrain) {
         next = { ...next, terrain: body.terrain, updatedAt: new Date().toISOString() };
+        odc.sets.save(next);
+      }
+      if (body.depths !== undefined && body.depths !== next.depths) {
+        next = { ...next, depths: body.depths, updatedAt: new Date().toISOString() };
         odc.sets.save(next);
       }
       if (body.unitIds !== undefined) {

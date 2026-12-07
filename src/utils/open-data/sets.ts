@@ -7,7 +7,9 @@
  * `built` and `overviews` record what the chart holds, so an update brings
  * in only the units whose version changed. With `terrain` on, the units'
  * terrain shading is built the same way into a second chart beside it,
- * `shadingFile`, whose units `shaded` records.
+ * `shadingFile`, whose units `shaded` records. With `depths` on, the units'
+ * S-102 surfaces go into an S-100 exchange set beside it, `surfaceFolder`,
+ * whose units `surfaces` records.
  */
 
 import fs from 'fs';
@@ -18,6 +20,7 @@ import type {
   OpenDataHillshade,
   OpenDataIndex,
   OpenDataOverview,
+  OpenDataS102,
   OpenDataUnit
 } from './index-schema.js';
 
@@ -46,6 +49,12 @@ export interface OpenDataSet {
   shaded: Record<string, string>;
   /** Chart-folder-relative path of the shading chart, or null while there is none. */
   shadingFile: string | null;
+  /** Put the S-102 depth surfaces of the units that have one in an exchange set beside the chart. */
+  depths: boolean;
+  /** Unit id → version of the surfaces the exchange set holds. */
+  surfaces: Record<string, string>;
+  /** Chart-folder-relative folder of that exchange set, or null while there is none. */
+  surfaceFolder: string | null;
   createdAt: string;
   updatedAt: string;
   lastBuiltAt: string | null;
@@ -82,6 +91,18 @@ export interface ShadingPlan {
   fresh: boolean;
   add: ShadingToAdd[];
   remove: string[];
+}
+
+export interface SurfaceToAdd extends OpenDataS102 {
+  id: string;
+  version: string;
+}
+
+export interface SurfacePlan {
+  add: SurfaceToAdd[];
+  remove: string[];
+  /** An exchange set this set wrote but never recorded is there to be brought in line. */
+  clear?: boolean;
 }
 
 export interface SetPlan {
@@ -191,11 +212,70 @@ export function afterShading(set: OpenDataSet, plan: ShadingPlan): Record<string
   return shaded;
 }
 
+/** Selected units the index lists with an S-102 surface, while the set wants depths. */
+function wantedSurfaces(set: OpenDataSet, index: OpenDataIndex): SurfaceToAdd[] {
+  if (!set.depths) {
+    return [];
+  }
+  const units = unitsById(index);
+  const out: SurfaceToAdd[] = [];
+  for (const id of set.unitIds) {
+    const unit = units.get(id);
+    if (unit?.s102) {
+      out.push({ ...unit.s102, id, version: unit.version });
+    }
+  }
+  return out;
+}
+
+/** What the exchange set needs; each surface is a file of its own, so nothing is built anew. */
+export function planSurfaces(
+  set: OpenDataSet,
+  index: OpenDataIndex,
+  folderExists: boolean
+): SurfacePlan {
+  const wanted = wantedSurfaces(set, index);
+  const held = folderExists ? set.surfaces : {};
+  const units = unitsById(index);
+  const wantedIds = new Set(wanted.map((s) => s.id));
+  const add = wanted.filter((s) => held[s.id] !== s.version);
+  const remove: string[] = [];
+  for (const id of Object.keys(held)) {
+    // Like the chart, a unit the index stopped listing keeps the surface it has.
+    const unlisted = set.depths && set.unitIds.includes(id) && !units.has(id);
+    if (!wantedIds.has(id) && !unlisted) {
+      remove.push(id);
+    }
+  }
+  return { add, remove };
+}
+
+export function surfacesHaveWork(plan: SurfacePlan): boolean {
+  return plan.add.length > 0 || plan.remove.length > 0 || plan.clear === true;
+}
+
+/** The surfaces the exchange set holds once `plan` is applied. */
+export function afterSurfaces(
+  set: OpenDataSet,
+  plan: SurfacePlan,
+  folderExists: boolean
+): Record<string, string> {
+  const surfaces: Record<string, string> = folderExists ? { ...set.surfaces } : {};
+  for (const id of plan.remove) {
+    delete surfaces[id];
+  }
+  for (const s of plan.add) {
+    surfaces[s.id] = s.version;
+  }
+  return surfaces;
+}
+
 export function setState(
   set: OpenDataSet,
   index: OpenDataIndex | null,
   chartExists: boolean,
-  shadingExists = false
+  shadingExists = false,
+  surfacesExist = false
 ): SetState {
   const units = unitsById(index);
   const missing = index ? missingUnits(set, units, chartExists) : [];
@@ -224,6 +304,8 @@ export function setState(
     status = 'update_available';
   } else if (index !== null && shadingHasWork(planShading(set, index, shadingExists))) {
     status = set.terrain === shadingExists ? 'update_available' : 'changed';
+  } else if (index !== null && surfacesHaveWork(planSurfaces(set, index, surfacesExist))) {
+    status = set.depths === surfacesExist ? 'update_available' : 'changed';
   } else {
     status = 'up_to_date';
   }
@@ -356,6 +438,9 @@ export class OpenDataSetStore {
       terrain: true,
       shaded: {},
       shadingFile: null,
+      depths: true,
+      surfaces: {},
+      surfaceFolder: null,
       createdAt: now,
       updatedAt: now,
       lastBuiltAt: null
@@ -438,6 +523,9 @@ function normalizeSet(raw: Record<string, unknown>, id: string): OpenDataSet {
     terrain: typeof raw.terrain === 'boolean' ? raw.terrain : true,
     shaded: stringRecord(raw.shaded),
     shadingFile: typeof raw.shadingFile === 'string' ? raw.shadingFile : null,
+    depths: typeof raw.depths === 'boolean' ? raw.depths : true,
+    surfaces: stringRecord(raw.surfaces),
+    surfaceFolder: typeof raw.surfaceFolder === 'string' ? raw.surfaceFolder : null,
     createdAt: text(raw.createdAt, now),
     updatedAt: text(raw.updatedAt, now),
     lastBuiltAt: typeof raw.lastBuiltAt === 'string' ? raw.lastBuiltAt : null

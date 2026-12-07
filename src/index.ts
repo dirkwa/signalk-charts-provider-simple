@@ -148,6 +148,7 @@ import {
 } from './utils/quarantine.js';
 import { serialQueue } from './utils/serial-queue.js';
 import { parseBody, parseShape } from './utils/rest-validation.js';
+import { surfaceChartsToAnnounce } from './utils/open-data/surface-deltas.js';
 import { DEFAULT_OPEN_DATA_INDEX_URL } from './utils/open-data/index-manager.js';
 import { OpenDataCharts, registerOpenDataRoutes } from './utils/open-data/service.js';
 import {
@@ -6680,7 +6681,12 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   const openDataChartsChanged = async (change: {
     written?: string;
     removed?: string;
+    surfaces?: true;
   }): Promise<void> => {
+    if (change.surfaces) {
+      await surfacesChanged(change);
+      return;
+    }
     if (change.written !== undefined) {
       setChartEnabled(change.written, true);
     }
@@ -6693,6 +6699,28 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       if (chartProviders[chartId]) {
         emitChartDelta(chartId, sanitizeProvider(chartProviders[chartId], 2));
       }
+    }
+  };
+
+  // A set's depth surfaces are an exchange set folder, whose chart the loader names; a
+  // collision can move that identifier, or another exchange set's, on any refresh.
+  const surfacesChanged = async (change: { written?: string; removed?: string }): Promise<void> => {
+    const chartPaths = (): Map<string, string> =>
+      new Map(
+        Object.entries(chartProviders).map(([id, provider]) => [
+          id,
+          path.resolve(provider._filePath)
+        ])
+      );
+    const before = chartPaths();
+    await refreshChartProviders();
+    const folder =
+      change.written === undefined
+        ? undefined
+        : path.resolve(props.chartPath || defaultChartsPath, change.written);
+    for (const id of surfaceChartsToAnnounce(before, chartPaths(), folder)) {
+      const now = Object.hasOwn(chartProviders, id) ? chartProviders[id] : undefined;
+      emitChartDelta(id, now ? sanitizeProvider(now, 2) : null);
     }
   };
 
