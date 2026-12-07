@@ -1329,19 +1329,41 @@ describe('building a set from a local index', () => {
     assert.ok(!fs.existsSync(path.join(folder, '.102ODCXZ9-493-288.h5.tmp')));
   });
 
-  it('takes back a folder a build made but had not marked yet', async () => {
+  it('starts over the folder a build was preparing when it stopped', async () => {
     const { odc, chartPath, units, build } = await shadingFixture('surface-unmarked', true);
     const set = { ...odc.sets.create('Atoll'), unitIds: units.map((u) => u.id), terrain: false };
     odc.sets.save(set);
-    const folder = path.join(chartPath, 'Open Data Charts', 'Atoll');
-    fs.mkdirSync(folder, { recursive: true });
-    fs.writeFileSync(path.join(folder, '.open-data-set.tmp'), '');
+    const staging = path.join(chartPath, 'Open Data Charts', '.Atoll.open-data-new');
+    fs.mkdirSync(staging, { recursive: true });
+    fs.writeFileSync(path.join(staging, '.open-data-set'), '');
     await build(set.id);
+    const folder = path.join(chartPath, 'Open Data Charts', 'Atoll');
     assert.strictEqual(fs.readFileSync(path.join(folder, '.open-data-set'), 'utf8'), `${set.id}\n`);
-    assert.ok(!fs.existsSync(path.join(folder, '.open-data-set.tmp')));
+    assert.ok(!fs.existsSync(staging));
     const products = await readExchangeSets(folder);
     assert.strictEqual(products?.hdf5[0]?.datasets.length, 1);
   });
+
+  for (const [what, files] of [
+    ['an empty folder', []],
+    ['a folder with an unfinished marker', ['.open-data-set.tmp']],
+    ['a folder marked by another set', ['.open-data-set']]
+  ] as const) {
+    it(`leaves ${what} of the surfaces’ name alone`, async () => {
+      const { odc, chartPath, units, finish } = await shadingFixture('surface-foreign', true);
+      const set = { ...odc.sets.create('Lagoon'), unitIds: units.map((u) => u.id), terrain: false };
+      odc.sets.save(set);
+      const theirs = path.join(chartPath, 'Open Data Charts', 'Lagoon');
+      fs.mkdirSync(theirs, { recursive: true });
+      for (const name of files) {
+        fs.writeFileSync(path.join(theirs, name), 'someone-else\n');
+      }
+      const progress = await finish(set.id);
+      assert.strictEqual(progress.phase, 'failed');
+      assert.match(progress.message, /A folder named Lagoon already exists/);
+      assert.deepStrictEqual(fs.readdirSync(theirs).sort(), [...files]);
+    });
+  }
 
   it('leaves a folder of the surfaces’ name alone', async () => {
     const { odc, chartPath, units, finish } = await shadingFixture('surface-place', true);

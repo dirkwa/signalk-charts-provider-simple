@@ -71,8 +71,6 @@ ${datasets.join('\n')}
 `;
 }
 
-const OWNER_TMP = `${OWNER}.tmp`;
-
 /** The id of the set that wrote the exchange set in `dir`, or null for a folder no set wrote. */
 export function surfaceFolderOwner(dir: string): string | null {
   try {
@@ -82,20 +80,27 @@ export function surfaceFolderOwner(dir: string): string | null {
   }
 }
 
-/**
- * Whether set `setId` may write its surfaces into `dir`: a folder it marked
- * as its own, or one holding nothing but a marker still being written, which
- * a build stopped between creating the folder and marking it leaves behind.
- */
+/** Whether set `setId` may write its surfaces into `dir`: a folder that is not there yet, or its own. */
 export function surfaceFolderClaimable(dir: string, setId: string): boolean {
-  if (surfaceFolderOwner(dir) === setId) {
-    return true;
+  return !fs.existsSync(dir) || surfaceFolderOwner(dir) === setId;
+}
+
+/**
+ * Creates `dir` already marked as the set's: the marker goes into a staging
+ * folder beside it, which is then renamed into place, so the live folder
+ * never exists without its owner. A staging folder a stopped build left is
+ * started over.
+ */
+async function createMarkedFolder(dir: string, setId: string): Promise<void> {
+  const staging = path.join(path.dirname(dir), `.${path.basename(dir)}.open-data-new`);
+  await fs.promises.rm(staging, { recursive: true, force: true });
+  await fs.promises.mkdir(staging, { recursive: true });
+  await fs.promises.writeFile(path.join(staging, OWNER), `${setId}\n`);
+  if (fs.existsSync(dir)) {
+    await fs.promises.rm(staging, { recursive: true, force: true });
+    throw new Error(`${path.basename(dir)} appeared while its surfaces were being prepared`);
   }
-  try {
-    return fs.readdirSync(dir).every((name) => name === OWNER_TMP);
-  } catch {
-    return true;
-  }
+  await fs.promises.rename(staging, dir);
 }
 
 /** Puts `file` at `target` whole: a hard link where the file system allows one, else a copy. */
@@ -123,10 +128,14 @@ export async function writeSurfaces(
   add: readonly SurfaceSource[],
   entries: readonly SurfaceEntry[]
 ): Promise<void> {
-  await fs.promises.mkdir(dir, { recursive: true });
-  // Written before anything else, and whole, so a retry knows the folder as this set's.
-  await fs.promises.writeFile(path.join(dir, OWNER_TMP), `${setId}\n`);
-  await fs.promises.rename(path.join(dir, OWNER_TMP), path.join(dir, OWNER));
+  if (!fs.existsSync(dir)) {
+    await createMarkedFolder(dir, setId);
+  } else if (surfaceFolderOwner(dir) !== setId) {
+    if (entries.length === 0) {
+      return;
+    }
+    throw new Error(`${path.basename(dir)} holds files of another set or of the user`);
+  }
   for (const s of add) {
     await placeWhole(s.file, path.join(dir, surfaceFileName(s.id)));
   }
