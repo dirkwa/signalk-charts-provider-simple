@@ -1,5 +1,5 @@
 /**
- * Route-level tests for S-101 and S-102 charts: an exchange set in the chart
+ * Route-level tests for S-101 and HDF5 (S-102) charts: an exchange set in the chart
  * folder is served on the v2 provider (not on v1, nor to peer plugins as
  * tiles), each chart's URL lists its files, and only the files its catalog
  * names are served.

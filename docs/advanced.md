@@ -15,7 +15,7 @@ The [README](../README.md) covers what most boats need: the charts in **My Chart
   supported — large ones upload in chunks automatically, so a slow WiFi
   link can't run into the server's request timeout. Extraction needs
   roughly twice the archive size free on disk while it runs.
-- S-100 exchange sets copied into the chart folder are served as they are, as S-101 charts and S-102 depth charts for plotters that draw them; see [S-101 charts](s101-charts.md) and [S-102 charts](s102-charts.md)
+- S-100 exchange sets copied into the chart folder are served as they are, as S-101 charts and as S-102 depth, S-104 water level and S-111 current charts for plotters that draw them; see [S-101 charts](s101-charts.md) and [HDF5 charts](hdf5-charts.md)
 - S-57 charts shown with ENC badge
 - Converting charts shown with progress indicator
 - **Water only** versions: in **Meta → Edit** of an online chart kept offline, tick **+Water only** to add a copy of the chart with the land cut away, so satellite imagery or another chart underneath shows on land (for example NOAA charts over satellite imagery). It is its own chart layer, named after the chart, and shares the chart's kept tiles and offline areas; untick it to remove it. Masking uses OpenStreetMap's land polygons, which need a one-time download (about 1 GB, about 390 MB on disk once built) that you are asked to confirm the first time; the version appears in chart plotters once it is ready. The land polygons count lakes and most rivers as land, so on inland water the chart is cut away too, and what the chart draws ashore (lights, landmarks, labels) goes with the land

@@ -17,6 +17,7 @@ interface Entry {
   product?: string;
   bounds?: [number, number, number, number];
   optimum?: number;
+  temporal?: [string, string];
 }
 
 const dataset = (e: Entry): string => {
@@ -32,6 +33,9 @@ const dataset = (e: Entry): string => {
     e.optimum !== undefined
       ? `<S100XC:dataCoverage><S100XC:optimumDisplayScale>${String(e.optimum)}</S100XC:optimumDisplayScale></S100XC:dataCoverage>`
       : '';
+  const temporal = e.temporal
+    ? `<S100XC:temporalExtent><S100XC:timeInstantBegin>${e.temporal[0]}</S100XC:timeInstantBegin><S100XC:timeInstantEnd>${e.temporal[1]}</S100XC:timeInstantEnd></S100XC:temporalExtent>`
+    : '';
   return `<S100XC:S100_DatasetDiscoveryMetadata>
       <S100XC:fileName>${e.file}</S100XC:fileName>
       <S100XC:purpose>newEdition</S100XC:purpose>
@@ -42,6 +46,7 @@ const dataset = (e: Entry): string => {
       ${box}
       <S100XC:productSpecification><S100XC:productIdentifier>${e.product ?? 'S-101'}</S100XC:productIdentifier></S100XC:productSpecification>
       ${scales}
+      ${temporal}
       <S100XC:navigationPurpose>port</S100XC:navigationPurpose>
     </S100XC:S100_DatasetDiscoveryMetadata>`;
 };
@@ -162,16 +167,19 @@ describe('S-100 exchange sets', () => {
     );
   });
 
-  it('is no set without S-101 cells or S-102 surfaces, or without a catalog', async () => {
+  it('is no set without S-101 cells or HDF5 datasets, or without a catalog', async () => {
     const s102 = path.join(tmp, 's102-only');
     writeSet(s102, [
       { file: 'file:/S-102/DATASET_FILES/102AA00X.h5', product: 'S-102', bounds: [0, 0, 1, 1] }
     ]);
     assert.strictEqual(await readExchangeSet(s102), null);
-    assert.ok((await readExchangeSets(s102))?.s102);
-    const other = path.join(tmp, 's104-only');
+    assert.deepStrictEqual(
+      (await readExchangeSets(s102))?.hdf5.map((set) => set.product),
+      ['S-102']
+    );
+    const other = path.join(tmp, 's128-only');
     writeSet(other, [
-      { file: 'file:/S-104/DATASET_FILES/104AA00X.h5', product: 'S-104', bounds: [0, 0, 1, 1] }
+      { file: 'file:/S-128/DATASET_FILES/12800PM1.gml', product: 'S-128', bounds: [0, 0, 1, 1] }
     ]);
     assert.strictEqual(await readExchangeSets(other), null);
     const plain = path.join(tmp, 'plain');
@@ -209,20 +217,70 @@ describe('S-100 exchange sets', () => {
       { file: cellFile(A, 1, '000'), bounds: [0, 0, 1, 1] }
     ]);
     const products = await readExchangeSets(dir);
-    assert.ok(products?.s101 && products.s102);
+    const s102 = products?.hdf5.find((set) => set.product === 'S-102');
+    assert.ok(products?.s101 && s102);
     assert.deepStrictEqual(
-      products.s102.datasets.map((d) => [d.name, d.edition, d.file, d.bounds]),
+      s102.datasets.map((d) => [d.name, d.edition, d.file, d.bounds]),
       [[S, 16, `${S}.h5`, [0, 0, 2, 1]]],
       'the surface without a bounding box is left out'
     );
     assert.strictEqual(
-      products.s102.paths.get(`${S}.h5`),
+      s102.paths.get(`${S}.h5`),
       path.join(dir, 'S100_ROOT', 'S-102', 'DATASET_FILES', 'AA00', S, '16', `${S}.h5`)
     );
     assert.deepStrictEqual(
       products.s101.cells.map((c) => c.name),
       [A]
     );
+  });
+
+  it('serves the water levels and currents of a set as a chart each', async () => {
+    const base = path.join(tmp, 'charts-forecasts');
+    const level = '104AA0012345N01234W_DCF2_Hydrodynamic_model_forecast';
+    const current = '111AA0012345N01234W_DCF3_Hydrodynamic_model_forecast';
+    writeSet(path.join(base, 'harbour'), [
+      { file: cellFile(A, 1, '000'), bounds: [0, 0, 1, 1] },
+      {
+        file: `file:/S-104/DATASET_FILES/AA00/${level}/553/${level}.h5`,
+        product: 'S-104',
+        edition: 553,
+        bounds: [0, 0, 0.5, 0.5],
+        temporal: ['2025-11-17T06:15:00Z', '2025-11-19T06:00:00Z']
+      },
+      {
+        file: `file:/S-111/DATASET_FILES/AA00/${current}/723/${current}.h5`,
+        product: 'S-111',
+        edition: 723,
+        bounds: [0.5, 0.5, 1, 1]
+      },
+      { file: `file:/S-111/DATASET_FILES/AA00/${level}.h5`, product: 'S-111', bounds: [0, 0, 1, 1] }
+    ]);
+    const charts = await findCharts(base);
+    assert.deepStrictEqual(Object.keys(charts).sort(), ['harbour', 'harbour-s104', 'harbour-s111']);
+    assert.deepStrictEqual(
+      ['harbour-s104', 'harbour-s111'].map((id) => [
+        charts[id].type,
+        charts[id].bounds,
+        charts[id].v2.url,
+        charts[id]._hdf5?.datasets.map((d) => d.file)
+      ]),
+      [
+        ['S-104', [0, 0, 0.5, 0.5], '~tilePath~/harbour-s104/datasets', [`${level}.h5`]],
+        ['S-111', [0.5, 0.5, 1, 1], '~tilePath~/harbour-s111/datasets', [`${current}.h5`]]
+      ],
+      'a file named for another product is left out'
+    );
+    assert.deepStrictEqual(charts['harbour-s104'].time, {
+      current: true,
+      forecast: true,
+      from: '2025-11-17T06:15:00.000Z',
+      to: '2025-11-19T06:00:00.000Z'
+    });
+    assert.deepStrictEqual(charts['harbour-s104']._hdf5?.datasets[0]?.temporalExtent, {
+      begin: '2025-11-17T06:15:00.000Z',
+      end: '2025-11-19T06:00:00.000Z'
+    });
+    assert.strictEqual(charts['harbour-s111'].time, undefined, 'no timeline without extents');
   });
 
   it('serves an S-102-only set as one chart and lists it in My Charts', async () => {
@@ -233,7 +291,7 @@ describe('S-100 exchange sets', () => {
     const charts = await findCharts(base);
     assert.deepStrictEqual(Object.keys(charts), ['bathymetry-s102']);
     const chart = charts['bathymetry-s102'];
-    assert.strictEqual(chart._fileFormat, 's102');
+    assert.strictEqual(chart._fileFormat, 'hdf5');
     assert.strictEqual(chart.type, 'S-102');
     assert.strictEqual(chart.format, 'hdf5');
     assert.deepStrictEqual(chart.bounds, [-72, 46, -71, 47]);
@@ -326,7 +384,7 @@ describe('S-100 exchange sets', () => {
     assert.strictEqual(charts['quebec-s102']._fileFormat, 'mbtiles');
     assert.strictEqual(charts['quebec-s102-2']._fileFormat, 's101');
     const surfacesChart = charts['quebec-s102-3'];
-    assert.strictEqual(surfacesChart._fileFormat, 's102');
+    assert.strictEqual(surfacesChart._fileFormat, 'hdf5');
     assert.strictEqual(surfacesChart.v2.url, '~tilePath~/quebec-s102-3/datasets');
     for (const chart of Object.values(charts)) {
       closeChartHandle(chart);

@@ -1,0 +1,102 @@
+# HDF5 charts: S-102, S-104, S-111
+
+The HDF5 products of an S-100 exchange set in the chart folder are each
+served as one chart, beside the set's S-101 chart
+([S-101 charts](s101-charts.md)), which finds the set the same way:
+
+| Product | What | Identifier |
+| --- | --- | --- |
+| S-102 | bathymetric surfaces (depths) | `<set>-s102` |
+| S-104 | water level forecasts | `<set>-s104` |
+| S-111 | surface current forecasts | `<set>-s111` |
+
+`<set>` is the set folder's name, so a plotter can show and hide each
+product apart from the chart. The chart's `type` is the product. Nothing
+is converted: each dataset is served as the HDF5 file delivered, and a
+plotter reads it itself, for example with `readS102`, `openS104` and
+`openS111` of the [@dirkwa/s-100](https://www.npmjs.com/package/@dirkwa/s-100)
+library.
+
+If a chart named by its own file or folder already has one of these
+identifiers, the product's chart takes the first free one of
+`<set>-s102-2`, `-3` and so on; it never displaces another chart.
+
+In My Charts the set stays one entry: turning it off hides all its charts.
+A folder whose set holds HDF5 products only is no chart folder: charts
+beside its catalog are served and listed as well.
+
+## Which datasets
+
+For each dataset name, the newest edition the catalog lists, and in it the
+newest update. Each dataset is whole (a surface, or a forecast's every
+time step), so it is never combined with an older one. A dataset whose
+bounding box is missing, or whose file name is not one of its product's
+(`102…`, `104…`, `111…`, ending in `.h5`), is left out. The catalog's
+signature is not checked.
+
+## The chart resource
+
+Listed on the Signal K v2 Resources API only, since its URL is not a tile
+template:
+
+```json
+{
+  "identifier": "quebec-s102",
+  "name": "quebec-s102",
+  "description": "1 S-102 dataset",
+  "type": "S-102",
+  "format": "hdf5",
+  "bounds": [-71.16, 46.83, -71.14, 46.84],
+  "scale": 250000,
+  "url": "/signalk/v1/api/resources/charts/quebec-s102/datasets",
+  "layers": []
+}
+```
+
+`bounds` surround every dataset. It is not offered to other plugins as
+tiles (`chartTiles`).
+
+An S-104 or S-111 chart whose catalog gives the datasets' temporal extents
+also carries a `time` block (the Plotter Extensions `charts.time`
+convention), so a plotter can offer its time control:
+
+```json
+"time": {
+  "current": true,
+  "forecast": true,
+  "from": "2025-11-17T00:15:00.000Z",
+  "to": "2025-11-19T06:00:00.000Z"
+}
+```
+
+`from` and `to` surround every dataset's extent; "live" (no instant) is
+now, and every instant between them exists already. The catalog gives no
+time step: the plotter draws the time step of each dataset nearest the
+instant it shows.
+
+## The dataset list
+
+`GET <url>` answers with the datasets:
+
+```json
+{
+  "product": "S-102",
+  "datasets": [
+    {
+      "name": "102CA0064682N07116W",
+      "edition": 16,
+      "update": 0,
+      "issueDate": "2025-10-22",
+      "bounds": [-71.16, 46.83, -71.14, 46.84],
+      "notForNavigation": false,
+      "file": "datasets/102CA0064682N07116W.h5"
+    }
+  ]
+}
+```
+
+`file` is relative to the list's URL (`new URL(file, listUrl)`), so it
+leads to the file through a proxy too. Only the files the list names are
+served. A dataset whose catalog entry gives its temporal extent has
+`temporalExtent` (`{ "begin": …, "end": … }`, ISO 8601). Fields are added
+to this answer, never renamed or removed.

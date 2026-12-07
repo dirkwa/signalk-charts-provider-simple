@@ -17,6 +17,8 @@
 export interface ChartTimeBlock {
   /** The service has a live/latest frame, so "no TIME" is a valid request. */
   current: boolean;
+  /** Every frame from `from` to `to` exists already, those after now included. */
+  forecast?: boolean;
   from?: string;
   to?: string;
   /** Milliseconds between frames, when the timeline is a regular grid. */
