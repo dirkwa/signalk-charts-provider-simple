@@ -881,6 +881,7 @@ export class OpenDataCharts {
       }
     }
     const index = this.index.index();
+    let saved: OpenDataSet;
     const releaseChart = this.claim(to, set.id);
     try {
       // The surface folder is claimed before the assembly: another set's build may target it.
@@ -926,18 +927,39 @@ export class OpenDataCharts {
             throw error;
           }
         }
-        if (surfaces && surfaces.to !== surfaces.from) {
+        const removeCopies = (): void => {
+          for (const copy of [{ from, to }, ...(shading ? [shading] : [])]) {
+            if (copy.to !== copy.from) {
+              fs.rmSync(copy.to, { force: true });
+            }
+          }
+        };
+        const moved = surfaces !== null && surfaces.to !== surfaces.from;
+        if (moved) {
           try {
             fs.renameSync(surfaces.from, surfaces.to);
           } catch (error) {
             // Nothing was saved yet: the set keeps its original files.
-            for (const copy of [{ from, to }, ...(shading ? [shading] : [])]) {
-              if (copy.to !== copy.from) {
-                fs.rmSync(copy.to, { force: true });
-              }
-            }
+            removeCopies();
             throw error;
           }
+        }
+        saved = {
+          ...renamed,
+          chartFile: relative,
+          shadingFile: shading ? shading.relative : null,
+          // An unrecorded folder moves with the name and stays unrecorded for the next build.
+          ...(surfaces && set.surfaceFolder !== null ? { surfaceFolder: surfaces.relative } : {})
+        };
+        try {
+          this.sets.save(saved);
+        } catch (error) {
+          // The set keeps its old name, so its files go back where that name leads.
+          if (moved) {
+            fs.renameSync(surfaces.to, surfaces.from);
+          }
+          removeCopies();
+          throw error;
         }
       } finally {
         releaseMoves();
@@ -945,15 +967,6 @@ export class OpenDataCharts {
     } finally {
       releaseChart();
     }
-    const shadingFile = shading ? shading.relative : null;
-    const saved = {
-      ...renamed,
-      chartFile: relative,
-      shadingFile,
-      // An unrecorded folder moves with the name and stays unrecorded for the next build.
-      ...(surfaces && set.surfaceFolder !== null ? { surfaceFolder: surfaces.relative } : {})
-    };
-    this.sets.save(saved);
     for (const move of [{ from, to }, ...(shading ? [shading] : [])]) {
       if (move.to !== move.from) {
         fs.rmSync(move.from, { force: true });
@@ -998,14 +1011,19 @@ export class OpenDataCharts {
     if (fs.existsSync(to)) {
       throw new UserError(`A chart named ${path.basename(to)} already exists`, 409);
     }
+    const saved = { ...renamed, surfaceFolder: set.surfaceFolder === null ? null : relative };
     const release = this.claim(to, set.id);
     try {
       fs.renameSync(from, to);
+      try {
+        this.sets.save(saved);
+      } catch (error) {
+        fs.renameSync(to, from);
+        throw error;
+      }
     } finally {
       release();
     }
-    const saved = { ...renamed, surfaceFolder: set.surfaceFolder === null ? null : relative };
-    this.sets.save(saved);
     await this.deps.chartsChanged({
       written: relative,
       removed: surfaceFolder,

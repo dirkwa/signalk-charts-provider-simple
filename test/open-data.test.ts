@@ -1454,6 +1454,29 @@ describe('building a set from a local index', () => {
     assert.ok(!fs.existsSync(moved));
   });
 
+  it('puts the surfaces back when a rename cannot be saved', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-rename-unsaved', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    const charts = path.join(chartPath, 'Open Data Charts');
+    const save = odc.sets.save.bind(odc.sets);
+    odc.sets.save = () => {
+      throw new Error('disk full');
+    };
+    try {
+      await assert.rejects(odc.rename(built, 'Lagoon'), /disk full/);
+      fs.rmSync(path.join(chartPath, built.chartFile ?? ''));
+      await assert.rejects(odc.rename(built, 'Lagoon'), /disk full/);
+    } finally {
+      odc.sets.save = save;
+    }
+    assert.ok(fs.existsSync(path.join(charts, 'Reef', 'CATALOG.XML')));
+    assert.ok(!fs.existsSync(path.join(charts, 'Lagoon')));
+    assert.ok(!fs.existsSync(path.join(charts, 'Lagoon.mbtiles')));
+  });
+
   it('takes out the surfaces a build cut short left once the set is emptied', async () => {
     const { odc, chartPath, units, build } = await shadingFixture('surface-emptied', true);
     const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
