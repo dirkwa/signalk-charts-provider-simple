@@ -7,9 +7,14 @@ import https from 'https';
 import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import { closeChartHandle, findCharts, findRepairableCharts } from './charts-loader.js';
-import { S101_PRODUCT } from './utils/s100-exchange-set.js';
+import { S101_PRODUCT, S102_PRODUCT } from './utils/s100-exchange-set.js';
 import { S101Catalogue } from './utils/s101-catalogue.js';
-import type { S101CellList, S101ExchangeSet } from './utils/s100-exchange-set.js';
+import type {
+  S101CellList,
+  S101ExchangeSet,
+  S102DatasetList,
+  S102ExchangeSet
+} from './utils/s100-exchange-set.js';
 import {
   checkForUpdates,
   classifyUrl,
@@ -851,6 +856,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
               }
               return;
             case 's101':
+            case 's102':
               res.sendStatus(404);
               return;
             default:
@@ -928,38 +934,76 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
       // Only the files the set's catalog lists, by name, never a path.
       // A symbolic link in the set is followed only to a file inside it.
+      const serveListedFile = async (
+        res: Response,
+        set: { root: string; paths: Map<string, string> } | undefined,
+        file: string
+      ): Promise<void> => {
+        const listed = set?.paths.get(file);
+        const filePath = set && listed ? await realPathWithin(listed, set.root) : null;
+        if (!filePath) {
+          res.status(404).send('Not found');
+          return;
+        }
+        res.type('application/octet-stream');
+        // The chart folder may sit under ~/.signalk, which send() would
+        // refuse as a dotfile; the path comes from the set's catalog.
+        res.sendFile(filePath, { dotfiles: 'allow' }, (err) => {
+          if (!err) {
+            return;
+          }
+          if (res.headersSent) {
+            res.destroy();
+          } else {
+            res.status(404).send('Not found');
+          }
+        });
+      };
+
       router.get(
         '/resources/charts/:identifier/cells/:file',
         async (req: Request, res: Response) => {
           const { identifier, file } = req.params as Record<string, string>;
-          const set = Object.hasOwn(chartProviders, identifier)
-            ? chartProviders[identifier]._s101
-            : undefined;
-          const listed = set?.paths.get(file);
-          const filePath = set && listed ? await realPathWithin(listed, set.root) : null;
-          if (!filePath) {
-            res.status(404).send('Not found');
-            return;
-          }
-          res.type('application/octet-stream');
-          // The chart folder may sit under ~/.signalk, which send() would
-          // refuse as a dotfile; the path comes from the set's catalog.
-          res.sendFile(filePath, { dotfiles: 'allow' }, (err) => {
-            if (!err) {
-              return;
-            }
-            if (res.headersSent) {
-              res.destroy();
-            } else {
-              res.status(404).send('Not found');
-            }
-          });
+          await serveListedFile(
+            res,
+            Object.hasOwn(chartProviders, identifier)
+              ? chartProviders[identifier]._s101
+              : undefined,
+            file
+          );
         }
       );
 
-      // Online and S-101 charts are v2-only: v1 clients expect a {z}/{x}/{y}
+      // An S-102 chart's URL: its bathymetric surfaces, one HDF5 file each.
+      router.get('/resources/charts/:identifier/datasets', (req: Request, res: Response) => {
+        const { identifier } = req.params as Record<string, string>;
+        const set = Object.hasOwn(chartProviders, identifier)
+          ? chartProviders[identifier]._s102
+          : undefined;
+        if (set) {
+          res.json(s102DatasetList(set));
+        } else {
+          res.status(404).send('Not found');
+        }
+      });
+
+      router.get(
+        '/resources/charts/:identifier/datasets/:file',
+        async (req: Request, res: Response) => {
+          const { identifier, file } = req.params as Record<string, string>;
+          await serveListedFile(
+            res,
+            Object.hasOwn(chartProviders, identifier)
+              ? chartProviders[identifier]._s102
+              : undefined,
+            file
+          );
+        }
+      );
+
+      // Online and S-100 charts are v2-only: v1 clients expect a {z}/{x}/{y}
       // tile template in tilemapUrl, and an online chart's URL is a WMS/WMTS
-      // endpoint or a style document, an S-101 chart's its cell list.
+      // endpoint or a style document, an S-101 or S-102 chart's its file list.
       router.get('/resources/charts/:identifier', (req: Request, res: Response) => {
         const { identifier } = req.params as Record<string, string>;
         const provider = chartProviders[identifier];
@@ -2421,6 +2465,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             : isOnlineChartFile(fullPath)
               ? [readOnlineChartFile(fullPath)?.catalogId ?? '']
               : [];
+          const before = chartProviders;
           if (stat.isDirectory()) {
             await fs.promises.rm(fullPath, { recursive: true, force: true });
             cleanupEmptyParents(fullPath, basePath);
@@ -2430,7 +2475,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
           await refreshChartProviders();
           const chartId = chartIdFromFilename(path.basename(chartPathParam));
-          emitChartDelta(chartId, null);
+          // A folder takes every chart it held, an exchange set's S-102 chart too.
+          emitProviderChanges(before);
           for (const catalogId of new Set(deletedCatalogIds.filter(Boolean))) {
             await forgetOfflineTiles(basePath, catalogId);
           }
@@ -2600,19 +2646,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         setFolderEnabled(folderPath, enabled);
         await refreshChartProviders();
 
-        let chartsAffected = 0;
-        for (const id of Object.keys(before)) {
-          if (!chartProviders[id]) {
-            emitChartDelta(id, null);
-            chartsAffected++;
-          }
-        }
-        for (const id of Object.keys(chartProviders)) {
-          if (!before[id]) {
-            emitChartDelta(id, sanitizeProvider(chartProviders[id], 2));
-            chartsAffected++;
-          }
-        }
+        const chartsAffected = emitProviderChanges(before);
 
         app.debug(
           `Folder ${folderPath} set to ${enabled ? 'enabled' : 'disabled'} (${chartsAffected} chart delta(s))`
@@ -2640,27 +2674,16 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       const { enabled } = body;
 
       try {
+        // An exchange set's folder is the source of several charts (its S-101 and S-102
+        // charts), so the deltas come from what the refresh changed, not from the path.
+        const before = chartProviders;
         setChartEnabled(chartPathParam, enabled);
-
-        app.debug(`Chart ${chartPathParam} set to ${enabled ? 'enabled' : 'disabled'}`);
-
         await refreshChartProviders();
+        const chartsAffected = emitProviderChanges(before);
 
-        const chartId = chartIdFromFilename(path.basename(chartPathParam));
-
-        if (enabled) {
-          if (chartProviders[chartId]) {
-            const chart = chartProviders[chartId];
-            const chartData = sanitizeProvider(chart, 2);
-            emitChartDelta(chartId, chartData);
-            app.debug(`Delta emitted for enabled chart: ${chartId}`);
-          } else {
-            app.debug(`Chart ${chartId} not found in providers after enabling`);
-          }
-        } else {
-          emitChartDelta(chartId, null);
-          app.debug(`Delta emitted for disabled chart: ${chartId}`);
-        }
+        app.debug(
+          `Chart ${chartPathParam} set to ${enabled ? 'enabled' : 'disabled'} (${String(chartsAffected)} chart delta(s))`
+        );
 
         res
           .status(200)
@@ -2718,6 +2741,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           await fs.promises.mkdir(targetDir, { recursive: true });
         }
 
+        // Before the move: a refresh while it runs would otherwise leave nothing to announce.
+        const before = chartProviders;
         await moveChartWithCells(basePath, sourcePath, targetPath);
         app.debug(`Moved chart from ${sourcePath} to ${targetPath}`);
 
@@ -2729,17 +2754,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
         await refreshChartProviders();
 
-        const chartId = chartIdFromFilename(path.basename(chartPathBody));
-
-        if (chartProviders[chartId]) {
-          const chartData = sanitizeProvider(chartProviders[chartId], 2);
-          emitChartDelta(chartId, chartData);
-        } else {
-          // The move can hide the chart from serving (target folder disabled)
-          // — retract it so v2 clients don't keep a stale entry whose tiles
-          // now 404.
-          emitChartDelta(chartId, null);
-        }
+        // The move can hide charts from serving (target folder disabled), an exchange set's
+        // S-102 chart with its set: those are retracted so v2 clients keep no entry whose
+        // files now 404. The charts still served are announced again from their new place.
+        emitProviderChanges(before);
 
         res.status(200).json({ success: true, message: 'Chart moved successfully' });
       } catch (error) {
@@ -2806,6 +2824,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           return;
         }
 
+        // Before the move: a refresh while it runs would otherwise leave nothing to announce.
+        const before = chartProviders;
         await moveChartWithCells(basePath, sourcePath, targetPath);
         app.debug(`Renamed chart from ${sourcePath} to ${targetPath}`);
 
@@ -2837,15 +2857,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
         await refreshChartProviders();
 
-        const oldChartId = chartIdFromFilename(path.basename(chartPathBody));
-        const newChartId = chartIdFromFilename(path.basename(targetPath));
-
-        emitChartDelta(oldChartId, null);
-
-        if (chartProviders[newChartId]) {
-          const chartData = sanitizeProvider(chartProviders[newChartId], 2);
-          emitChartDelta(newChartId, chartData);
-        }
+        // The new name can take or free an exchange set's `<set>-s102` identifier, which then
+        // moves that S-102 chart: announced too, with the renamed chart.
+        emitProviderChanges(before);
 
         res.status(200).json({ success: true, message: 'Chart renamed successfully' });
       } catch (error) {
@@ -6944,6 +6958,30 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }
   };
 
+  /**
+   * Announces what a refresh of the providers changed: a removal for each chart gone, and the
+   * chart for each one new or now read from another place (moved). Returns how many deltas
+   * it emitted.
+   */
+  const emitProviderChanges = (before: Record<string, ChartProvider>): number => {
+    let emitted = 0;
+    // Own keys only: a chart may be named like an Object property (`constructor`).
+    for (const id of Object.keys(before)) {
+      if (!Object.hasOwn(chartProviders, id)) {
+        emitChartDelta(id, null);
+        emitted++;
+      }
+    }
+    for (const [id, provider] of Object.entries(chartProviders)) {
+      const was = Object.hasOwn(before, id) ? before[id] : undefined;
+      if (was?._filePath !== provider._filePath) {
+        emitChartDelta(id, sanitizeProvider(provider, 2));
+        emitted++;
+      }
+    }
+    return emitted;
+  };
+
   const emitChartDelta = (chartId: string, localValue: SanitizedChart | null): void => {
     // A chart gone here may still be served by another file with its id, or by the master.
     const remaining = Object.hasOwn(chartProviders, chartId) ? chartProviders[chartId] : undefined;
@@ -6989,9 +7027,11 @@ const responseHttpOptions = {
   }
 };
 
-/** Charts whose tiles this plugin has: not online charts, nor S-101 cells. */
+/** Charts whose tiles this plugin has: not online charts, nor S-100 datasets. */
 const hasTiles = (provider: ChartProvider): boolean =>
-  provider._fileFormat !== 'online' && provider._fileFormat !== 's101';
+  provider._fileFormat !== 'online' &&
+  provider._fileFormat !== 's101' &&
+  provider._fileFormat !== 's102';
 
 const servedOnV1 = hasTiles;
 
@@ -7006,6 +7046,16 @@ const s101CellList = (set: S101ExchangeSet): S101CellList => ({
     ...cell,
     bounds: [...cell.bounds],
     files: cell.files.map((file) => `cells/${encodeURIComponent(file)}`)
+  }))
+});
+
+/** An S-102 chart's dataset list, each file's URL relative to the list's. */
+const s102DatasetList = (set: S102ExchangeSet): S102DatasetList => ({
+  product: S102_PRODUCT,
+  datasets: set.datasets.map((dataset) => ({
+    ...dataset,
+    bounds: [...dataset.bounds],
+    file: `datasets/${encodeURIComponent(dataset.file)}`
   }))
 });
 
@@ -7041,6 +7091,7 @@ const sanitizeProvider = (provider: ChartProvider, version: 1 | 2 = 1): Sanitize
     _openDataSet,
     _revision,
     _s101,
+    _s102,
     v1: _v1,
     v2: _v2,
     ...rest

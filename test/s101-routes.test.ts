@@ -1,7 +1,8 @@
 /**
- * Route-level tests for S-101 charts: an exchange set in the chart folder is
- * served on the v2 provider (not on v1, nor to peer plugins as tiles), its
- * URL lists the cells, and only the files its catalog names are served.
+ * Route-level tests for S-101 and S-102 charts: an exchange set in the chart
+ * folder is served on the v2 provider (not on v1, nor to peer plugins as
+ * tiles), each chart's URL lists its files, and only the files its catalog
+ * names are served.
  */
 
 import { describe, it, before, after, mock } from 'node:test';
@@ -20,6 +21,7 @@ const pluginFactory = pluginFactoryDefault as unknown as (app: ExtendedServerAPI
 type ResourceProvider = Parameters<ExtendedServerAPI['registerResourceProvider']>[0];
 type PluginRouter = Parameters<NonNullable<Plugin['registerWithRouter']>>[0];
 type RouteHandler = (req: unknown, res: unknown) => void;
+type Path = { path: string; value: unknown };
 
 interface Answer {
   status: number;
@@ -31,7 +33,11 @@ interface Answer {
 }
 
 /** Call a route and wait for its answer: a status, JSON, or a file sent. */
-async function call(handler: RouteHandler | undefined, params: Record<string, string>) {
+async function call(
+  handler: RouteHandler | undefined,
+  params: Record<string, string>,
+  body?: unknown
+) {
   assert.ok(handler, 'route should be registered');
   const out: Answer = { status: 200 };
   await new Promise<void>((resolve) => {
@@ -63,7 +69,7 @@ async function call(handler: RouteHandler | undefined, params: Record<string, st
         resolve();
       }
     };
-    handler({ params }, res);
+    handler({ params, body }, res);
   });
   return out;
 }
@@ -88,9 +94,26 @@ const dataset = (cell: string): string => `
       <S100XC:productSpecification><S100XC:productIdentifier>S-101</S100XC:productIdentifier></S100XC:productSpecification>
     </S100XC:S100_DatasetDiscoveryMetadata>`;
 
+const SURFACE = '102AA0012345N01234W';
+
+const surface = `
+    <S100XC:S100_DatasetDiscoveryMetadata>
+      <S100XC:fileName>file:/S-102/DATASET_FILES/${SURFACE}/16/${SURFACE}.h5</S100XC:fileName>
+      <S100XC:notForNavigation>false</S100XC:notForNavigation>
+      <S100XC:editionNumber>16</S100XC:editionNumber>
+      <S100XC:issueDate>2025-10-22</S100XC:issueDate>
+      <S100XC:boundingBox>
+        <gex:westBoundLongitude><gco:Decimal>-71.16</gco:Decimal></gex:westBoundLongitude>
+        <gex:eastBoundLongitude><gco:Decimal>-71.14</gco:Decimal></gex:eastBoundLongitude>
+        <gex:southBoundLatitude><gco:Decimal>46.83</gco:Decimal></gex:southBoundLatitude>
+        <gex:northBoundLatitude><gco:Decimal>46.84</gco:Decimal></gex:northBoundLatitude>
+      </S100XC:boundingBox>
+      <S100XC:productSpecification><S100XC:productIdentifier>S-102</S100XC:productIdentifier></S100XC:productSpecification>
+    </S100XC:S100_DatasetDiscoveryMetadata>`;
+
 const CATALOG = `<?xml version="1.0" encoding="UTF-8"?>
 <S100XC:S100_ExchangeCatalogue xmlns:S100XC="http://www.iho.int/s100/xc/5.2" xmlns:gco="http://standards.iso.org/iso/19115/-3/gco/1.0" xmlns:gex="http://standards.iso.org/iso/19115/-3/gex/1.0">
-  <S100XC:datasetDiscoveryMetadata>${dataset(CELL)}${dataset(LINKED)}
+  <S100XC:datasetDiscoveryMetadata>${dataset(CELL)}${dataset(LINKED)}${surface}
   </S100XC:datasetDiscoveryMetadata>
 </S100XC:S100_ExchangeCatalogue>`;
 
@@ -102,6 +125,9 @@ describe('S-101 chart routes', () => {
   let plugin: Plugin;
   let provider: ResourceProvider | undefined;
   const v1Handlers = new Map<string, RouteHandler>();
+  const pluginHandlers = new Map<string, RouteHandler>();
+  /** The charts announced in deltas, in order: their id and whether they were withdrawn. */
+  const announced: [string, boolean][] = [];
   let fetches: { callCount: () => number };
   let publishInternetState: (state: string) => void = () => {};
 
@@ -112,7 +138,16 @@ describe('S-101 chart routes', () => {
     fs.mkdirSync(path.join(setRoot, 'S-101', 'DATASET_FILES'), { recursive: true });
     fs.writeFileSync(path.join(setRoot, 'CATALOG.XML'), CATALOG);
     fs.writeFileSync(path.join(setRoot, 'S-101', 'DATASET_FILES', `${CELL}.000`), 'cell');
+    fs.mkdirSync(path.join(setRoot, 'S-102', 'DATASET_FILES', SURFACE, '16'), { recursive: true });
+    fs.writeFileSync(
+      path.join(setRoot, 'S-102', 'DATASET_FILES', SURFACE, '16', `${SURFACE}.h5`),
+      'surface'
+    );
     fs.writeFileSync(path.join(setRoot, 'secret.txt'), 'not a cell');
+    // A set named like an Object property: its charts are `constructor` and `constructor-s102`.
+    fs.cpSync(path.join(chartPath, 'quebec'), path.join(chartPath, 'sets', 'constructor'), {
+      recursive: true
+    });
     fs.writeFileSync(path.join(tempDir, 'outside.txt'), 'outside the set');
     try {
       fs.symlinkSync(
@@ -137,7 +172,13 @@ describe('S-101 chart routes', () => {
       registerResourceProvider: (p: ResourceProvider) => {
         provider = p;
       },
-      handleMessage: () => {},
+      handleMessage: (_id: string, delta: { updates?: { values?: Path[] }[] }) => {
+        for (const v of delta.updates?.flatMap((u) => u.values ?? []) ?? []) {
+          if (v.path.startsWith('resources.charts.')) {
+            announced.push([v.path.slice('resources.charts.'.length), v.value === null]);
+          }
+        }
+      },
       subscriptionmanager: {
         subscribe: (
           _subscription: unknown,
@@ -165,13 +206,22 @@ describe('S-101 chart routes', () => {
     for (const [k, v] of handlers) {
       v1Handlers.set(k, v);
     }
+    plugin.registerWithRouter?.({
+      get: () => undefined,
+      post: (routePath: string, handler: RouteHandler) =>
+        pluginHandlers.set(`post ${routePath}`, handler),
+      put: () => undefined,
+      delete: (routePath: string, handler: RouteHandler) =>
+        pluginHandlers.set(`delete ${routePath}`, handler),
+      use: () => undefined
+    } as unknown as PluginRouter);
     plugin.start({ chartPath, wfsProxy: false }, () => {});
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
       const charts = provider
         ? ((await provider.methods.listResources({})) as Record<string, unknown>)
         : {};
-      if ('quebec' in charts) {
+      if ('quebec' in charts && 'quebec-s102' in charts) {
         break;
       }
       await new Promise((r) => setTimeout(r, 50));
@@ -258,6 +308,59 @@ describe('S-101 chart routes', () => {
     assert.strictEqual(unknown.status, 404);
   });
 
+  it("serves the set's S-102 surfaces as a chart of their own, on v2 only", async () => {
+    assert.ok(provider);
+    const v2 = (await provider.methods.listResources({})) as Record<
+      string,
+      { type: string; format: string; url: string; bounds: number[] }
+    >;
+    const chart = v2['quebec-s102'];
+    assert.deepStrictEqual(
+      { type: chart.type, format: chart.format, url: chart.url, bounds: chart.bounds },
+      {
+        type: 'S-102',
+        format: 'hdf5',
+        url: '/signalk/v1/api/resources/charts/quebec-s102/datasets',
+        bounds: [-71.16, 46.83, -71.14, 46.84]
+      }
+    );
+    const v1 = await call(v1Handlers.get('get /resources/charts'), {});
+    assert.ok(!('quebec-s102' in (v1.body as Record<string, unknown>)));
+  });
+
+  it('lists the S-102 surfaces and serves only their files', async () => {
+    const list = await call(v1Handlers.get('get /resources/charts/:identifier/datasets'), {
+      identifier: 'quebec-s102'
+    });
+    const body = list.body as {
+      product: string;
+      datasets: { name: string; edition: number; issueDate: string; file: string }[];
+    };
+    assert.strictEqual(body.product, 'S-102');
+    assert.deepStrictEqual(
+      body.datasets.map((d) => [d.name, d.edition, d.issueDate, d.file]),
+      [[SURFACE, 16, '2025-10-22', `datasets/${SURFACE}.h5`]]
+    );
+    const route = v1Handlers.get('get /resources/charts/:identifier/datasets/:file');
+    const file = await call(route, { identifier: 'quebec-s102', file: `${SURFACE}.h5` });
+    assert.strictEqual(
+      file.file,
+      fs.realpathSync(path.join(setRoot, 'S-102', 'DATASET_FILES', SURFACE, '16', `${SURFACE}.h5`))
+    );
+    for (const [identifier, name] of [
+      ['quebec-s102', `${CELL}.000`],
+      ['quebec-s102', 'CATALOG.XML'],
+      ['quebec', `${SURFACE}.h5`]
+    ]) {
+      const other = await call(route, { identifier, file: name });
+      assert.strictEqual(other.status, 404, `${identifier} ${name}`);
+    }
+    const cellsOfSurfaces = await call(v1Handlers.get('get /resources/charts/:identifier/cells'), {
+      identifier: 'quebec-s102'
+    });
+    assert.strictEqual(cellsOfSurfaces.status, 404);
+  });
+
   it('serves the portrayal catalogue once it is downloaded', async () => {
     const route = v1Handlers.get('get /resources/charts/:identifier/catalogue');
     // A metered link holds the download back, as for other background work.
@@ -287,5 +390,96 @@ describe('S-101 chart routes', () => {
 
     const unknown = await call(route, { identifier: 'nope' });
     assert.strictEqual(unknown.status, 404);
+  });
+  it("announces the set's S-102 chart with the set when My Charts turns it off and on", async () => {
+    const toggle = pluginHandlers.get('post /charts/:chartPath/toggle');
+    for (const enabled of [false, true]) {
+      announced.length = 0;
+      const answer = await call(toggle, { chartPath: 'quebec' }, { enabled });
+      assert.strictEqual(answer.status, 200);
+      assert.deepStrictEqual(
+        announced.sort(),
+        [
+          ['quebec', !enabled],
+          ['quebec-s102', !enabled]
+        ],
+        `enabled ${String(enabled)}`
+      );
+    }
+  });
+  it("announces the set's S-102 chart with the set when it is moved", async () => {
+    announced.length = 0;
+    const answer = await call(
+      pluginHandlers.get('post /move-chart'),
+      {},
+      { chartPath: 'quebec', targetFolder: 'moved' }
+    );
+    assert.strictEqual(answer.status, 200);
+    assert.deepStrictEqual(announced.sort(), [
+      ['quebec', false],
+      ['quebec-s102', false]
+    ]);
+  });
+
+  it("moves the set's S-102 chart when a renamed chart takes or frees its identifier", async () => {
+    const fixture = path.join(import.meta.dirname, '..', 'test', 'fixtures', 'test-chart.mbtiles');
+    fs.copyFileSync(fixture, path.join(tempDir, 'charts', 'harbour.mbtiles'));
+    const rename = pluginHandlers.get('post /rename-chart');
+    announced.length = 0;
+    let answer = await call(
+      rename,
+      {},
+      {
+        chartPath: 'harbour.mbtiles',
+        newName: 'quebec-s102.mbtiles'
+      }
+    );
+    assert.strictEqual(answer.status, 200);
+    assert.deepStrictEqual(announced.sort(), [
+      ['quebec-s102', false],
+      ['quebec-s102-2', false]
+    ]);
+    announced.length = 0;
+    answer = await call(
+      rename,
+      {},
+      {
+        chartPath: 'quebec-s102.mbtiles',
+        newName: 'harbour.mbtiles'
+      }
+    );
+    assert.strictEqual(answer.status, 200);
+    assert.deepStrictEqual(announced.sort(), [
+      ['harbour', false],
+      ['quebec-s102', false],
+      ['quebec-s102-2', true]
+    ]);
+    announced.length = 0;
+    answer = await call(pluginHandlers.get('delete /local-charts/:chartPath'), {
+      chartPath: 'harbour.mbtiles'
+    });
+    assert.strictEqual(answer.status, 200);
+    assert.deepStrictEqual(announced, [['harbour', true]]);
+  });
+
+  it("withdraws the set's S-102 chart with the set when it is deleted, whatever its name", async () => {
+    for (const [chartPath, id] of [
+      ['moved/quebec', 'quebec'],
+      ['sets/constructor', 'constructor']
+    ]) {
+      announced.length = 0;
+      const answer = await call(pluginHandlers.get('delete /local-charts/:chartPath'), {
+        chartPath
+      });
+      assert.strictEqual(answer.status, 200);
+      assert.deepStrictEqual(
+        announced.sort(),
+        [
+          [id, true],
+          [`${id}-s102`, true]
+        ],
+        chartPath
+      );
+    }
   });
 });

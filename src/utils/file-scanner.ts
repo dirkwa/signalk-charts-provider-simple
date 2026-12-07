@@ -4,7 +4,13 @@ import { DatabaseSync } from 'node:sqlite';
 import type { ScannedChart } from '../types.js';
 import { isOnlineChartFile, readOnlineChartFile } from './online-charts.js';
 import { PMTilesReader } from './pmtiles-reader.js';
-import { readExchangeSet, S101_PRODUCT } from './s100-exchange-set.js';
+import { isTileFolder } from '../charts-loader.js';
+import {
+  isSetRootFolder,
+  readExchangeSets,
+  S101_PRODUCT,
+  S102_PRODUCT
+} from './s100-exchange-set.js';
 
 interface ChartMetadata {
   name?: string;
@@ -55,29 +61,44 @@ function readMetadataJson(dirPath: string): ChartMetadata | null {
 
 /**
  * Whether a folder is one chart, as the chart loader reads it (a tile folder
- * before an exchange set with S-101 cells), and its metadata if it has any,
+ * before an exchange set with S-101 cells or S-102 surfaces), and its metadata if it has any,
  * so a catalog is parsed once per folder.
  */
 async function chartDirectory(
   dirPath: string
-): Promise<{ isChart: false } | { isChart: true; metadata: ChartMetadata | null }> {
+): Promise<
+  { isChart: false } | { isChart: true; metadata: ChartMetadata | null; chartsInside?: boolean }
+> {
   const metadata = readMetadataJson(dirPath);
   if (metadata) {
     return { isChart: true, metadata };
   }
-  // The loader also serves an exchange set whose metadata.json it cannot read.
-  if ((await readExchangeSet(dirPath)) !== null) {
-    return { isChart: true, metadata: { format: 'iso8211', type: S101_PRODUCT } };
+  // The loader takes a tile folder before an exchange set, and reads nothing inside it.
+  if (await isTileFolder(dirPath)) {
+    return { isChart: true, metadata: null };
   }
-  return fs.existsSync(path.join(dirPath, 'metadata.json')) ||
-    fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))
+  // The loader also serves an exchange set whose metadata.json it cannot read.
+  const products = await readExchangeSets(dirPath);
+  if (products) {
+    return {
+      isChart: true,
+      metadata: products.s101
+        ? { format: 'iso8211', type: S101_PRODUCT }
+        : { format: 'hdf5', type: S102_PRODUCT },
+      // As in the loader, a set of S-102 surfaces alone does not hide the charts beside it.
+      chartsInside: !products.s101
+    };
+  }
+  return fs.existsSync(path.join(dirPath, 'metadata.json'))
     ? { isChart: true, metadata: null }
     : { isChart: false };
 }
 
 export async function scanChartsRecursively(
   basePath: string,
-  currentPath: string = basePath
+  currentPath: string = basePath,
+  /** Whether `currentPath` is an exchange set's folder (see the chart loader). */
+  inSet = false
 ): Promise<ScannedChart[]> {
   const charts: ScannedChart[] = [];
 
@@ -91,7 +112,11 @@ export async function scanChartsRecursively(
     const fullPath = path.join(currentPath, entry.name);
 
     if (entry.isDirectory()) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules') {
+      if (
+        entry.name.startsWith('.') ||
+        entry.name === 'node_modules' ||
+        (inSet && isSetRootFolder(entry.name))
+      ) {
         continue;
       }
 
@@ -118,10 +143,12 @@ export async function scanChartsRecursively(
             isDirectory: true
           });
         }
-        continue;
+        if (!dir.chartsInside) {
+          continue;
+        }
       }
 
-      const subCharts = await scanChartsRecursively(basePath, fullPath);
+      const subCharts = await scanChartsRecursively(basePath, fullPath, dir.isChart);
       charts.push(...subCharts);
     } else if (
       entry.isFile() &&
@@ -188,7 +215,9 @@ export function getUniqueFolders(charts: ScannedChart[]): string[] {
 
 export async function scanAllFolders(
   basePath: string,
-  currentPath: string = basePath
+  currentPath: string = basePath,
+  /** Whether `currentPath` is an exchange set's folder (see the chart loader). */
+  inSet = false
 ): Promise<string[]> {
   const folders: string[] = [];
 
@@ -200,20 +229,25 @@ export async function scanAllFolders(
 
   for (const entry of entries) {
     if (entry.isDirectory()) {
-      if (entry.name.startsWith('.') || entry.name === 'node_modules') {
+      if (
+        entry.name.startsWith('.') ||
+        entry.name === 'node_modules' ||
+        (inSet && isSetRootFolder(entry.name))
+      ) {
         continue;
       }
 
       const fullPath = path.join(currentPath, entry.name);
       const relativePath = path.relative(basePath, fullPath);
 
-      if ((await chartDirectory(fullPath)).isChart) {
+      const dir = await chartDirectory(fullPath);
+      if (dir.isChart && !dir.chartsInside) {
         continue;
       }
 
       folders.push(relativePath || '/');
 
-      const subFolders = await scanAllFolders(basePath, fullPath);
+      const subFolders = await scanAllFolders(basePath, fullPath, dir.isChart);
       folders.push(...subFolders);
     }
   }

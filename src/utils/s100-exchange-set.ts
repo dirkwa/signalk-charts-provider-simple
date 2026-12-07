@@ -1,9 +1,10 @@
 /**
  * S-100 exchange sets (S-100 Part 17): a folder with a CATALOG.XML that
  * lists every dataset in it with its bounding box, display scales, edition
- * and update. The S-101 ENC cells of a set are served as one chart: the
- * plotter reads the cell list and the cells themselves, as delivered, and
- * portrays them (the s-100 library). Nothing is converted.
+ * and update. The S-101 ENC cells of a set are served as one chart and its
+ * S-102 bathymetric surfaces as another: the plotter reads the list and the
+ * files themselves, as delivered, and draws them (the s-100 library).
+ * Nothing is converted.
  */
 
 import { readdirSync } from 'node:fs';
@@ -12,10 +13,12 @@ import path from 'node:path';
 import { parseStringPromise, processors } from 'xml2js';
 
 export const S101_PRODUCT = 'S-101';
+export const S102_PRODUCT = 'S-102';
 const CATALOG_NAME = /^catalog\.xml$/i;
 /** Part 17 puts the catalog in S100_ROOT; a set copied without that folder has it at the top. */
 const ROOT_NAME = /^s100_root$/i;
 const S101_FILE = /^101[A-Z0-9]{4}[A-Z0-9_-]*\.(\d{3})$/i;
+const S102_FILE = /^102[A-Z0-9]{4}[A-Z0-9_-]*\.h5$/i;
 
 export interface S101Cell {
   /** The cell name without extension, e.g. 101CA00P468N0712W. */
@@ -49,6 +52,39 @@ export interface S101CellList {
   /** The portrayal catalogue's URL, relative to the list's. */
   catalogue: string;
   cells: S101Cell[];
+}
+
+export interface S102Dataset {
+  /** The dataset name without extension, e.g. 102CA0064682N07116W. */
+  name: string;
+  edition: number;
+  update: number;
+  issueDate?: string;
+  /** [west, south, east, north] in degrees. */
+  bounds: [number, number, number, number];
+  notForNavigation: boolean;
+  /** The HDF5 file's name (unique in a set). */
+  file: string;
+}
+
+export interface S102ExchangeSet {
+  /** The set's folder: the one holding CATALOG.XML or its S100_ROOT. */
+  root: string;
+  datasets: S102Dataset[];
+  /** File name to its absolute path, for every file the datasets list. */
+  paths: Map<string, string>;
+}
+
+/** What an S-102 chart's URL answers: its datasets, `file` as a URL relative to it. */
+export interface S102DatasetList {
+  product: typeof S102_PRODUCT;
+  datasets: S102Dataset[];
+}
+
+/** The products of one exchange set this plugin serves, each null where the set has none. */
+export interface ExchangeSetProducts {
+  s101: S101ExchangeSet | null;
+  s102: S102ExchangeSet | null;
 }
 
 type XmlNode = Record<string, unknown>;
@@ -89,7 +125,8 @@ function numberIn(node: XmlNode | undefined, name: string): number | undefined {
 interface DatasetEntry {
   file: string;
   relative: string;
-  extension: number;
+  /** The catalog's product identifier, '' where it gives none. */
+  product: string;
   edition: number;
   update: number;
   issueDate: string;
@@ -116,12 +153,6 @@ function datasetEntry(meta: XmlNode): DatasetEntry | null {
   if (!relative) {
     return null;
   }
-  const file = path.posix.basename(relative);
-  const match = S101_FILE.exec(file);
-  const product = text(child(meta, 'productSpecification'), 'productIdentifier');
-  if (!match || (product !== '' && product !== S101_PRODUCT)) {
-    return null;
-  }
   const box = child(meta, 'boundingBox');
   const west = numberIn(box, 'westBoundLongitude');
   const east = numberIn(box, 'eastBoundLongitude');
@@ -130,9 +161,9 @@ function datasetEntry(meta: XmlNode): DatasetEntry | null {
   const coverage = child(meta, 'dataCoverage');
   const edition = Number(text(meta, 'editionNumber'));
   return {
-    file,
+    file: path.posix.basename(relative),
     relative,
-    extension: Number(match[1]),
+    product: text(child(meta, 'productSpecification'), 'productIdentifier'),
     edition: Number.isInteger(edition) ? edition : 0,
     update: Number(text(meta, 'updateNumber')) || 0,
     issueDate: text(meta, 'issueDate'),
@@ -155,23 +186,34 @@ function datasetEntry(meta: XmlNode): DatasetEntry | null {
  * newest entry gives the cell's update and issue date; its base, which
  * alone carries them in every catalog seen, its bounds and scales.
  */
-function cellsOf(entries: DatasetEntry[]): { cells: S101Cell[]; files: Map<string, string> } {
-  const byName = new Map<string, DatasetEntry[]>();
+/** Whether an entry is a file of `product`: by its name, and by the catalog's product where it gives one. */
+const isProduct = (e: DatasetEntry, product: string, file: RegExp): boolean =>
+  file.test(e.file) && (e.product === '' || e.product === product);
+
+/** Entries grouped by dataset name: the file name without its extension. */
+function byName(entries: DatasetEntry[]): Map<string, DatasetEntry[]> {
+  const groups = new Map<string, DatasetEntry[]>();
   for (const e of entries) {
-    const name = e.file.replace(/\.\d{3}$/, '');
-    byName.set(name, [...(byName.get(name) ?? []), e]);
+    const name = e.file.replace(/\.[^.]+$/, '');
+    groups.set(name, [...(groups.get(name) ?? []), e]);
   }
+  return groups;
+}
+
+const extension = (e: DatasetEntry): number => Number(S101_FILE.exec(e.file)?.[1]);
+
+function cellsOf(entries: DatasetEntry[]): { cells: S101Cell[]; files: Map<string, string> } {
   const cells: S101Cell[] = [];
   const files = new Map<string, string>();
-  for (const [name, list] of byName) {
+  for (const [name, list] of byName(entries)) {
     const edition = Math.max(...list.map((e) => e.edition));
     const ofEdition = list.filter((e) => e.edition === edition);
-    const base = ofEdition.find((e) => e.extension === 0);
+    const base = ofEdition.find((e) => extension(e) === 0);
     if (!base?.bounds) {
       continue;
     }
     const updates = ofEdition
-      .filter((e) => e.extension > 0 && e.update > base.update)
+      .filter((e) => extension(e) > 0 && e.update > base.update)
       .sort((a, b) => a.update - b.update);
     const chain = [base];
     for (const u of updates) {
@@ -202,6 +244,53 @@ function cellsOf(entries: DatasetEntry[]): { cells: S101Cell[]; files: Map<strin
   return { cells, files };
 }
 
+/**
+ * The S-102 datasets of a set: per dataset name, its newest edition and
+ * update. Each is a whole surface; a newer one replaces it, never amends
+ * it. A dataset without a bounding box is left out.
+ */
+function datasetsOf(entries: DatasetEntry[]): {
+  datasets: S102Dataset[];
+  files: Map<string, string>;
+} {
+  const datasets: S102Dataset[] = [];
+  const files = new Map<string, string>();
+  for (const [name, list] of byName(entries)) {
+    const newest = list.reduce((a, b) =>
+      b.edition > a.edition || (b.edition === a.edition && b.update > a.update) ? b : a
+    );
+    if (!newest.bounds) {
+      continue;
+    }
+    datasets.push({
+      name,
+      edition: newest.edition,
+      update: newest.update,
+      ...(newest.issueDate ? { issueDate: newest.issueDate } : {}),
+      bounds: newest.bounds,
+      notForNavigation: newest.notForNavigation,
+      file: newest.file
+    });
+    files.set(newest.file, newest.relative);
+  }
+  datasets.sort((a, b) => a.name.localeCompare(b.name));
+  return { datasets, files };
+}
+
+/** File names to their absolute paths in the catalog's folder. */
+function absolutePaths(catalogDir: string, files: Map<string, string>): Map<string, string> {
+  const paths = new Map<string, string>();
+  for (const [file, relative] of files) {
+    paths.set(file, path.join(catalogDir, ...relative.split('/')));
+  }
+  return paths;
+}
+
+/** Whether a folder in a set's folder is the set's S100_ROOT, where its catalog may be. */
+export function isSetRootFolder(name: string): boolean {
+  return ROOT_NAME.test(name);
+}
+
 /** The CATALOG.XML of the exchange set in `dir`, in it or in its S100_ROOT, or null. */
 function exchangeSetCatalog(dir: string): string | null {
   const find = (folder: string, name: RegExp): string | undefined => {
@@ -220,8 +309,8 @@ function exchangeSetCatalog(dir: string): string | null {
   return root && catalog ? path.join(dir, root, catalog) : null;
 }
 
-/** The S-101 part of the exchange set in `dir` (see `exchangeSetCatalog`), or null if it has none. */
-export async function readExchangeSet(dir: string): Promise<S101ExchangeSet | null> {
+/** The S-101 and S-102 parts of the exchange set in `dir` (see `exchangeSetCatalog`), or null if it has neither. */
+export async function readExchangeSets(dir: string): Promise<ExchangeSetProducts | null> {
   const catalog = exchangeSetCatalog(dir);
   if (!catalog) {
     return null;
@@ -242,23 +331,34 @@ export async function readExchangeSet(dir: string): Promise<S101ExchangeSet | nu
     .flatMap((wrapper) => children(wrapper, 'S100_DatasetDiscoveryMetadata'))
     .map(datasetEntry)
     .filter((e): e is DatasetEntry => e !== null);
-  const { cells, files } = cellsOf(entries);
-  if (!cells.length) {
-    return null;
-  }
-  const paths = new Map<string, string>();
-  for (const [file, relative] of files) {
-    paths.set(file, path.join(catalogDir, ...relative.split('/')));
-  }
-  return { root: dir, cells, paths };
+  const { cells, files: cellFiles } = cellsOf(
+    entries.filter((e) => isProduct(e, S101_PRODUCT, S101_FILE))
+  );
+  const { datasets, files: datasetFiles } = datasetsOf(
+    entries.filter((e) => isProduct(e, S102_PRODUCT, S102_FILE))
+  );
+  const s101 = cells.length
+    ? { root: dir, cells, paths: absolutePaths(catalogDir, cellFiles) }
+    : null;
+  const s102 = datasets.length
+    ? { root: dir, datasets, paths: absolutePaths(catalogDir, datasetFiles) }
+    : null;
+  return s101 || s102 ? { s101, s102 } : null;
+}
+
+/** The S-101 part of the exchange set in `dir` (see `exchangeSetCatalog`), or null if it has none. */
+export async function readExchangeSet(dir: string): Promise<S101ExchangeSet | null> {
+  return (await readExchangeSets(dir))?.s101 ?? null;
 }
 
 /**
- * [west, south, east, north] around every cell. A cell crossing the
+ * [west, south, east, north] around every cell or dataset. One crossing the
  * antimeridian (west > east) widens the set to every longitude, which
  * never leaves a cell outside it.
  */
-export function setBounds(cells: S101Cell[]): [number, number, number, number] {
+export function setBounds(
+  cells: { bounds: [number, number, number, number] }[]
+): [number, number, number, number] {
   const box = cells.reduce<[number, number, number, number]>(
     (b, c) => [
       Math.min(b[0], c.bounds[0]),
