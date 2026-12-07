@@ -1407,6 +1407,53 @@ describe('building a set from a local index', () => {
     await build(set.id);
   });
 
+  it('keeps the chart of a first build cancelled while it is assembled', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('chart-cancel', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    odc.startBuild(set);
+    let progress = odc.decorate(set).progress;
+    while (progress && !['building', 'completed', 'failed', 'cancelled'].includes(progress.phase)) {
+      await new Promise((r) => setImmediate(r));
+      progress = odc.decorate(odc.sets.get(set.id) as OpenDataSet).progress;
+    }
+    odc.cancel(set.id);
+    while (progress && !['completed', 'failed', 'cancelled'].includes(progress.phase)) {
+      await new Promise((r) => setTimeout(r, 20));
+      progress = odc.decorate(odc.sets.get(set.id) as OpenDataSet).progress;
+    }
+    assert.notStrictEqual(progress?.phase, 'failed', progress?.message);
+    const chart = path.join(chartPath, 'Open Data Charts', 'Reef.mbtiles');
+    if (fs.existsSync(chart)) {
+      assert.ok((odc.sets.get(set.id) as OpenDataSet).chartFile);
+    }
+    await build(set.id);
+    assert.ok((odc.sets.get(set.id) as OpenDataSet).chartFile);
+  });
+
+  it('carries the surfaces a build cut short left through a rename', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture(
+      'surface-rename-unrecorded',
+      true
+    );
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    const folder = path.join(chartPath, built.surfaceFolder ?? '');
+    // As if the build had stopped before it recorded the folder.
+    const unrecorded = { ...built, surfaceFolder: null, surfaces: {} };
+    odc.sets.save(unrecorded);
+    const renamed = await odc.rename(unrecorded, 'Lagoon');
+    const moved = path.join(chartPath, 'Open Data Charts', 'Lagoon');
+    assert.ok(!fs.existsSync(folder));
+    assert.ok(fs.existsSync(path.join(moved, 'CATALOG.XML')));
+    assert.strictEqual(renamed.surfaceFolder, null);
+    odc.sets.save({ ...renamed, unitIds: [] });
+    await build(set.id);
+    assert.ok(!fs.existsSync(moved));
+  });
+
   it('takes out the surfaces a build cut short left once the set is emptied', async () => {
     const { odc, chartPath, units, build } = await shadingFixture('surface-emptied', true);
     const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };

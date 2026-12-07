@@ -143,6 +143,16 @@ function commit(run: Run): void {
   run.committed = true;
 }
 
+/**
+ * For a result already on disk, which is recorded even when a cancel came while it was
+ * written, so the set knows its file; such a run stops once that is recorded.
+ */
+function settle(run: Run): void {
+  if (!run.controller.signal.aborted) {
+    run.committed = true;
+  }
+}
+
 export class OpenDataCharts {
   readonly index: OpenDataIndexManager;
   readonly sets: OpenDataSetStore;
@@ -237,10 +247,13 @@ export class OpenDataCharts {
   }
 
   /** The recorded surface folder, as long as it still carries this set's marker. */
-  private ownsSurfaces(set: OpenDataSet): boolean {
-    return (
-      set.surfaceFolder !== null && surfaceFolderOwner(this.absolute(set.surfaceFolder)) === set.id
-    );
+  /**
+   * The surface folder marked as this set's: the recorded one, or, where none is
+   * recorded, the one a build cut short left under the set's name.
+   */
+  private ownedSurfaceFolder(set: OpenDataSet): string | null {
+    const folder = set.surfaceFolder ?? this.surfaceTarget(set);
+    return surfaceFolderOwner(this.absolute(folder)) === set.id ? folder : null;
   }
 
   decorate(set: OpenDataSet): DecoratedSet {
@@ -562,9 +575,10 @@ export class OpenDataCharts {
         await runAssembly(this.assemblyInput(set, index, plan, target));
       }
       // Recorded before the shading runs, so a failure there leaves the new chart known.
-      commit(run);
+      settle(run);
       this.saveBuilt(set, { ...afterPlan(set, plan), chartFile: relative });
       await this.deps.chartsChanged({ written: relative });
+      run.controller.signal.throwIfAborted();
     }
     if (shadingHasWork(shading)) {
       let shadingFile: string | null = shadingRelative;
@@ -586,11 +600,12 @@ export class OpenDataCharts {
           await runAssembly(this.shadingInput(set, index, shading, shadingTarget, shaded));
         }
       }
-      commit(run);
+      settle(run);
       this.saveBuilt(set, { shaded, shadingFile });
       await this.deps.chartsChanged(
         shadingFile !== null ? { written: shadingFile } : { removed: shadingRelative }
       );
+      run.controller.signal.throwIfAborted();
     }
     if (surfacesHaveWork(surfaces.plan)) {
       await this.writeSurfaces(set, index, surfaces.relative, surfaces.plan, run);
@@ -638,12 +653,7 @@ export class OpenDataCharts {
   }
 
   private async removeChart(set: OpenDataSet, run: Run): Promise<string> {
-    // A folder a build cut short before recording it is still this set's to take out.
-    const surfaceFolder =
-      set.surfaceFolder ??
-      (surfaceFolderOwner(this.absolute(this.surfaceTarget(set))) === set.id
-        ? this.surfaceTarget(set)
-        : null);
+    const surfaceFolder = set.surfaceFolder ?? this.ownedSurfaceFolder(set);
     commit(run);
     for (const file of [set.chartFile, set.shadingFile]) {
       if (file !== null) {
@@ -851,12 +861,13 @@ export class OpenDataCharts {
             to: this.absolute(this.shadingTarget(set, name))
           }
         : null;
+    const surfaceFolder = this.ownedSurfaceFolder(set);
     const surfaces =
-      set.surfaceFolder !== null && this.ownsSurfaces(set)
+      surfaceFolder !== null
         ? {
-            previous: set.surfaceFolder,
+            previous: surfaceFolder,
             relative: this.surfaceTarget(set, name),
-            from: this.absolute(set.surfaceFolder),
+            from: this.absolute(surfaceFolder),
             to: this.absolute(this.surfaceTarget(set, name))
           }
         : null;
@@ -939,7 +950,8 @@ export class OpenDataCharts {
       ...renamed,
       chartFile: relative,
       shadingFile,
-      ...(surfaces ? { surfaceFolder: surfaces.relative } : {})
+      // An unrecorded folder moves with the name and stays unrecorded for the next build.
+      ...(surfaces && set.surfaceFolder !== null ? { surfaceFolder: surfaces.relative } : {})
     };
     this.sets.save(saved);
     for (const move of [{ from, to }, ...(shading ? [shading] : [])]) {
@@ -971,12 +983,13 @@ export class OpenDataCharts {
 
   /** A set whose chart is gone may still have its depth surfaces, which follow the new name. */
   private async renameSurfacesOnly(set: OpenDataSet, renamed: OpenDataSet): Promise<OpenDataSet> {
-    if (set.surfaceFolder === null || !this.ownsSurfaces(set)) {
+    const surfaceFolder = this.ownedSurfaceFolder(set);
+    if (surfaceFolder === null) {
       this.sets.save(renamed);
       return renamed;
     }
     const relative = this.surfaceTarget(set, renamed.name);
-    const from = this.absolute(set.surfaceFolder);
+    const from = this.absolute(surfaceFolder);
     const to = this.absolute(relative);
     if (to === from) {
       this.sets.save(renamed);
@@ -991,11 +1004,11 @@ export class OpenDataCharts {
     } finally {
       release();
     }
-    const saved = { ...renamed, surfaceFolder: relative };
+    const saved = { ...renamed, surfaceFolder: set.surfaceFolder === null ? null : relative };
     this.sets.save(saved);
     await this.deps.chartsChanged({
       written: relative,
-      removed: set.surfaceFolder,
+      removed: surfaceFolder,
       surfaces: true
     });
     return saved;
