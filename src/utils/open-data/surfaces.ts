@@ -10,6 +10,8 @@ import path from 'path';
 import { parseUnitId, unitBounds } from './tiles.js';
 
 const CATALOG = 'CATALOG.XML';
+/** Names the set that wrote the folder, so a build cut short can take it up again. */
+const OWNER = '.open-data-set';
 /** S-102 datasets are named 102, a four-character producer code, then free text. */
 const FILE_PREFIX = '102ODCX';
 const FILE_NAME = /^102ODCX(Z9-\d{1,3}-\d{1,3})\.h5$/;
@@ -69,16 +71,25 @@ ${datasets.join('\n')}
 `;
 }
 
-/** Puts `file` at `target` whole: a hard link where the file system allows one, else a copy. */
-function placeWhole(file: string, target: string): void {
-  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.tmp`);
-  fs.rmSync(tmp, { force: true });
+/** The id of the set that wrote the exchange set in `dir`, or null for a folder no set wrote. */
+export function surfaceFolderOwner(dir: string): string | null {
   try {
-    fs.linkSync(file, tmp);
+    return fs.readFileSync(path.join(dir, OWNER), 'utf8').trim() || null;
   } catch {
-    fs.copyFileSync(file, tmp);
+    return null;
   }
-  fs.renameSync(tmp, target);
+}
+
+/** Puts `file` at `target` whole: a hard link where the file system allows one, else a copy. */
+async function placeWhole(file: string, target: string): Promise<void> {
+  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.tmp`);
+  await fs.promises.rm(tmp, { force: true });
+  try {
+    await fs.promises.link(file, tmp);
+  } catch {
+    await fs.promises.copyFile(file, tmp);
+  }
+  await fs.promises.rename(tmp, target);
 }
 
 /**
@@ -86,37 +97,44 @@ function placeWhole(file: string, target: string): void {
  * surfaces go in first, then the catalog, then the files it no longer
  * lists, so the loader never sees a catalog naming a missing file. With no
  * entries the set's own files go and the folder too, if nothing else is in it.
+ * Files are placed asynchronously: a copy across file systems takes a while.
  */
-export function writeSurfaces(
+export async function writeSurfaces(
   dir: string,
+  setId: string,
   add: readonly SurfaceSource[],
   entries: readonly SurfaceEntry[]
-): void {
-  fs.mkdirSync(dir, { recursive: true });
+): Promise<void> {
+  await fs.promises.mkdir(dir, { recursive: true });
+  // Written before anything else, so a retry knows the folder as this set's.
+  await fs.promises.writeFile(path.join(dir, OWNER), `${setId}\n`);
   for (const s of add) {
-    placeWhole(s.file, path.join(dir, surfaceFileName(s.id)));
+    await placeWhole(s.file, path.join(dir, surfaceFileName(s.id)));
   }
   const keep = new Set(entries.map((e) => surfaceFileName(e.id)));
   if (entries.length > 0) {
     const tmp = path.join(dir, `.${CATALOG}.tmp`);
-    fs.writeFileSync(tmp, surfaceCatalog(entries));
-    fs.renameSync(tmp, path.join(dir, CATALOG));
+    await fs.promises.writeFile(tmp, surfaceCatalog(entries));
+    await fs.promises.rename(tmp, path.join(dir, CATALOG));
   } else {
-    fs.rmSync(path.join(dir, CATALOG), { force: true });
+    await fs.promises.rm(path.join(dir, CATALOG), { force: true });
   }
-  for (const name of fs.readdirSync(dir)) {
+  for (const name of await fs.promises.readdir(dir)) {
     if (FILE_NAME.test(name) && !keep.has(name)) {
-      fs.rmSync(path.join(dir, name), { force: true });
+      await fs.promises.rm(path.join(dir, name), { force: true });
     }
   }
-  if (entries.length === 0 && fs.readdirSync(dir).length === 0) {
-    fs.rmdirSync(dir);
+  if (entries.length === 0) {
+    await fs.promises.rm(path.join(dir, OWNER), { force: true });
+    if ((await fs.promises.readdir(dir)).length === 0) {
+      await fs.promises.rmdir(dir);
+    }
   }
 }
 
 /** Removes the exchange set's own files from `dir`, and the folder if nothing else is in it. */
-export function removeSurfaces(dir: string): void {
+export async function removeSurfaces(dir: string, setId: string): Promise<void> {
   if (fs.existsSync(dir)) {
-    writeSurfaces(dir, [], []);
+    await writeSurfaces(dir, setId, [], []);
   }
 }

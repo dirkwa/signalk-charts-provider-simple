@@ -6682,23 +6682,49 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     removed?: string;
     surfaces?: true;
   }): Promise<void> => {
-    // A set's depth surfaces are an exchange set folder, served as the chart `<folder>-s102`.
-    const chartIdOf = (relative: string): string =>
-      change.surfaces
-        ? `${path.basename(relative)}-s102`
-        : chartIdFromFilename(path.basename(relative));
-    if (change.written !== undefined && !change.surfaces) {
+    if (change.surfaces) {
+      await surfacesChanged(change);
+      return;
+    }
+    if (change.written !== undefined) {
       setChartEnabled(change.written, true);
     }
     await refreshChartProviders();
     if (change.removed !== undefined) {
-      emitChartDelta(chartIdOf(change.removed), null);
+      emitChartDelta(chartIdFromFilename(path.basename(change.removed)), null);
     }
     if (change.written !== undefined) {
-      const chartId = chartIdOf(change.written);
+      const chartId = chartIdFromFilename(path.basename(change.written));
       if (chartProviders[chartId]) {
         emitChartDelta(chartId, sanitizeProvider(chartProviders[chartId], 2));
       }
+    }
+  };
+
+  // A set's depth surfaces are an exchange set folder. The loader names its chart, which a
+  // collision can give another identifier, so the charts are found by their folder.
+  const surfacesChanged = async (change: { written?: string; removed?: string }): Promise<void> => {
+    const chartsIn = (relative: string | undefined): string[] => {
+      if (relative === undefined) {
+        return [];
+      }
+      const folder = path.resolve(props.chartPath || defaultChartsPath, relative);
+      return Object.keys(chartProviders).filter(
+        (id) =>
+          chartProviders[id]._fileFormat === 'hdf5' &&
+          path.resolve(chartProviders[id]._filePath) === folder
+      );
+    };
+    const before = [...chartsIn(change.removed), ...chartsIn(change.written)];
+    await refreshChartProviders();
+    const after = chartsIn(change.written);
+    for (const id of before.filter((id) => !after.includes(id))) {
+      // An identifier the surfaces gave up may now name another chart.
+      const now = chartProviders[id] as ChartProvider | undefined;
+      emitChartDelta(id, now ? sanitizeProvider(now, 2) : null);
+    }
+    for (const id of after) {
+      emitChartDelta(id, sanitizeProvider(chartProviders[id], 2));
     }
   };
 
