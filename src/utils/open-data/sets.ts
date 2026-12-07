@@ -101,6 +101,8 @@ export interface SurfaceToAdd extends OpenDataS102 {
 export interface SurfacePlan {
   add: SurfaceToAdd[];
   remove: string[];
+  /** An exchange set this set wrote but never recorded is there to be brought in line. */
+  clear?: boolean;
 }
 
 export interface SetPlan {
@@ -249,7 +251,7 @@ export function planSurfaces(
 }
 
 export function surfacesHaveWork(plan: SurfacePlan): boolean {
-  return plan.add.length > 0 || plan.remove.length > 0;
+  return plan.add.length > 0 || plan.remove.length > 0 || plan.clear === true;
 }
 
 /** The surfaces the exchange set holds once `plan` is applied. */

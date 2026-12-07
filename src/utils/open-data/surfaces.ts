@@ -15,6 +15,8 @@ const OWNER = '.open-data-set';
 /** S-102 datasets are named 102, a four-character producer code, then free text. */
 const FILE_PREFIX = '102ODCX';
 const FILE_NAME = /^102ODCX(Z9-\d{1,3}-\d{1,3})\.h5$/;
+// What placing a surface or the catalog leaves when it stops halfway.
+const TEMPORARY = /^\.(102ODCXZ9-\d{1,3}-\d{1,3}\.h5|CATALOG\.XML)\.tmp$/;
 
 export function surfaceFileName(unitId: string): string {
   return `${FILE_PREFIX}${unitId.toUpperCase()}.h5`;
@@ -139,7 +141,8 @@ export async function writeSurfaces(
   dir: string,
   setId: string,
   add: readonly SurfaceSource[],
-  entries: readonly SurfaceEntry[]
+  entries: readonly SurfaceEntry[],
+  signal?: AbortSignal
 ): Promise<void> {
   if (!fs.existsSync(dir)) {
     await createMarkedFolder(dir, setId);
@@ -156,12 +159,14 @@ export async function writeSurfaces(
   if (entries.length > 0) {
     const tmp = path.join(dir, `.${CATALOG}.tmp`);
     await fs.promises.writeFile(tmp, surfaceCatalog(entries));
+    // A cancelled build stops short of publishing: the catalog still names what it did.
+    signal?.throwIfAborted();
     await fs.promises.rename(tmp, path.join(dir, CATALOG));
   } else {
     await fs.promises.rm(path.join(dir, CATALOG), { force: true });
   }
   for (const name of await fs.promises.readdir(dir)) {
-    if (FILE_NAME.test(name) && !keep.has(name)) {
+    if ((FILE_NAME.test(name) && !keep.has(name)) || TEMPORARY.test(name)) {
       await fs.promises.rm(path.join(dir, name), { force: true });
     }
   }

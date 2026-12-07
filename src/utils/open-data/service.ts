@@ -40,7 +40,12 @@ import {
   type ShadingPlan,
   type SurfacePlan
 } from './sets.js';
-import { removeSurfaces, surfaceFolderClaimable, writeSurfaces } from './surfaces.js';
+import {
+  removeSurfaces,
+  surfaceFolderClaimable,
+  surfaceFolderOwner,
+  writeSurfaces
+} from './surfaces.js';
 import { parseUnitId, type UnitTile } from './tiles.js';
 import { UnitCache, type CacheKind } from './unit-cache.js';
 
@@ -221,6 +226,13 @@ export class OpenDataCharts {
 
   private surfacesExist(set: OpenDataSet): boolean {
     return set.surfaceFolder !== null && fs.existsSync(this.absolute(set.surfaceFolder));
+  }
+
+  /** The recorded surface folder, as long as it still carries this set's marker. */
+  private ownsSurfaces(set: OpenDataSet): boolean {
+    return (
+      set.surfaceFolder !== null && surfaceFolderOwner(this.absolute(set.surfaceFolder)) === set.id
+    );
   }
 
   decorate(set: OpenDataSet): DecoratedSet {
@@ -446,12 +458,14 @@ export class OpenDataCharts {
       );
     }
     const surfaceRelative = set.surfaceFolder ?? this.surfaceTarget(set);
-    const surfaces = planSurfaces(
-      set,
-      index,
-      set.surfaceFolder !== null && fs.existsSync(this.absolute(surfaceRelative))
-    );
     const surfaceTarget = this.absolute(surfaceRelative);
+    // A build cut short before it recorded its folder leaves one marked as this set's:
+    // the next build finishes it, or takes it out when the set no longer wants surfaces.
+    const unrecorded = set.surfaceFolder === null && surfaceFolderOwner(surfaceTarget) === set.id;
+    const surfaces: SurfacePlan = {
+      ...planSurfaces(set, index, set.surfaceFolder !== null && fs.existsSync(surfaceTarget)),
+      ...(unrecorded ? { clear: true } : {})
+    };
     // A folder this set began and did not record (a build cut short) is its own to finish.
     if (
       set.surfaceFolder === null &&
@@ -567,7 +581,7 @@ export class OpenDataCharts {
       );
     }
     if (surfacesHaveWork(surfaces.plan)) {
-      await this.writeSurfaces(set, index, surfaces.relative, surfaces.plan);
+      await this.writeSurfaces(set, index, surfaces.relative, surfaces.plan, run.controller.signal);
     }
     const missing = plan.missing.length > 0 ? `; not published: ${plan.missing.join(', ')}` : '';
     return `Chart ${path.basename(relative)} is ready${missing}`;
@@ -577,7 +591,8 @@ export class OpenDataCharts {
     set: OpenDataSet,
     index: OpenDataIndex,
     relative: string,
-    plan: SurfacePlan
+    plan: SurfacePlan,
+    signal: AbortSignal
   ): Promise<void> {
     const dir = this.absolute(relative);
     const current = this.sets.get(set.id) ?? set;
@@ -587,8 +602,10 @@ export class OpenDataCharts {
       dir,
       set.id,
       plan.add.map((s) => ({ id: s.id, file: this.cache.file('s102', s.id, s.version) })),
-      Object.keys(surfaces).map((id) => ({ id, built: built.get(id) }))
+      Object.keys(surfaces).map((id) => ({ id, built: built.get(id) })),
+      signal
     );
+    signal.throwIfAborted();
     const kept = Object.keys(surfaces).length > 0;
     this.saveBuilt(set, { surfaces, surfaceFolder: kept ? relative : null });
     await this.deps.chartsChanged({
@@ -815,7 +832,7 @@ export class OpenDataCharts {
           }
         : null;
     const surfaces =
-      set.surfaceFolder !== null && this.surfacesExist(set)
+      set.surfaceFolder !== null && this.ownsSurfaces(set)
         ? {
             previous: set.surfaceFolder,
             relative: this.surfaceTarget(set, name),
@@ -910,6 +927,15 @@ export class OpenDataCharts {
         fs.rmSync(move.from, { force: true });
       }
     }
+    // First, while the chart list still holds the old surface chart: the surface change
+    // announces every identifier its refresh moved, and a later refresh would hide it.
+    if (surfaces && surfaces.to !== surfaces.from) {
+      await this.deps.chartsChanged({
+        written: surfaces.relative,
+        removed: surfaces.previous,
+        surfaces: true
+      });
+    }
     await this.deps.chartsChanged({
       written: relative,
       ...(to !== from ? { removed: set.chartFile } : {})
@@ -920,19 +946,12 @@ export class OpenDataCharts {
         ...(shading.to !== shading.from ? { removed: shading.previous } : {})
       });
     }
-    if (surfaces && surfaces.to !== surfaces.from) {
-      await this.deps.chartsChanged({
-        written: surfaces.relative,
-        removed: surfaces.previous,
-        surfaces: true
-      });
-    }
     return saved;
   }
 
   /** A set whose chart is gone may still have its depth surfaces, which follow the new name. */
   private async renameSurfacesOnly(set: OpenDataSet, renamed: OpenDataSet): Promise<OpenDataSet> {
-    if (set.surfaceFolder === null || !this.surfacesExist(set)) {
+    if (set.surfaceFolder === null || !this.ownsSurfaces(set)) {
       this.sets.save(renamed);
       return renamed;
     }

@@ -27,6 +27,7 @@ import {
 } from '../dist/utils/open-data/tiles.js';
 import { interpretOpenDataIndex } from '../dist/utils/open-data/index-schema.js';
 import { surfaceChartsToAnnounce } from '../dist/utils/open-data/surface-deltas.js';
+import { writeSurfaces } from '../dist/utils/open-data/surfaces.js';
 import type { OpenDataIndex, OpenDataUnit } from '../dist/utils/open-data/index-schema.js';
 import {
   afterPlan,
@@ -1221,11 +1222,13 @@ describe('building a set from a local index', () => {
     assert.strictEqual(decorated.status, 'up_to_date');
     assert.strictEqual(decorated.surfaceFolder, folder);
 
+    changes.length = 0;
     const renamed = await odc.rename(odc.sets.get(set.id) as OpenDataSet, 'Lagoon');
     const moved = path.join('Open Data Charts', 'Lagoon');
     assert.strictEqual(renamed.surfaceFolder, moved);
     assert.ok(!fs.existsSync(path.join(chartPath, folder)));
-    assert.deepStrictEqual(changes.at(-1), { written: moved, removed: folder, surfaces: true });
+    // Announced before the chart's own change, whose refresh would hide the old surface chart.
+    assert.deepStrictEqual(changes[0], { written: moved, removed: folder, surfaces: true });
 
     changes.length = 0;
     odc.sets.save({ ...renamed, depths: false });
@@ -1310,6 +1313,55 @@ describe('building a set from a local index', () => {
     odc.sets.save(third);
     const progress = await finish(third.id);
     assert.strictEqual(progress.phase, 'completed', progress.message);
+  });
+
+  it('takes out the surfaces a build cut short left once depths are off', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-leftover', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    const folder = path.join(chartPath, built.surfaceFolder ?? '');
+    fs.writeFileSync(path.join(folder, '.102ODCXZ9-493-288.h5.tmp'), 'half');
+    // As if the build had stopped before it recorded the folder.
+    odc.sets.save({ ...built, surfaceFolder: null, surfaces: {}, depths: false });
+    await build(set.id);
+    assert.ok(!fs.existsSync(folder));
+    assert.strictEqual((odc.sets.get(set.id) as OpenDataSet).surfaceFolder, null);
+  });
+
+  it('leaves a surface folder another set marked when a rename finds the chart gone', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-rename-foreign', true);
+    const set = { ...odc.sets.create('Atoll'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    fs.rmSync(path.join(chartPath, built.chartFile ?? ''));
+    const folder = path.join(chartPath, built.surfaceFolder ?? '');
+    fs.writeFileSync(path.join(folder, '.open-data-set'), 'another-set\n');
+    await odc.rename(built, 'Lagoon');
+    assert.ok(fs.existsSync(path.join(folder, 'CATALOG.XML')));
+    assert.ok(!fs.existsSync(path.join(chartPath, 'Open Data Charts', 'Lagoon')));
+  });
+
+  it('publishes no catalog once the build is cancelled', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfaces-cancel-'));
+    const folder = path.join(dir, 'Reef');
+    const file = path.join(dir, 'surface.h5');
+    fs.writeFileSync(file, 'surface');
+    const controller = new AbortController();
+    controller.abort();
+    await assert.rejects(
+      writeSurfaces(
+        folder,
+        'set-1',
+        [{ id: 'z9-493-288', file }],
+        [{ id: 'z9-493-288', built: '2026-12-01' }],
+        controller.signal
+      )
+    );
+    assert.ok(!fs.existsSync(path.join(folder, 'CATALOG.XML')));
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it('finishes the surfaces a build cut short began', async () => {
