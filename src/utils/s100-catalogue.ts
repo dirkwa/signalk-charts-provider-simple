@@ -7,44 +7,53 @@ import { buildCatalogue } from '@dirkwa/s-100/catalogue';
 const require = createRequire(import.meta.url);
 
 /**
- * OpenS100 (the S-100 expert team's reference viewer) carries the IHO S-101
- * portrayal and feature catalogues. They cannot ship with the plugin, so each
- * server fetches them once, from here.
+ * OpenS100 (the S-100 expert team's reference viewer) carries the IHO
+ * portrayal and feature catalogues of each product. They cannot ship with
+ * the plugin, so each server fetches the ones it needs once, from here.
  */
-export const S101_CATALOGUE_SOURCE =
+export const S100_CATALOGUE_SOURCE =
   'https://raw.githubusercontent.com/S-100ExpertTeam/OpenS100/main/ProgramData/';
-const PORTRAYAL_DIR = 'PC/S101_Portrayal/';
-const FEATURE_CATALOGUE = 'FC/S-101_FC.xml';
 
-const CACHE_DIR = 's101-catalogue';
+/** The products drawn with an IHO portrayal catalogue. */
+export type CatalogueProduct = 'S-101' | 'S-102' | 'S-104' | 'S-111';
+
 const CATALOGUE_FILE = 'catalogue.json';
 const FETCH_TIMEOUT_MS = 60_000;
+
+/** `S-102` to `S102`, as OpenS100 and the cache folders name a product. */
+const compact = (product: CatalogueProduct): string => product.replace('-', '');
+
 // Marks the folder as a rebuildable cache, so backup tools can skip it.
-const CACHEDIR_TAG =
-  'Signature: 8a477f597d28d172789f06886806bc55\n# The S-101 portrayal catalogue; it is downloaded again when needed.\n';
+const cachedirTag = (product: CatalogueProduct): string =>
+  `Signature: 8a477f597d28d172789f06886806bc55\n# The ${product} portrayal catalogue; it is downloaded again when needed.\n`;
 
 export type FetchText = (url: string) => Promise<string>;
 
-export interface S101CatalogueOptions {
+export interface S100CatalogueOptions {
+  product: CatalogueProduct;
   dataDir: string;
   userAgent: string;
-  /** Base URL holding `PC/S101_Portrayal/` and `FC/S-101_FC.xml`. */
+  /** Base URL holding `PC/S101_Portrayal/`, `FC/S-101_FC.xml` and the same for the other products. */
   source?: string;
   fetchText?: FetchText;
   log?: (message: string) => void;
 }
 
 /**
- * The S-101 portrayal catalogue a plotter needs to draw S-101 charts, packed
- * by the s-100 library into one JSON file in the data dir.
+ * The portrayal catalogue a plotter needs to draw a product's charts,
+ * packed by the s-100 library into one JSON file in the data dir.
  */
-export class S101Catalogue {
+export class S100Catalogue {
   readonly file: string;
   private building: Promise<void> | null = null;
   private lastError: string | null = null;
 
-  constructor(private readonly options: S101CatalogueOptions) {
-    this.file = path.join(options.dataDir, CACHE_DIR, CATALOGUE_FILE);
+  constructor(private readonly options: S100CatalogueOptions) {
+    this.file = path.join(
+      options.dataDir,
+      `${compact(options.product).toLowerCase()}-catalogue`,
+      CATALOGUE_FILE
+    );
   }
 
   ready(): boolean {
@@ -72,27 +81,29 @@ export class S101Catalogue {
   }
 
   private async build(): Promise<void> {
-    const source = this.options.source ?? S101_CATALOGUE_SOURCE;
+    const { product } = this.options;
+    const source = this.options.source ?? S100_CATALOGUE_SOURCE;
     const fetchText = this.options.fetchText ?? this.fetchText.bind(this);
+    const portrayalDir = `PC/${compact(product)}_Portrayal/`;
     try {
       const catalogue = await buildCatalogue({
-        readPortrayal: (file) => fetchText(new URL(PORTRAYAL_DIR + file, source).href),
-        featureCatalogue: await fetchText(new URL(FEATURE_CATALOGUE, source).href),
+        readPortrayal: (file) => fetchText(new URL(portrayalDir + file, source).href),
+        featureCatalogue: await fetchText(new URL(`FC/${product}_FC.xml`, source).href),
         hostLua: await fsp.readFile(require.resolve('@dirkwa/s-100/lua/host.lua'), 'utf8')
       });
       const dir = path.dirname(this.file);
       await fsp.mkdir(dir, { recursive: true });
-      await fsp.writeFile(path.join(dir, 'CACHEDIR.TAG'), CACHEDIR_TAG);
+      await fsp.writeFile(path.join(dir, 'CACHEDIR.TAG'), cachedirTag(product));
       const part = `${this.file}.part`;
       await fsp.writeFile(part, JSON.stringify(catalogue));
       await fsp.rename(part, this.file);
       this.lastError = null;
       this.options.log?.(
-        `S-101 portrayal catalogue ready: ${String(Object.keys(catalogue.rules).length)} rules, ${String(Object.keys(catalogue.symbols).length)} symbols`
+        `${product} portrayal catalogue ready: ${String(Object.keys(catalogue.rules).length)} rules, ${String(Object.keys(catalogue.symbols).length)} symbols`
       );
     } catch (err) {
       this.lastError = err instanceof Error ? err.message : String(err);
-      this.options.log?.(`S-101 portrayal catalogue download failed: ${this.lastError}`);
+      this.options.log?.(`${product} portrayal catalogue download failed: ${this.lastError}`);
       throw err;
     }
   }
