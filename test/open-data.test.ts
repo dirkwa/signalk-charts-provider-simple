@@ -1253,6 +1253,33 @@ describe('building a set from a local index', () => {
     assert.ok(!fs.existsSync(path.join(chartPath, 'Open Data Charts', 'Atoll')));
   });
 
+  it('keeps the surface folder a rename moves to from another set’s build', async () => {
+    const { odc, chartPath, units, build, finish } = await shadingFixture('surface-race', true);
+    const unitIds = units.map((u) => u.id);
+    const moving = { ...odc.sets.create('Reef'), unitIds, terrain: false };
+    odc.sets.save(moving);
+    await build(moving.id);
+    // A set named Atoll whose chart kept an older name: its surfaces would go to Atoll too.
+    const other = {
+      ...odc.sets.create('Atoll'),
+      unitIds,
+      terrain: false,
+      chartFile: path.join('Open Data Charts', 'Older.mbtiles')
+    };
+    odc.sets.save(other);
+    const renaming = odc.rename(odc.sets.get(moving.id) as OpenDataSet, 'Atoll');
+    const progress = await finish(other.id);
+    const renamed = await renaming;
+    assert.strictEqual(progress.phase, 'failed');
+    assert.match(progress.message, /Another chart set is writing Atoll/);
+    assert.strictEqual(renamed.surfaceFolder, path.join('Open Data Charts', 'Atoll'));
+    const folder = path.join(chartPath, 'Open Data Charts', 'Atoll');
+    assert.strictEqual(
+      fs.readFileSync(path.join(folder, '.open-data-set'), 'utf8'),
+      `${moving.id}\n`
+    );
+  });
+
   it('finishes the surfaces a build cut short began', async () => {
     const { odc, chartPath, units, build } = await shadingFixture('surface-resume', true);
     const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };

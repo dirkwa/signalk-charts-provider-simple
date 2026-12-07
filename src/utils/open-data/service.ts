@@ -816,6 +816,11 @@ export class OpenDataCharts {
     const releaseChart = this.claim(to, set.id);
     try {
       const releaseShading = shading ? this.claim(shading.to, set.id) : () => undefined;
+      // Claimed before the assembly: another set's build may target the same folder.
+      const releaseSurfaces =
+        surfaces && surfaces.to !== surfaces.from
+          ? this.claim(surfaces.to, set.id)
+          : () => undefined;
       try {
         await runAssembly({
           kind: 'chart',
@@ -852,7 +857,6 @@ export class OpenDataCharts {
           }
         }
         if (surfaces && surfaces.to !== surfaces.from) {
-          const releaseSurfaces = this.claim(surfaces.to, set.id);
           try {
             fs.renameSync(surfaces.from, surfaces.to);
           } catch (error) {
@@ -863,11 +867,10 @@ export class OpenDataCharts {
               }
             }
             throw error;
-          } finally {
-            releaseSurfaces();
           }
         }
       } finally {
+        releaseSurfaces();
         releaseShading();
       }
     } finally {
