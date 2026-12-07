@@ -334,9 +334,11 @@ describe('S-101 chart routes', () => {
     });
     const body = list.body as {
       product: string;
+      catalogue: string;
       datasets: { name: string; edition: number; issueDate: string; file: string }[];
     };
     assert.strictEqual(body.product, 'S-102');
+    assert.strictEqual(body.catalogue, 'catalogue');
     assert.deepStrictEqual(
       body.datasets.map((d) => [d.name, d.edition, d.issueDate, d.file]),
       [[SURFACE, 16, '2025-10-22', `datasets/${SURFACE}.h5`]]
@@ -387,6 +389,14 @@ describe('S-101 chart routes', () => {
     const ready = await call(route, { identifier: 'quebec' });
     assert.strictEqual(ready.file, file);
     assert.strictEqual(ready.type, 'application/json');
+
+    // Each HDF5 product has its own catalogue.
+    const surfaces = await call(route, { identifier: 'quebec-s102' });
+    assert.strictEqual(surfaces.status, 503);
+    const s102 = path.join(pluginDataDir, 's102-catalogue', 'catalogue.json');
+    fs.mkdirSync(path.dirname(s102), { recursive: true });
+    fs.writeFileSync(s102, '{}');
+    assert.strictEqual((await call(route, { identifier: 'quebec-s102' })).file, s102);
 
     const unknown = await call(route, { identifier: 'nope' });
     assert.strictEqual(unknown.status, 404);

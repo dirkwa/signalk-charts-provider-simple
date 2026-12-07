@@ -9,7 +9,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 
-import { S101Catalogue } from '../dist/utils/s101-catalogue.js';
+import { S100Catalogue } from '../dist/utils/s100-catalogue.js';
 
 const SOURCE = 'https://example.org/ProgramData/';
 
@@ -41,7 +41,8 @@ describe('S-101 portrayal catalogue', () => {
   it('downloads and packs the catalogue once', async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
     const asked: string[] = [];
-    const catalogue = new S101Catalogue({
+    const catalogue = new S100Catalogue({
+      product: 'S-101',
       dataDir,
       userAgent: 'test',
       source: SOURCE,
@@ -66,9 +67,38 @@ describe('S-101 portrayal catalogue', () => {
     assert.strictEqual(asked.length, 4, 'not again once it is there');
   });
 
+  it("fetches another product's catalogue from its own folders", async () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's100-catalogue-'));
+    const asked: string[] = [];
+    const catalogue = new S100Catalogue({
+      product: 'S-111',
+      dataDir,
+      userAgent: 'test',
+      source: SOURCE,
+      fetchText: fetchFrom(
+        {
+          'PC/S111_Portrayal/portrayal_catalogue.xml': `<portrayalCatalog>
+            <rules><ruleFile><fileName>main.xsl</fileName><fileType>Rule</fileType></ruleFile></rules>
+          </portrayalCatalog>`,
+          'PC/S111_Portrayal/Rules/main.xsl': '<xsl:transform/>',
+          'FC/S-111_FC.xml': '<S100_FC_FeatureCatalogue/>'
+        },
+        asked
+      )
+    });
+    await catalogue.ensure();
+    assert.strictEqual(catalogue.file, path.join(dataDir, 's111-catalogue', 'catalogue.json'));
+    const packed = JSON.parse(fs.readFileSync(catalogue.file, 'utf8')) as {
+      rules: Record<string, string>;
+    };
+    assert.deepStrictEqual(packed.rules, { 'main.xsl': '<xsl:transform/>' });
+    assert.strictEqual(asked.length, 3);
+  });
+
   it('keeps nothing and says why when a file is missing', async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
-    const catalogue = new S101Catalogue({
+    const catalogue = new S100Catalogue({
+      product: 'S-101',
       dataDir,
       userAgent: 'test',
       source: SOURCE,

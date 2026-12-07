@@ -81,6 +81,7 @@ instant it shows.
 ```json
 {
   "product": "S-102",
+  "catalogue": "catalogue",
   "datasets": [
     {
       "name": "102CA0064682N07116W",
@@ -100,3 +101,11 @@ leads to the file through a proxy too. Only the files the list names are
 served. A dataset whose catalog entry gives its temporal extent has
 `temporalExtent` (`{ "begin": …, "end": … }`, ISO 8601). Fields are added
 to this answer, never renamed or removed.
+
+`catalogue` is the URL, relative to the list's, of the product's IHO
+portrayal catalogue, packed like S-101's ([S-101 charts](s101-charts.md)):
+the S-102 catalogue's Lua rules shade the depths, the S-104 and S-111
+catalogues' XSLT rules label the water levels and draw the current arrows.
+It is downloaded from OpenS100 once the server has a chart of the product
+(a few files each), kept in the data dir (`s102-catalogue/`, `s104-catalogue/`,
+`s111-catalogue/`), and answers 503 with `Retry-After` until it is there.

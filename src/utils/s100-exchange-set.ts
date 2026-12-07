@@ -86,6 +86,8 @@ export interface Hdf5ExchangeSet {
 /** What an HDF5 product's chart URL answers: its datasets, `file` as a URL relative to it. */
 export interface Hdf5DatasetList {
   product: Hdf5Product;
+  /** The portrayal catalogue's URL, relative to the list's. */
+  catalogue: string;
   datasets: Hdf5Dataset[];
 }
 
