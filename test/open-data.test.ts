@@ -1333,13 +1333,23 @@ describe('building a set from a local index', () => {
     const { odc, chartPath, units, build } = await shadingFixture('surface-unmarked', true);
     const set = { ...odc.sets.create('Atoll'), unitIds: units.map((u) => u.id), terrain: false };
     odc.sets.save(set);
-    const staging = path.join(chartPath, 'Open Data Charts', '.Atoll.open-data-new');
+    const charts = path.join(chartPath, 'Open Data Charts');
+    const staging = path.join(charts, '.Atoll.open-data-a1b2c3');
     fs.mkdirSync(staging, { recursive: true });
-    fs.writeFileSync(path.join(staging, '.open-data-set'), '');
+    fs.writeFileSync(path.join(staging, '.open-data-set'), `${set.id}\n`);
+    // A folder of the same pattern that is not this set's stays as it is.
+    const foreign = path.join(charts, '.Atoll.open-data-mine');
+    fs.mkdirSync(foreign);
+    fs.writeFileSync(path.join(foreign, 'notes.txt'), 'mine');
     await build(set.id);
-    const folder = path.join(chartPath, 'Open Data Charts', 'Atoll');
+    const folder = path.join(charts, 'Atoll');
     assert.strictEqual(fs.readFileSync(path.join(folder, '.open-data-set'), 'utf8'), `${set.id}\n`);
     assert.ok(!fs.existsSync(staging));
+    assert.strictEqual(fs.readFileSync(path.join(foreign, 'notes.txt'), 'utf8'), 'mine');
+    assert.deepStrictEqual(
+      fs.readdirSync(charts).filter((n) => n.startsWith('.Atoll.open-data-')),
+      ['.Atoll.open-data-mine']
+    );
     const products = await readExchangeSets(folder);
     assert.strictEqual(products?.hdf5[0]?.datasets.length, 1);
   });

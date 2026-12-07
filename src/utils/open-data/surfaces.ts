@@ -87,20 +87,33 @@ export function surfaceFolderClaimable(dir: string, setId: string): boolean {
 
 /**
  * Creates `dir` already marked as the set's: the marker goes into a staging
- * folder beside it, which is then renamed into place, so the live folder
- * never exists without its owner. A staging folder a stopped build left is
- * started over.
+ * folder of its own beside it, which is then renamed into place, so the live
+ * folder never exists without its owner. Staging folders a stopped build of
+ * this set left are removed; any other folder is never touched. A rename
+ * replaces nothing but an empty folder, so a folder that appears meanwhile
+ * keeps its files.
  */
 async function createMarkedFolder(dir: string, setId: string): Promise<void> {
-  const staging = path.join(path.dirname(dir), `.${path.basename(dir)}.open-data-new`);
-  await fs.promises.rm(staging, { recursive: true, force: true });
-  await fs.promises.mkdir(staging, { recursive: true });
-  await fs.promises.writeFile(path.join(staging, OWNER), `${setId}\n`);
-  if (fs.existsSync(dir)) {
-    await fs.promises.rm(staging, { recursive: true, force: true });
-    throw new Error(`${path.basename(dir)} appeared while its surfaces were being prepared`);
+  const parent = path.dirname(dir);
+  const prefix = `.${path.basename(dir)}.open-data-`;
+  await fs.promises.mkdir(parent, { recursive: true });
+  for (const name of await fs.promises.readdir(parent)) {
+    const left = path.join(parent, name);
+    if (name.startsWith(prefix) && surfaceFolderOwner(left) === setId) {
+      await fs.promises.rm(left, { recursive: true, force: true });
+    }
   }
-  await fs.promises.rename(staging, dir);
+  const staging = await fs.promises.mkdtemp(path.join(parent, prefix));
+  try {
+    await fs.promises.writeFile(path.join(staging, OWNER), `${setId}\n`);
+    if (fs.existsSync(dir)) {
+      throw new Error(`${path.basename(dir)} appeared while its surfaces were being prepared`);
+    }
+    await fs.promises.rename(staging, dir);
+  } catch (error) {
+    await fs.promises.rm(staging, { recursive: true, force: true });
+    throw error;
+  }
 }
 
 /** Puts `file` at `target` whole: a hard link where the file system allows one, else a copy. */
