@@ -6680,16 +6680,22 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   const openDataChartsChanged = async (change: {
     written?: string;
     removed?: string;
+    surfaces?: true;
   }): Promise<void> => {
-    if (change.written !== undefined) {
+    // A set's depth surfaces are an exchange set folder, served as the chart `<folder>-s102`.
+    const chartIdOf = (relative: string): string =>
+      change.surfaces
+        ? `${path.basename(relative)}-s102`
+        : chartIdFromFilename(path.basename(relative));
+    if (change.written !== undefined && !change.surfaces) {
       setChartEnabled(change.written, true);
     }
     await refreshChartProviders();
     if (change.removed !== undefined) {
-      emitChartDelta(chartIdFromFilename(path.basename(change.removed)), null);
+      emitChartDelta(chartIdOf(change.removed), null);
     }
     if (change.written !== undefined) {
-      const chartId = chartIdFromFilename(path.basename(change.written));
+      const chartId = chartIdOf(change.written);
       if (chartProviders[chartId]) {
         emitChartDelta(chartId, sanitizeProvider(chartProviders[chartId], 2));
       }

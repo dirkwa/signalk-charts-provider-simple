@@ -1,0 +1,122 @@
+/**
+ * A set's S-102 depth surfaces as an S-100 exchange set: one HDF5 file per
+ * unit and the CATALOG.XML that lists them, in a folder beside the set's
+ * chart. The chart loader serves it like any exchange set, as the chart
+ * `<folder>-s102` (docs/hdf5-charts.md).
+ */
+
+import fs from 'fs';
+import path from 'path';
+import { parseUnitId, unitBounds } from './tiles.js';
+
+const CATALOG = 'CATALOG.XML';
+/** S-102 datasets are named 102, a four-character producer code, then free text. */
+const FILE_PREFIX = '102ODCX';
+const FILE_NAME = /^102ODCX(Z9-\d{1,3}-\d{1,3})\.h5$/;
+
+export function surfaceFileName(unitId: string): string {
+  return `${FILE_PREFIX}${unitId.toUpperCase()}.h5`;
+}
+
+export interface SurfaceSource {
+  id: string;
+  /** The downloaded surface. */
+  file: string;
+}
+
+export interface SurfaceEntry {
+  id: string;
+  /** When the unit was built (ISO 8601), if the index says. */
+  built?: string;
+}
+
+const decimal = (value: number): string => `<gco:Decimal>${String(value)}</gco:Decimal>`;
+
+function datasetXml(entry: SurfaceEntry): string | null {
+  const tile = parseUnitId(entry.id);
+  if (!tile) {
+    return null;
+  }
+  const [west, south, east, north] = unitBounds(tile);
+  const issueDate = /^\d{4}-\d{2}-\d{2}/.exec(entry.built ?? '')?.[0];
+  return `  <S100XC:datasetDiscoveryMetadata>
+    <S100XC:S100_DatasetDiscoveryMetadata>
+      <S100XC:fileName>file:/${surfaceFileName(entry.id)}</S100XC:fileName>
+      <S100XC:purpose>newDataset</S100XC:purpose>
+      <S100XC:notForNavigation>true</S100XC:notForNavigation>
+      <S100XC:editionNumber>1</S100XC:editionNumber>
+      <S100XC:updateNumber>0</S100XC:updateNumber>
+${issueDate ? `      <S100XC:issueDate>${issueDate}</S100XC:issueDate>\n` : ''}      <S100XC:boundingBox>
+        <gex:westBoundLongitude>${decimal(west)}</gex:westBoundLongitude>
+        <gex:eastBoundLongitude>${decimal(east)}</gex:eastBoundLongitude>
+        <gex:southBoundLatitude>${decimal(south)}</gex:southBoundLatitude>
+        <gex:northBoundLatitude>${decimal(north)}</gex:northBoundLatitude>
+      </S100XC:boundingBox>
+      <S100XC:productSpecification><S100XC:productIdentifier>S-102</S100XC:productIdentifier></S100XC:productSpecification>
+    </S100XC:S100_DatasetDiscoveryMetadata>
+  </S100XC:datasetDiscoveryMetadata>`;
+}
+
+export function surfaceCatalog(entries: readonly SurfaceEntry[]): string {
+  const datasets = [...entries]
+    .sort((a, b) => a.id.localeCompare(b.id))
+    .map(datasetXml)
+    .filter((x) => x !== null);
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<S100XC:S100_ExchangeCatalogue xmlns:S100XC="http://www.iho.int/s100/xc/5.2" xmlns:gco="http://standards.iso.org/iso/19115/-3/gco/1.0" xmlns:gex="http://standards.iso.org/iso/19115/-3/gex/1.0">
+${datasets.join('\n')}
+</S100XC:S100_ExchangeCatalogue>
+`;
+}
+
+/** Puts `file` at `target` whole: a hard link where the file system allows one, else a copy. */
+function placeWhole(file: string, target: string): void {
+  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.tmp`);
+  fs.rmSync(tmp, { force: true });
+  try {
+    fs.linkSync(file, tmp);
+  } catch {
+    fs.copyFileSync(file, tmp);
+  }
+  fs.renameSync(tmp, target);
+}
+
+/**
+ * Brings the exchange set in `dir` to `entries`: the new and changed
+ * surfaces go in first, then the catalog, then the files it no longer
+ * lists, so the loader never sees a catalog naming a missing file. With no
+ * entries the set's own files go and the folder too, if nothing else is in it.
+ */
+export function writeSurfaces(
+  dir: string,
+  add: readonly SurfaceSource[],
+  entries: readonly SurfaceEntry[]
+): void {
+  fs.mkdirSync(dir, { recursive: true });
+  for (const s of add) {
+    placeWhole(s.file, path.join(dir, surfaceFileName(s.id)));
+  }
+  const keep = new Set(entries.map((e) => surfaceFileName(e.id)));
+  if (entries.length > 0) {
+    const tmp = path.join(dir, `.${CATALOG}.tmp`);
+    fs.writeFileSync(tmp, surfaceCatalog(entries));
+    fs.renameSync(tmp, path.join(dir, CATALOG));
+  } else {
+    fs.rmSync(path.join(dir, CATALOG), { force: true });
+  }
+  for (const name of fs.readdirSync(dir)) {
+    if (FILE_NAME.test(name) && !keep.has(name)) {
+      fs.rmSync(path.join(dir, name), { force: true });
+    }
+  }
+  if (entries.length === 0 && fs.readdirSync(dir).length === 0) {
+    fs.rmdirSync(dir);
+  }
+}
+
+/** Removes the exchange set's own files from `dir`, and the folder if nothing else is in it. */
+export function removeSurfaces(dir: string): void {
+  if (fs.existsSync(dir)) {
+    writeSurfaces(dir, [], []);
+  }
+}

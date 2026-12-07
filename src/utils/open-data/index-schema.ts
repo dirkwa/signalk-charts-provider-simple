@@ -62,6 +62,14 @@ const HillshadeSchema = Type.Object({
   maxzoom: Zoom
 });
 
+// A unit's depths as an S-102 bathymetric surface (HDF5) over the same z9 tile.
+const S102Schema = Type.Object({
+  url: HttpUrl,
+  sha256: Sha256,
+  size: Type.Integer({ minimum: 1 }),
+  verticalDatum: Type.Optional(Type.Integer())
+});
+
 const UnitSchema = Type.Object({
   id: Type.String(),
   region: SafeToken,
@@ -84,13 +92,15 @@ const UnitSchema = Type.Object({
   ),
   surveys: Type.Optional(Type.Number()),
   changes: Type.Optional(Type.String()),
-  hillshade: Type.Optional(HillshadeSchema)
+  hillshade: Type.Optional(HillshadeSchema),
+  s102: Type.Optional(S102Schema)
 });
 
 export type OpenDataOverview = Static<typeof OverviewSchema>;
 export type OpenDataRegion = Static<typeof RegionSchema>;
 export type OpenDataUnit = Static<typeof UnitSchema>;
 export type OpenDataHillshade = Static<typeof HillshadeSchema>;
+export type OpenDataS102 = Static<typeof S102Schema>;
 
 export interface OpenDataIndex {
   generated: string | null;
@@ -110,17 +120,21 @@ function optionalString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
-/** The unit without a shading this version cannot read: the unit's chart still is. */
-function withoutUnreadableHillshade(item: unknown): unknown {
-  if (item === null || typeof item !== 'object' || !('hillshade' in item)) {
+/** The unit without a shading or S-102 surface this version cannot read: the unit's chart still is. */
+function withoutUnreadableExtras(item: unknown): unknown {
+  if (item === null || typeof item !== 'object') {
     return item;
   }
-  const { hillshade, ...unit } = item as Record<string, unknown>;
-  return Value.Check(HillshadeSchema, hillshade) &&
+  const { hillshade, s102, ...unit } = item as Record<string, unknown>;
+  return {
+    ...unit,
+    ...(Value.Check(HillshadeSchema, hillshade) &&
     hillshade.minzoom >= UNIT_ZOOM &&
     hillshade.minzoom <= hillshade.maxzoom
-    ? item
-    : unit;
+      ? { hillshade }
+      : {}),
+    ...(Value.Check(S102Schema, s102) ? { s102 } : {})
+  };
 }
 
 /** A unit whose id, tile and zoom range agree, so its rows can be told apart. */
@@ -173,7 +187,7 @@ export function interpretOpenDataIndex(raw: unknown): InterpretedOpenDataIndex {
   const units: OpenDataUnit[] = [];
   const unitIds = new Set<string>();
   for (const raw of obj.units as unknown[]) {
-    const item = withoutUnreadableHillshade(raw);
+    const item = withoutUnreadableExtras(raw);
     if (Value.Check(UnitSchema, item) && isUsableUnit(item) && !unitIds.has(item.id)) {
       unitIds.add(item.id);
       units.push(item);

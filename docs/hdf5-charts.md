@@ -25,6 +25,10 @@ In My Charts the set stays one entry: turning it off hides all its charts.
 A folder whose set holds HDF5 products only is no chart folder: charts
 beside its catalog are served and listed as well.
 
+An Open Data Charts set with depth surfaces writes such a set itself: a
+folder named like the set's chart, its units' S-102 surfaces in it
+(`102ODCX<unit>.h5`, marked not for navigation).
+
 ## Which datasets
 
 For each dataset name, the newest edition the catalog lists, and in it the
