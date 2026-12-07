@@ -1147,6 +1147,7 @@ describe('building a set from a local index', () => {
       Buffer.from(JSON.stringify({ schemaVersion: 1, ...indexOf(units) }))
     );
     const changes: { written?: string; removed?: string }[] = [];
+    const notified: { hook?: () => Promise<void> } = {};
     const log: string[] = [];
     const odc = new OpenDataCharts({
       dataDir,
@@ -1159,7 +1160,7 @@ describe('building a set from a local index', () => {
       mayRunBackground: () => true,
       chartsChanged: (change) => {
         changes.push(change);
-        return Promise.resolve();
+        return notified.hook?.() ?? Promise.resolve();
       }
     });
     const finish = async (id: string): Promise<{ phase: string; message: string }> => {
@@ -1184,7 +1185,7 @@ describe('building a set from a local index', () => {
     );
     fs.mkdirSync(dataDir, { recursive: true });
     odc.sets.acknowledge();
-    return { odc, chartPath, changes, units, shade, surfaceBody, build, finish };
+    return { odc, chartPath, changes, units, shade, surfaceBody, build, finish, notified };
   };
 
   it('puts the depth surfaces in an exchange set beside the chart, renames it and takes it out', async () => {
@@ -1349,19 +1350,53 @@ describe('building a set from a local index', () => {
     const folder = path.join(dir, 'Reef');
     const file = path.join(dir, 'surface.h5');
     fs.writeFileSync(file, 'surface');
-    const controller = new AbortController();
-    controller.abort();
+    const cancelled = (): void => {
+      throw new Error('Cancelled');
+    };
     await assert.rejects(
       writeSurfaces(
         folder,
         'set-1',
         [{ id: 'z9-493-288', file }],
         [{ id: 'z9-493-288', built: '2026-12-01' }],
-        controller.signal
+        cancelled
       )
     );
     assert.ok(!fs.existsSync(path.join(folder, 'CATALOG.XML')));
+    await writeSurfaces(folder, 'set-1', [], [{ id: 'z9-493-288', built: '2026-12-01' }]);
+    await assert.rejects(writeSurfaces(folder, 'set-1', [], [], cancelled));
+    assert.ok(fs.existsSync(path.join(folder, 'CATALOG.XML')));
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('refuses to cancel a build once it has recorded a result', async () => {
+    const { odc, units, build, finish, notified } = await shadingFixture('surface-commit', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    const refused: boolean[] = [];
+    notified.hook = () => {
+      refused.push(odc.cancel(set.id));
+      return Promise.resolve();
+    };
+    const progress = await finish(set.id);
+    notified.hook = undefined;
+    assert.strictEqual(progress.phase, 'completed', progress.message);
+    assert.ok(refused.length > 0);
+    assert.ok(refused.every((r) => !r));
+    await build(set.id);
+  });
+
+  it('takes out the surfaces a build cut short left once the set is emptied', async () => {
+    const { odc, chartPath, units, build } = await shadingFixture('surface-emptied', true);
+    const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };
+    odc.sets.save(set);
+    await build(set.id);
+    const built = odc.sets.get(set.id) as OpenDataSet;
+    const folder = path.join(chartPath, built.surfaceFolder ?? '');
+    // As if the build had stopped before it recorded the folder.
+    odc.sets.save({ ...built, surfaceFolder: null, surfaces: {}, unitIds: [] });
+    await build(set.id);
+    assert.ok(!fs.existsSync(folder));
   });
 
   it('finishes the surfaces a build cut short began', async () => {

@@ -64,6 +64,8 @@ interface Run {
   progress: RunProgress;
   controller: AbortController;
   finished: boolean;
+  /** Set once the run records its first result; from then on it runs to the end. */
+  committed: boolean;
 }
 
 export interface OpenDataDeps {
@@ -133,6 +135,12 @@ class UserError extends Error {
   ) {
     super(message);
   }
+}
+
+/** Stops a cancelled run before it records a result, and keeps it from being cancelled after. */
+function commit(run: Run): void {
+  run.controller.signal.throwIfAborted();
+  run.committed = true;
 }
 
 export class OpenDataCharts {
@@ -378,7 +386,8 @@ export class OpenDataCharts {
         bytesTotal: 0
       },
       controller: new AbortController(),
-      finished: false
+      finished: false,
+      committed: false
     };
     runs.set(set.id, run);
     void this.build(set.id, run)
@@ -410,7 +419,7 @@ export class OpenDataCharts {
 
   cancel(id: string): boolean {
     const run = runs.get(id);
-    if (!run || run.finished) {
+    if (!run || run.finished || run.committed) {
       return false;
     }
     run.controller.abort(new Error('Cancelled'));
@@ -432,7 +441,7 @@ export class OpenDataCharts {
       throw new Error('The set was deleted');
     }
     if (set.unitIds.length === 0) {
-      return this.removeChart(set);
+      return this.removeChart(set, run);
     }
     const relative = set.chartFile ?? this.chartTarget(set);
     const target = this.absolute(relative);
@@ -553,6 +562,7 @@ export class OpenDataCharts {
         await runAssembly(this.assemblyInput(set, index, plan, target));
       }
       // Recorded before the shading runs, so a failure there leaves the new chart known.
+      commit(run);
       this.saveBuilt(set, { ...afterPlan(set, plan), chartFile: relative });
       await this.deps.chartsChanged({ written: relative });
     }
@@ -560,6 +570,7 @@ export class OpenDataCharts {
       let shadingFile: string | null = shadingRelative;
       let shaded = afterShading(set, shading);
       if (Object.keys(shaded).length === 0) {
+        commit(run);
         fs.rmSync(shadingTarget, { force: true });
         shadingFile = null;
       } else {
@@ -575,13 +586,14 @@ export class OpenDataCharts {
           await runAssembly(this.shadingInput(set, index, shading, shadingTarget, shaded));
         }
       }
+      commit(run);
       this.saveBuilt(set, { shaded, shadingFile });
       await this.deps.chartsChanged(
         shadingFile !== null ? { written: shadingFile } : { removed: shadingRelative }
       );
     }
     if (surfacesHaveWork(surfaces.plan)) {
-      await this.writeSurfaces(set, index, surfaces.relative, surfaces.plan, run.controller.signal);
+      await this.writeSurfaces(set, index, surfaces.relative, surfaces.plan, run);
     }
     const missing = plan.missing.length > 0 ? `; not published: ${plan.missing.join(', ')}` : '';
     return `Chart ${path.basename(relative)} is ready${missing}`;
@@ -592,7 +604,7 @@ export class OpenDataCharts {
     index: OpenDataIndex,
     relative: string,
     plan: SurfacePlan,
-    signal: AbortSignal
+    run: Run
   ): Promise<void> {
     const dir = this.absolute(relative);
     const current = this.sets.get(set.id) ?? set;
@@ -603,9 +615,10 @@ export class OpenDataCharts {
       set.id,
       plan.add.map((s) => ({ id: s.id, file: this.cache.file('s102', s.id, s.version) })),
       Object.keys(surfaces).map((id) => ({ id, built: built.get(id) })),
-      signal
+      () => {
+        commit(run);
+      }
     );
-    signal.throwIfAborted();
     const kept = Object.keys(surfaces).length > 0;
     this.saveBuilt(set, { surfaces, surfaceFolder: kept ? relative : null });
     await this.deps.chartsChanged({
@@ -624,16 +637,23 @@ export class OpenDataCharts {
     });
   }
 
-  private async removeChart(set: OpenDataSet): Promise<string> {
+  private async removeChart(set: OpenDataSet, run: Run): Promise<string> {
+    // A folder a build cut short before recording it is still this set's to take out.
+    const surfaceFolder =
+      set.surfaceFolder ??
+      (surfaceFolderOwner(this.absolute(this.surfaceTarget(set))) === set.id
+        ? this.surfaceTarget(set)
+        : null);
+    commit(run);
     for (const file of [set.chartFile, set.shadingFile]) {
       if (file !== null) {
         fs.rmSync(this.absolute(file), { force: true });
         await this.deps.chartsChanged({ removed: file });
       }
     }
-    if (set.surfaceFolder !== null) {
-      await removeSurfaces(this.absolute(set.surfaceFolder), set.id);
-      await this.deps.chartsChanged({ removed: set.surfaceFolder, surfaces: true });
+    if (surfaceFolder !== null) {
+      await removeSurfaces(this.absolute(surfaceFolder), set.id);
+      await this.deps.chartsChanged({ removed: surfaceFolder, surfaces: true });
     }
     this.sets.save({
       ...set,

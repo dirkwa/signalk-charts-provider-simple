@@ -136,13 +136,15 @@ async function placeWhole(file: string, target: string): Promise<void> {
  * lists, so the loader never sees a catalog naming a missing file. With no
  * entries the set's own files go and the folder too, if nothing else is in it.
  * Files are placed asynchronously: a copy across file systems takes a while.
+ * `commit` runs right before the catalog is published or taken out, in the
+ * same turn, so a build that it stops changes nothing the loader reads.
  */
 export async function writeSurfaces(
   dir: string,
   setId: string,
   add: readonly SurfaceSource[],
   entries: readonly SurfaceEntry[],
-  signal?: AbortSignal
+  commit: () => void = () => undefined
 ): Promise<void> {
   if (!fs.existsSync(dir)) {
     await createMarkedFolder(dir, setId);
@@ -159,11 +161,11 @@ export async function writeSurfaces(
   if (entries.length > 0) {
     const tmp = path.join(dir, `.${CATALOG}.tmp`);
     await fs.promises.writeFile(tmp, surfaceCatalog(entries));
-    // A cancelled build stops short of publishing: the catalog still names what it did.
-    signal?.throwIfAborted();
-    await fs.promises.rename(tmp, path.join(dir, CATALOG));
+    commit();
+    fs.renameSync(tmp, path.join(dir, CATALOG));
   } else {
-    await fs.promises.rm(path.join(dir, CATALOG), { force: true });
+    commit();
+    fs.rmSync(path.join(dir, CATALOG), { force: true });
   }
   for (const name of await fs.promises.readdir(dir)) {
     if ((FILE_NAME.test(name) && !keep.has(name)) || TEMPORARY.test(name)) {
