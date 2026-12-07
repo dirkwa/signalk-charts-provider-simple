@@ -1280,6 +1280,38 @@ describe('building a set from a local index', () => {
     );
   });
 
+  it('lets go of the shading a rename claimed when the surface folder is taken', async () => {
+    const { odc, units, build, finish } = await shadingFixture('surface-race-shading', true);
+    const unitIds = units.map((u) => u.id);
+    const moving = { ...odc.sets.create('Reef'), unitIds };
+    odc.sets.save(moving);
+    await build(moving.id);
+    const other = {
+      ...odc.sets.create('Atoll'),
+      unitIds,
+      terrain: false,
+      chartFile: path.join('Open Data Charts', 'Older.mbtiles')
+    };
+    odc.sets.save(other);
+    const building = finish(other.id);
+    // The build holds the surface folder once it is past the index.
+    while (
+      odc.decorate(odc.sets.get(other.id) as OpenDataSet).progress?.message ===
+      'Checking the index…'
+    ) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    await assert.rejects(odc.rename(odc.sets.get(moving.id) as OpenDataSet, 'Atoll'), {
+      message: /Another chart set is writing Atoll\. /
+    });
+    await building;
+    // A set that wants the shading the refused rename aimed at can still write it.
+    const third = { ...odc.sets.create('Atoll'), unitIds, depths: false };
+    odc.sets.save(third);
+    const progress = await finish(third.id);
+    assert.strictEqual(progress.phase, 'completed', progress.message);
+  });
+
   it('finishes the surfaces a build cut short began', async () => {
     const { odc, chartPath, units, build } = await shadingFixture('surface-resume', true);
     const set = { ...odc.sets.create('Reef'), unitIds: units.map((u) => u.id), terrain: false };

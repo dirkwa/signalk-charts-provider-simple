@@ -312,6 +312,26 @@ export class OpenDataCharts {
   }
 
   /** Reserves `target` for the set until `release` is called. */
+  /** Claims every target or none: a refused one releases those claimed before it. */
+  private claimAll(targets: readonly string[], setId: string): () => void {
+    const releases: (() => void)[] = [];
+    try {
+      for (const target of targets) {
+        releases.push(this.claim(target, setId));
+      }
+    } catch (error) {
+      releases.forEach((release) => {
+        release();
+      });
+      throw error;
+    }
+    return () => {
+      releases.forEach((release) => {
+        release();
+      });
+    };
+  }
+
   private claim(target: string, setId: string): () => void {
     const owner = claimedTargets.get(target);
     if (owner !== undefined && owner !== setId) {
@@ -815,12 +835,14 @@ export class OpenDataCharts {
     const index = this.index.index();
     const releaseChart = this.claim(to, set.id);
     try {
-      const releaseShading = shading ? this.claim(shading.to, set.id) : () => undefined;
-      // Claimed before the assembly: another set's build may target the same folder.
-      const releaseSurfaces =
-        surfaces && surfaces.to !== surfaces.from
-          ? this.claim(surfaces.to, set.id)
-          : () => undefined;
+      // The surface folder is claimed before the assembly: another set's build may target it.
+      const releaseMoves = this.claimAll(
+        [
+          ...(shading ? [shading.to] : []),
+          ...(surfaces && surfaces.to !== surfaces.from ? [surfaces.to] : [])
+        ],
+        set.id
+      );
       try {
         await runAssembly({
           kind: 'chart',
@@ -870,8 +892,7 @@ export class OpenDataCharts {
           }
         }
       } finally {
-        releaseSurfaces();
-        releaseShading();
+        releaseMoves();
       }
     } finally {
       releaseChart();
