@@ -96,12 +96,16 @@ export class S100Catalogue {
    * packed by an earlier release is served until its replacement is in place.
    */
   ensure(): Promise<void> {
+    // A marker write shares the build's slot, so overlapping asks never start
+    // a download while one is being recorded. They wait for it rather than
+    // read the marker, which can be on disk before its write has finished.
+    if (this.building) {
+      return this.building;
+    }
     if (this.current()) {
       return Promise.resolve();
     }
-    // A marker write shares the build's slot, so overlapping asks never start
-    // a download while one is being recorded.
-    this.building ??= (this.unrecorded() ? this.writeMarker() : this.build()).finally(() => {
+    this.building = (this.unrecorded() ? this.writeMarker() : this.build()).finally(() => {
       this.building = null;
     });
     return this.building;
