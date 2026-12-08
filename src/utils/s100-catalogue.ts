@@ -69,14 +69,16 @@ export class S100Catalogue {
 
   /** Whether the catalogue there was packed by the library this plugin runs. */
   current(): boolean {
-    if (this.markerPending) {
-      return this.ready();
-    }
     try {
       return fs.readFileSync(this.packedByFile, 'utf8') === LIBRARY_VERSION && this.ready();
     } catch {
       return false;
     }
+  }
+
+  /** Whether this run packed the catalogue there but could not record it yet; `ensure()` records it, without a download. */
+  unrecorded(): boolean {
+    return this.markerPending && this.ready();
   }
 
   /** Why the last download failed, until one succeeds. */
@@ -94,7 +96,10 @@ export class S100Catalogue {
    */
   ensure(): Promise<void> {
     if (this.current()) {
-      return this.markerPending ? this.writeMarker() : Promise.resolve();
+      return Promise.resolve();
+    }
+    if (this.unrecorded()) {
+      return this.writeMarker();
     }
     this.building ??= this.build().finally(() => {
       this.building = null;

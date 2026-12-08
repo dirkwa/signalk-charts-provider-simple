@@ -105,13 +105,17 @@ describe('S-101 portrayal catalogue', () => {
 
     await catalogue.ensure();
     assert.strictEqual(catalogue.error(), null);
-    assert.strictEqual(catalogue.current(), true);
+    assert.strictEqual(catalogue.ready(), true, 'served');
+    assert.strictEqual(catalogue.current(), false, 'not recorded');
+    assert.strictEqual(catalogue.unrecorded(), true);
     await catalogue.ensure();
     assert.strictEqual(asked.length, 4, 'not downloaded again');
 
     fs.rmSync(packedBy, { recursive: true });
     await catalogue.ensure();
     assert.ok(fs.readFileSync(packedBy, 'utf8').length > 0, 'recorded once it can be');
+    assert.strictEqual(catalogue.current(), true);
+    assert.strictEqual(catalogue.unrecorded(), false);
     assert.strictEqual(asked.length, 4);
   });
 

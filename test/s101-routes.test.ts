@@ -128,7 +128,10 @@ describe('S-101 chart routes', () => {
   const pluginHandlers = new Map<string, RouteHandler>();
   /** The charts announced in deltas, in order: their id and whether they were withdrawn. */
   const announced: [string, boolean][] = [];
-  let fetches: { callCount: () => number };
+  let fetches: {
+    callCount: () => number;
+    mockImplementation: (fn: (input: Parameters<typeof fetch>[0]) => Promise<Response>) => void;
+  };
   let publishInternetState: (state: string) => void = () => {};
 
   before(async () => {
@@ -401,6 +404,38 @@ describe('S-101 chart routes', () => {
     const unknown = await call(route, { identifier: 'nope' });
     assert.strictEqual(unknown.status, 404);
   });
+  it('records a packed catalogue it could not record at first, without downloading it again', async () => {
+    const route = v1Handlers.get('get /resources/charts/:identifier/catalogue');
+    const dir = path.join(pluginDataDir, 's101-catalogue');
+    fs.rmSync(dir, { recursive: true, force: true });
+    const packedBy = path.join(dir, 'packed-by');
+    fs.mkdirSync(packedBy, { recursive: true });
+    fetches.mockImplementation((input) =>
+      Promise.resolve(
+        new Response(
+          (input instanceof Request ? input.url : String(input)).endsWith('portrayal_catalogue.xml')
+            ? '<portrayalCatalogue><rules><ruleFile><fileName>main.lua</fileName><fileType>Rule</fileType></ruleFile></rules></portrayalCatalogue>'
+            : 'return 1'
+        )
+      )
+    );
+    publishInternetState('online');
+    await call(route, { identifier: 'quebec' });
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const downloads = fetches.callCount();
+    assert.strictEqual(
+      (await call(route, { identifier: 'quebec' })).file,
+      path.join(dir, 'catalogue.json')
+    );
+
+    fs.rmSync(packedBy, { recursive: true });
+    await call(route, { identifier: 'quebec' });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.ok(fs.statSync(packedBy).isFile(), 'recorded through the route');
+    assert.strictEqual(fetches.callCount(), downloads, 'not downloaded again');
+    fetches.mockImplementation(() => Promise.reject(new TypeError('offline')));
+  });
+
   it("announces the set's S-102 chart with the set when My Charts turns it off and on", async () => {
     const toggle = pluginHandlers.get('post /charts/:chartPath/toggle');
     for (const enabled of [false, true]) {
