@@ -90,6 +90,31 @@ describe('S-101 portrayal catalogue', () => {
     assert.notStrictEqual(fs.readFileSync(packedBy, 'utf8'), '0.1.0');
   });
 
+  it('does not download again when it cannot record who packed it, and records it later', async () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
+    const asked: string[] = [];
+    const catalogue = new S100Catalogue({
+      product: 'S-101',
+      dataDir,
+      userAgent: 'test',
+      source: SOURCE,
+      fetchText: fetchFrom(FILES, asked)
+    });
+    const packedBy = path.join(dataDir, 's101-catalogue', 'packed-by');
+    fs.mkdirSync(packedBy, { recursive: true });
+
+    await catalogue.ensure();
+    assert.strictEqual(catalogue.error(), null);
+    assert.strictEqual(catalogue.current(), true);
+    await catalogue.ensure();
+    assert.strictEqual(asked.length, 4, 'not downloaded again');
+
+    fs.rmSync(packedBy, { recursive: true });
+    await catalogue.ensure();
+    assert.ok(fs.readFileSync(packedBy, 'utf8').length > 0, 'recorded once it can be');
+    assert.strictEqual(asked.length, 4);
+  });
+
   it('packs again a catalogue that does not say who packed it', () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
     const catalogue = new S100Catalogue({

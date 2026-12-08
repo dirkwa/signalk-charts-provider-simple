@@ -51,6 +51,8 @@ export class S100Catalogue {
   readonly file: string;
   private building: Promise<void> | null = null;
   private lastError: string | null = null;
+  // Packed in this run but not yet recorded on disk.
+  private markerPending = false;
 
   constructor(private readonly options: S100CatalogueOptions) {
     this.file = path.join(
@@ -67,6 +69,9 @@ export class S100Catalogue {
 
   /** Whether the catalogue there was packed by the library this plugin runs. */
   current(): boolean {
+    if (this.markerPending) {
+      return this.ready();
+    }
     try {
       return fs.readFileSync(this.packedByFile, 'utf8') === LIBRARY_VERSION && this.ready();
     } catch {
@@ -89,7 +94,7 @@ export class S100Catalogue {
    */
   ensure(): Promise<void> {
     if (this.current()) {
-      return Promise.resolve();
+      return this.markerPending ? this.writeMarker() : Promise.resolve();
     }
     this.building ??= this.build().finally(() => {
       this.building = null;
@@ -114,7 +119,7 @@ export class S100Catalogue {
       const part = `${this.file}.part`;
       await fsp.writeFile(part, JSON.stringify(catalogue));
       await fsp.rename(part, this.file);
-      await fsp.writeFile(this.packedByFile, LIBRARY_VERSION);
+      await this.writeMarker();
       this.lastError = null;
       this.options.log?.(
         `${product} portrayal catalogue ready: ${String(Object.keys(catalogue.rules).length)} rules, ${String(Object.keys(catalogue.symbols).length)} symbols`
@@ -123,6 +128,22 @@ export class S100Catalogue {
       this.lastError = err instanceof Error ? err.message : String(err);
       this.options.log?.(`${product} portrayal catalogue download failed: ${this.lastError}`);
       throw err;
+    }
+  }
+
+  // A catalogue in place is served whether or not its marker could be
+  // written; without the marker, it would be downloaded again on every ask.
+  private async writeMarker(): Promise<void> {
+    try {
+      await fsp.writeFile(this.packedByFile, LIBRARY_VERSION);
+      this.markerPending = false;
+    } catch (err) {
+      if (!this.markerPending) {
+        this.options.log?.(
+          `${this.options.product} portrayal catalogue: cannot record which library packed it: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+      this.markerPending = true;
     }
   }
 
