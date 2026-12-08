@@ -33,9 +33,9 @@ interface Answer {
 }
 
 /** Call a route and wait for its answer: a status, JSON, or a file sent. */
-async function until(condition: () => boolean, timeoutMs = 5000): Promise<void> {
+async function until(condition: () => boolean | Promise<boolean>, timeoutMs = 5000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (!condition()) {
+  while (!(await condition())) {
     if (Date.now() > deadline) {
       throw new Error('timed out waiting for background work');
     }
@@ -429,10 +429,20 @@ describe('S-101 chart routes', () => {
         )
       )
     );
+    // The build logs that the catalogue is ready once its marker attempt is over.
+    const logged = mock.method(console, 'log', () => undefined);
+    const built = () =>
+      logged.mock.calls.some((c) =>
+        String(c.arguments[0]).includes('S-101 portrayal catalogue ready')
+      );
     publishInternetState('online');
     await call(route, { identifier: 'quebec' });
-    // Every fetch is done once the packed catalogue is renamed into place.
-    await until(() => fs.existsSync(path.join(dir, 'catalogue.json')));
+    try {
+      await until(built);
+    } finally {
+      logged.mock.restore();
+    }
+    assert.ok(fs.statSync(packedBy).isDirectory(), 'the first marker attempt failed');
     const downloads = fetches.callCount();
     assert.strictEqual(
       (await call(route, { identifier: 'quebec' })).file,
@@ -440,8 +450,11 @@ describe('S-101 chart routes', () => {
     );
 
     fs.rmSync(packedBy, { recursive: true });
-    await call(route, { identifier: 'quebec' });
-    await until(() => fs.existsSync(packedBy) && fs.statSync(packedBy).size > 0);
+    // Asked again as a plotter would: the ask just before may still be recording.
+    await until(async () => {
+      await call(route, { identifier: 'quebec' });
+      return fs.existsSync(packedBy) && fs.statSync(packedBy).size > 0;
+    });
     assert.ok(fs.statSync(packedBy).isFile(), 'recorded through the route');
     assert.strictEqual(fetches.callCount(), downloads, 'not downloaded again');
     fetches.mockImplementation(() => Promise.reject(new TypeError('offline')));
