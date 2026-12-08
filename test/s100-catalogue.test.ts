@@ -67,6 +67,44 @@ describe('S-101 portrayal catalogue', () => {
     assert.strictEqual(asked.length, 4, 'not again once it is there');
   });
 
+  it('packs again a catalogue an earlier library release packed, serving it meanwhile', async () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
+    const asked: string[] = [];
+    const catalogue = new S100Catalogue({
+      product: 'S-101',
+      dataDir,
+      userAgent: 'test',
+      source: SOURCE,
+      fetchText: fetchFrom(FILES, asked)
+    });
+    await catalogue.ensure();
+    assert.strictEqual(catalogue.current(), true);
+    const packedBy = path.join(path.dirname(catalogue.file), 'packed-by');
+    fs.writeFileSync(packedBy, '0.1.0');
+    assert.strictEqual(catalogue.ready(), true, 'still served');
+    assert.strictEqual(catalogue.current(), false);
+
+    await catalogue.ensure();
+    assert.strictEqual(asked.length, 8, 'downloaded again');
+    assert.strictEqual(catalogue.current(), true);
+    assert.notStrictEqual(fs.readFileSync(packedBy, 'utf8'), '0.1.0');
+  });
+
+  it('packs again a catalogue that does not say who packed it', () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
+    const catalogue = new S100Catalogue({
+      product: 'S-101',
+      dataDir,
+      userAgent: 'test',
+      source: SOURCE,
+      fetchText: fetchFrom(FILES, [])
+    });
+    fs.mkdirSync(path.dirname(catalogue.file), { recursive: true });
+    fs.writeFileSync(catalogue.file, '{}');
+    assert.strictEqual(catalogue.ready(), true);
+    assert.strictEqual(catalogue.current(), false);
+  });
+
   it("fetches another product's catalogue from its own folders", async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's100-catalogue-'));
     const asked: string[] = [];

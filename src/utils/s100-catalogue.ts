@@ -18,6 +18,10 @@ export const S100_CATALOGUE_SOURCE =
 export type CatalogueProduct = 'S-101' | 'S-102' | 'S-104' | 'S-111';
 
 const CATALOGUE_FILE = 'catalogue.json';
+// Which library release packed the catalogue: a new one may pack more (the
+// feature catalogue's names, say) or a new host.lua, so it packs again.
+const PACKED_BY_FILE = 'packed-by';
+const LIBRARY_VERSION = (require('@dirkwa/s-100/package.json') as { version: string }).version;
 const FETCH_TIMEOUT_MS = 60_000;
 
 /** `S-102` to `S102`, as OpenS100 and the cache folders name a product. */
@@ -56,8 +60,18 @@ export class S100Catalogue {
     );
   }
 
+  /** Whether a catalogue is there to serve, packed by this or an earlier library release. */
   ready(): boolean {
     return fs.existsSync(this.file);
+  }
+
+  /** Whether the catalogue there was packed by the library this plugin runs. */
+  current(): boolean {
+    try {
+      return fs.readFileSync(this.packedByFile, 'utf8') === LIBRARY_VERSION && this.ready();
+    } catch {
+      return false;
+    }
   }
 
   /** Why the last download failed, until one succeeds. */
@@ -69,9 +83,12 @@ export class S100Catalogue {
     return this.building !== null;
   }
 
-  /** Downloads and packs the catalogue unless it is there or on its way. */
+  /**
+   * Downloads and packs the catalogue unless it is current or on its way. One
+   * packed by an earlier release is served until its replacement is in place.
+   */
   ensure(): Promise<void> {
-    if (this.ready()) {
+    if (this.current()) {
       return Promise.resolve();
     }
     this.building ??= this.build().finally(() => {
@@ -97,6 +114,7 @@ export class S100Catalogue {
       const part = `${this.file}.part`;
       await fsp.writeFile(part, JSON.stringify(catalogue));
       await fsp.rename(part, this.file);
+      await fsp.writeFile(this.packedByFile, LIBRARY_VERSION);
       this.lastError = null;
       this.options.log?.(
         `${product} portrayal catalogue ready: ${String(Object.keys(catalogue.rules).length)} rules, ${String(Object.keys(catalogue.symbols).length)} symbols`
@@ -106,6 +124,10 @@ export class S100Catalogue {
       this.options.log?.(`${product} portrayal catalogue download failed: ${this.lastError}`);
       throw err;
     }
+  }
+
+  private get packedByFile(): string {
+    return path.join(path.dirname(this.file), PACKED_BY_FILE);
   }
 
   private async fetchText(url: string): Promise<string> {

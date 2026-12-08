@@ -512,7 +512,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     const catalogue = getCatalogue(product);
     if (
       !gate ||
-      catalogue.ready() ||
+      catalogue.current() ||
       catalogue.downloading() ||
       catalogueQueuedOn.get(product) === gate
     ) {
@@ -932,8 +932,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           return;
         }
         const catalogue = getCatalogue(product);
-        if (!catalogue.ready()) {
+        if (!catalogue.current()) {
           requestCatalogue(product);
+        }
+        if (!catalogue.ready()) {
           res
             .status(503)
             .set('Retry-After', String(CATALOGUE_RETRY_S))
