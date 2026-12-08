@@ -119,6 +119,31 @@ describe('S-101 portrayal catalogue', () => {
     assert.strictEqual(asked.length, 4);
   });
 
+  it('records an unrecorded catalogue once when several ask at the same time', async () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
+    const asked: string[] = [];
+    const catalogue = new S100Catalogue({
+      product: 'S-101',
+      dataDir,
+      userAgent: 'test',
+      source: SOURCE,
+      fetchText: fetchFrom(FILES, asked)
+    });
+    const packedBy = path.join(dataDir, 's101-catalogue', 'packed-by');
+    fs.mkdirSync(packedBy, { recursive: true });
+    await catalogue.ensure();
+    fs.rmSync(packedBy, { recursive: true });
+
+    const asks = [catalogue.ensure(), catalogue.ensure(), catalogue.ensure()];
+    assert.strictEqual(catalogue.downloading(), true, 'recording counts as under way');
+    assert.strictEqual(asks[1], asks[0]);
+    assert.strictEqual(asks[2], asks[0]);
+    await Promise.all(asks);
+    assert.strictEqual(catalogue.current(), true);
+    assert.strictEqual(catalogue.downloading(), false);
+    assert.strictEqual(asked.length, 4, 'not downloaded again');
+  });
+
   it('packs again a catalogue that does not say who packed it', () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
     const catalogue = new S100Catalogue({

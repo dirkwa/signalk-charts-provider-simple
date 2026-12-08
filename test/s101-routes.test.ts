@@ -33,6 +33,16 @@ interface Answer {
 }
 
 /** Call a route and wait for its answer: a status, JSON, or a file sent. */
+async function until(condition: () => boolean, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!condition()) {
+    if (Date.now() > deadline) {
+      throw new Error('timed out waiting for background work');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 async function call(
   handler: RouteHandler | undefined,
   params: Record<string, string>,
@@ -421,7 +431,8 @@ describe('S-101 chart routes', () => {
     );
     publishInternetState('online');
     await call(route, { identifier: 'quebec' });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Every fetch is done once the packed catalogue is renamed into place.
+    await until(() => fs.existsSync(path.join(dir, 'catalogue.json')));
     const downloads = fetches.callCount();
     assert.strictEqual(
       (await call(route, { identifier: 'quebec' })).file,
@@ -430,7 +441,7 @@ describe('S-101 chart routes', () => {
 
     fs.rmSync(packedBy, { recursive: true });
     await call(route, { identifier: 'quebec' });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await until(() => fs.existsSync(packedBy) && fs.statSync(packedBy).size > 0);
     assert.ok(fs.statSync(packedBy).isFile(), 'recorded through the route');
     assert.strictEqual(fetches.callCount(), downloads, 'not downloaded again');
     fetches.mockImplementation(() => Promise.reject(new TypeError('offline')));

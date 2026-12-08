@@ -86,6 +86,7 @@ export class S100Catalogue {
     return this.lastError;
   }
 
+  /** Whether a download, or recording one, is under way. */
   downloading(): boolean {
     return this.building !== null;
   }
@@ -98,10 +99,9 @@ export class S100Catalogue {
     if (this.current()) {
       return Promise.resolve();
     }
-    if (this.unrecorded()) {
-      return this.writeMarker();
-    }
-    this.building ??= this.build().finally(() => {
+    // A marker write shares the build's slot, so overlapping asks never start
+    // a download while one is being recorded.
+    this.building ??= (this.unrecorded() ? this.writeMarker() : this.build()).finally(() => {
       this.building = null;
     });
     return this.building;
