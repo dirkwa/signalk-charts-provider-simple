@@ -33,6 +33,16 @@ interface Answer {
 }
 
 /** Call a route and wait for its answer: a status, JSON, or a file sent. */
+async function until(condition: () => boolean | Promise<boolean>, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await condition())) {
+    if (Date.now() > deadline) {
+      throw new Error('timed out waiting for background work');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 async function call(
   handler: RouteHandler | undefined,
   params: Record<string, string>,
@@ -128,7 +138,10 @@ describe('S-101 chart routes', () => {
   const pluginHandlers = new Map<string, RouteHandler>();
   /** The charts announced in deltas, in order: their id and whether they were withdrawn. */
   const announced: [string, boolean][] = [];
-  let fetches: { callCount: () => number };
+  let fetches: {
+    callCount: () => number;
+    mockImplementation: (fn: (input: Parameters<typeof fetch>[0]) => Promise<Response>) => void;
+  };
   let publishInternetState: (state: string) => void = () => {};
 
   before(async () => {
@@ -401,6 +414,52 @@ describe('S-101 chart routes', () => {
     const unknown = await call(route, { identifier: 'nope' });
     assert.strictEqual(unknown.status, 404);
   });
+  it('records a packed catalogue it could not record at first, without downloading it again', async () => {
+    const route = v1Handlers.get('get /resources/charts/:identifier/catalogue');
+    const dir = path.join(pluginDataDir, 's101-catalogue');
+    fs.rmSync(dir, { recursive: true, force: true });
+    const packedBy = path.join(dir, 'packed-by');
+    fs.mkdirSync(packedBy, { recursive: true });
+    fetches.mockImplementation((input) =>
+      Promise.resolve(
+        new Response(
+          (input instanceof Request ? input.url : String(input)).endsWith('portrayal_catalogue.xml')
+            ? '<portrayalCatalogue><rules><ruleFile><fileName>main.lua</fileName><fileType>Rule</fileType></ruleFile></rules></portrayalCatalogue>'
+            : 'return 1'
+        )
+      )
+    );
+    // The build logs that the catalogue is ready once its marker attempt is over.
+    const logged = mock.method(console, 'log', () => undefined);
+    const built = () =>
+      logged.mock.calls.some((c) =>
+        String(c.arguments[0]).includes('S-101 portrayal catalogue ready')
+      );
+    publishInternetState('online');
+    await call(route, { identifier: 'quebec' });
+    try {
+      await until(built);
+    } finally {
+      logged.mock.restore();
+    }
+    assert.ok(fs.statSync(packedBy).isDirectory(), 'the first marker attempt failed');
+    const downloads = fetches.callCount();
+    assert.strictEqual(
+      (await call(route, { identifier: 'quebec' })).file,
+      path.join(dir, 'catalogue.json')
+    );
+
+    fs.rmSync(packedBy, { recursive: true });
+    // Asked again as a plotter would: the ask just before may still be recording.
+    await until(async () => {
+      await call(route, { identifier: 'quebec' });
+      return fs.existsSync(packedBy) && fs.statSync(packedBy).size > 0;
+    });
+    assert.ok(fs.statSync(packedBy).isFile(), 'recorded through the route');
+    assert.strictEqual(fetches.callCount(), downloads, 'not downloaded again');
+    fetches.mockImplementation(() => Promise.reject(new TypeError('offline')));
+  });
+
   it("announces the set's S-102 chart with the set when My Charts turns it off and on", async () => {
     const toggle = pluginHandlers.get('post /charts/:chartPath/toggle');
     for (const enabled of [false, true]) {

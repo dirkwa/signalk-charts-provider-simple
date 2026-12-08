@@ -67,6 +67,98 @@ describe('S-101 portrayal catalogue', () => {
     assert.strictEqual(asked.length, 4, 'not again once it is there');
   });
 
+  it('packs again a catalogue an earlier library release packed, serving it meanwhile', async () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
+    const asked: string[] = [];
+    const catalogue = new S100Catalogue({
+      product: 'S-101',
+      dataDir,
+      userAgent: 'test',
+      source: SOURCE,
+      fetchText: fetchFrom(FILES, asked)
+    });
+    await catalogue.ensure();
+    assert.strictEqual(catalogue.current(), true);
+    const packedBy = path.join(path.dirname(catalogue.file), 'packed-by');
+    fs.writeFileSync(packedBy, '0.1.0');
+    assert.strictEqual(catalogue.ready(), true, 'still served');
+    assert.strictEqual(catalogue.current(), false);
+
+    await catalogue.ensure();
+    assert.strictEqual(asked.length, 8, 'downloaded again');
+    assert.strictEqual(catalogue.current(), true);
+    assert.notStrictEqual(fs.readFileSync(packedBy, 'utf8'), '0.1.0');
+  });
+
+  it('does not download again when it cannot record who packed it, and records it later', async () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
+    const asked: string[] = [];
+    const catalogue = new S100Catalogue({
+      product: 'S-101',
+      dataDir,
+      userAgent: 'test',
+      source: SOURCE,
+      fetchText: fetchFrom(FILES, asked)
+    });
+    const packedBy = path.join(dataDir, 's101-catalogue', 'packed-by');
+    fs.mkdirSync(packedBy, { recursive: true });
+
+    await catalogue.ensure();
+    assert.strictEqual(catalogue.error(), null);
+    assert.strictEqual(catalogue.ready(), true, 'served');
+    assert.strictEqual(catalogue.current(), false, 'not recorded');
+    assert.strictEqual(catalogue.unrecorded(), true);
+    await catalogue.ensure();
+    assert.strictEqual(asked.length, 4, 'not downloaded again');
+
+    fs.rmSync(packedBy, { recursive: true });
+    await catalogue.ensure();
+    assert.ok(fs.readFileSync(packedBy, 'utf8').length > 0, 'recorded once it can be');
+    assert.strictEqual(catalogue.current(), true);
+    assert.strictEqual(catalogue.unrecorded(), false);
+    assert.strictEqual(asked.length, 4);
+  });
+
+  it('records an unrecorded catalogue once when several ask at the same time', async () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
+    const asked: string[] = [];
+    const catalogue = new S100Catalogue({
+      product: 'S-101',
+      dataDir,
+      userAgent: 'test',
+      source: SOURCE,
+      fetchText: fetchFrom(FILES, asked)
+    });
+    const packedBy = path.join(dataDir, 's101-catalogue', 'packed-by');
+    fs.mkdirSync(packedBy, { recursive: true });
+    await catalogue.ensure();
+    fs.rmSync(packedBy, { recursive: true });
+
+    const asks = [catalogue.ensure(), catalogue.ensure(), catalogue.ensure()];
+    assert.strictEqual(catalogue.downloading(), true, 'recording counts as under way');
+    assert.strictEqual(asks[1], asks[0]);
+    assert.strictEqual(asks[2], asks[0]);
+    await Promise.all(asks);
+    assert.strictEqual(catalogue.current(), true);
+    assert.strictEqual(catalogue.downloading(), false);
+    assert.strictEqual(asked.length, 4, 'not downloaded again');
+  });
+
+  it('packs again a catalogue that does not say who packed it', () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
+    const catalogue = new S100Catalogue({
+      product: 'S-101',
+      dataDir,
+      userAgent: 'test',
+      source: SOURCE,
+      fetchText: fetchFrom(FILES, [])
+    });
+    fs.mkdirSync(path.dirname(catalogue.file), { recursive: true });
+    fs.writeFileSync(catalogue.file, '{}');
+    assert.strictEqual(catalogue.ready(), true);
+    assert.strictEqual(catalogue.current(), false);
+  });
+
   it("fetches another product's catalogue from its own folders", async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's100-catalogue-'));
     const asked: string[] = [];

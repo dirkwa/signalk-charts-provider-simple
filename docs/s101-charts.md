@@ -81,8 +81,9 @@ answer, never renamed or removed.
 `catalogue` is the URL, relative to the list's, of the S-101 portrayal
 catalogue packed for the [@dirkwa/s-100](https://www.npmjs.com/package/@dirkwa/s-100)
 library (its `Catalogue`: rules, symbols, colour palettes, line styles,
-area fills, context parameters, the feature catalogue as Lua). A plotter
-draws the cells with it.
+area fills, context parameters, the feature catalogue as Lua, and from
+0.3.0 the feature catalogue's names for showing a feature). A plotter draws
+the cells with it.
 
 The IHO catalogues cannot ship with the plugin. Once the server has an S-101
 chart, it downloads them from
@@ -92,3 +93,7 @@ chart, it downloads them from
 the other background downloads. Until the catalogue is there, its URL
 answers 503 with `Retry-After` and `{ "status": "downloading", "error" }`,
 where `error` is why the last download failed, or `null`.
+
+An update of the plugin that brings a new release of the library downloads
+and packs the catalogue again, as the new release may pack more. The
+catalogue packed before is served until then.
