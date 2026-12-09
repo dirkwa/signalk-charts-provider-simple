@@ -1422,18 +1422,19 @@ describe('building a set from a local index', () => {
     await addLegacySurfaces(moving.id);
     const other = { ...odc.sets.create('Atoll', 's100'), unitIds };
     odc.sets.save(other);
+    // The build holds the surface folder while it downloads: keep it there until the rename is refused.
+    const cellPath = '/surface-race-shading/z9-493-288.v1.s101.000';
+    let released = false;
+    server.breakOnce.set(cellPath, () => released);
     const building = finish(other.id);
-    // The build holds the surface folder once it is past the index.
-    while (
-      odc.decorate(odc.sets.get(other.id) as OpenDataSet).progress?.message ===
-      'Checking the index…'
-    ) {
+    while (!server.requests.some((r) => r.startsWith(cellPath))) {
       await new Promise((r) => setTimeout(r, 5));
     }
     await assert.rejects(odc.rename(odc.sets.get(moving.id) as OpenDataSet, 'Atoll'), {
       message: /Another chart set is writing Atoll\. /
     });
-    await building;
+    released = true;
+    assert.strictEqual((await building).phase, 'completed');
     // A set that wants the shading the refused rename aimed at can still write it.
     const third = { ...odc.sets.create('Atoll'), unitIds };
     odc.sets.save(third);
