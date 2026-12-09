@@ -177,6 +177,30 @@ describe('chart handle lifecycle', { skip: !canCountFds && 'needs /proc/self/fd'
       fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });
+  // The startup sweep removes every .mbtiles findCharts does not vouch for,
+  // so a valid chart that lost its identifier must still be reported.
+  it('reports a chart displaced by an identifier collision as readable', async () => {
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'handle-readable-'));
+    const chartPath = path.join(tempDir, 'charts');
+    const files = ['folderA', 'folderB'].map((folder) => {
+      fs.mkdirSync(path.join(chartPath, folder), { recursive: true });
+      const file = path.join(chartPath, folder, 'same.mbtiles');
+      fs.copyFileSync(path.join(FIXTURES, 'test-chart.mbtiles'), file);
+      return file;
+    });
+
+    try {
+      const readable = new Set<string>();
+      const charts = await findCharts(chartPath, undefined, false, readable);
+      assert.equal(Object.keys(charts).length, 1, 'the collision leaves one provider');
+      assert.deepEqual([...readable].sort(), files.sort());
+      for (const provider of Object.values(charts)) {
+        provider._mbtilesHandle?.close();
+      }
+    } finally {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
   // open() constructs the reader (opening the sqlite handle), then calls
   // getInfo() as a validity probe. A file that is valid sqlite but not valid
   // mbtiles makes that probe throw, and open() used to reject WITHOUT closing

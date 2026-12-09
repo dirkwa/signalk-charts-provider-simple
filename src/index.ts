@@ -1725,9 +1725,15 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           }
         }
       }
-      const charts = await findCharts(chartPath, resolveOnlineChart, getLandIndex() !== null);
+      // A chart that lost its identifier to another is valid, only not served.
+      const validPaths = new Set<string>();
+      const charts = await findCharts(
+        chartPath,
+        resolveOnlineChart,
+        getLandIndex() !== null,
+        validPaths
+      );
       scanned = Object.values(charts);
-      const validPaths = new Set(scanned.map((c) => c._filePath).filter(Boolean));
       closeProviderHandles(scanned);
       scanned = [];
       // A stopped plugin no longer owns the chart folder.
