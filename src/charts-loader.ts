@@ -79,11 +79,14 @@ export function closeChartHandle(chart: ChartProvider): void {
  *   file refers to. Online charts whose entry is unknown are not served.
  * @param masksReady Whether masked chart versions can be served yet: they
  *   need the land index, and are left out until it is built.
+ * @param readable Receives the path of every chart that opened, also of one
+ *   another chart's identifier displaced, which is valid but not served.
  */
 export async function findCharts(
   chartBaseDir: string,
   resolveOnline: OnlineChartResolver = () => undefined,
-  masksReady = false
+  masksReady = false,
+  readable?: Set<string>
 ): Promise<Record<string, ChartProvider>> {
   // A directory-read failure must reject so callers can tell a failed scan
   // apart from an empty-but-readable directory — swallowing it here used to
@@ -101,6 +104,11 @@ export async function findCharts(
   try {
     const results = await findChartsRecursive(chartBaseDir, opened, resolveOnline, masksReady);
     const filtered = results.filter((c): c is ChartProvider => c !== null);
+    for (const chart of filtered) {
+      if (chart._filePath) {
+        readable?.add(chart._filePath);
+      }
+    }
     // A set's HDF5 charts take identifiers made from the set's, so they give way to every
     // chart named by its own file or folder: they must never displace one (the startup sweep
     // would take a displaced .mbtiles for an invalid file).
