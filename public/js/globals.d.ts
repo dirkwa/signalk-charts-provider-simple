@@ -51,7 +51,7 @@ declare global {
     handleOnlineChartsTabActive(): void;
     handleSatelliteTabActive(): void;
     handleCustomCatalogsTabActive(): void;
-    handleOpenDataTabActive(): void;
+    handleOpenDataTabActive(kind?: 'mbtiles' | 's100'): void;
     handleWfsTabActive(): void;
 
     // chart-catalog.ts

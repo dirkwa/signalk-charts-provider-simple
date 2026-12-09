@@ -60,7 +60,9 @@ window.openTab = function (_evt: MouseEvent | null, requested: string): void {
   } else if (tabName === 'customCatalogs') {
     window.handleCustomCatalogsTabActive?.();
   } else if (tabName === 'openData') {
-    window.handleOpenDataTabActive?.();
+    window.handleOpenDataTabActive?.('mbtiles');
+  } else if (tabName === 'openDataS100') {
+    window.handleOpenDataTabActive?.('s100');
   } else if (tabName === 'wfsData') {
     window.handleWfsTabActive?.();
   }

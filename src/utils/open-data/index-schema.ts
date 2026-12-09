@@ -62,6 +62,13 @@ const HillshadeSchema = Type.Object({
   maxzoom: Zoom
 });
 
+// The unit as an S-101 ENC cell (ISO 8211) over the same z9 tile.
+const S101Schema = Type.Object({
+  url: HttpUrl,
+  sha256: Sha256,
+  size: Type.Integer({ minimum: 1 })
+});
+
 // A unit's depths as an S-102 bathymetric surface (HDF5) over the same z9 tile.
 const S102Schema = Type.Object({
   url: HttpUrl,
@@ -93,6 +100,7 @@ const UnitSchema = Type.Object({
   surveys: Type.Optional(Type.Number()),
   changes: Type.Optional(Type.String()),
   hillshade: Type.Optional(HillshadeSchema),
+  s101: Type.Optional(S101Schema),
   s102: Type.Optional(S102Schema)
 });
 
@@ -100,6 +108,7 @@ export type OpenDataOverview = Static<typeof OverviewSchema>;
 export type OpenDataRegion = Static<typeof RegionSchema>;
 export type OpenDataUnit = Static<typeof UnitSchema>;
 export type OpenDataHillshade = Static<typeof HillshadeSchema>;
+export type OpenDataS101 = Static<typeof S101Schema>;
 export type OpenDataS102 = Static<typeof S102Schema>;
 
 export interface OpenDataIndex {
@@ -120,12 +129,12 @@ function optionalString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
-/** The unit without a shading or S-102 surface this version cannot read: the unit's chart still is. */
+/** The unit without a shading, S-101 cell or S-102 surface this version cannot read: the unit's chart still is. */
 function withoutUnreadableExtras(item: unknown): unknown {
   if (item === null || typeof item !== 'object') {
     return item;
   }
-  const { hillshade, s102, ...unit } = item as Record<string, unknown>;
+  const { hillshade, s101, s102, ...unit } = item as Record<string, unknown>;
   return {
     ...unit,
     ...(Value.Check(HillshadeSchema, hillshade) &&
@@ -133,6 +142,7 @@ function withoutUnreadableExtras(item: unknown): unknown {
     hillshade.minzoom <= hillshade.maxzoom
       ? { hillshade }
       : {}),
+    ...(Value.Check(S101Schema, s101) ? { s101 } : {}),
     ...(Value.Check(S102Schema, s102) ? { s102 } : {})
   };
 }

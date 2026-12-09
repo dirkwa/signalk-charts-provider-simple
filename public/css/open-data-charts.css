@@ -69,3 +69,8 @@
   outline: 2px solid var(--md-sys-color-primary, #3b6ea5);
   outline-offset: -2px;
 }
+
+.odc-swatch-no-data {
+  background: transparent;
+  border: 1px dashed #8c8c8c;
+}
