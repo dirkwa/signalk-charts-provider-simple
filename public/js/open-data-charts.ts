@@ -143,7 +143,9 @@ window.handleOpenDataTabActive = function (kind: OdcKind = 'mbtiles'): void {
   }
   odcRenderKind();
   if (changed) {
-    odcActiveId = null;
+    // The cached sets of this tab show at once; the request below brings them up to date.
+    odcActiveId = odcKindSets()[0]?.id ?? null;
+    odcRenderAll();
   }
   window.setTimeout(() => {
     odcMap?.invalidateSize();
@@ -379,7 +381,7 @@ function odcRestyle(): void {
     const unit = odcUnits.get(id);
     const color = odcQualityColor(unit?.quality?.best);
     // The S-100 tab still lets a unit without a cell be picked: it comes in once one is published.
-    const withoutData = odcKind === 's100' && unit?.s101 !== true;
+    const withoutData = odcKind === 's100' && unit?.s101 !== true && unit?.s102 !== true;
     if (selected.has(id)) {
       rect.setStyle({
         color: updates.has(id) ? '#e65100' : '#102a43',

@@ -307,7 +307,8 @@ function exchangeSetState(
   folderExists: boolean
 ): SetState {
   const units = unitsById(index);
-  const held = folderExists ? set.cells : {};
+  // A unit's version is the one either product holds; a unit may have a surface and no cell.
+  const held = folderExists ? { ...set.surfaces, ...set.cells } : {};
   const missing = index ? set.unitIds.filter((id) => !units.has(id) && !(id in held)) : [];
   const updates: UnitUpdate[] = [];
   for (const id of set.unitIds) {

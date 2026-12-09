@@ -549,6 +549,16 @@ describe('planning an S-100 set’s exchange set', () => {
     assert.deepStrictEqual(plan.remove, []);
   });
 
+  it('reports an update of a unit that has a surface and no cell', () => {
+    const surfaceOnly = (version: string) =>
+      unit('z9-495-288', version, { s102: surface(version) });
+    const set = { ...s100Set([], {}), unitIds: ['z9-495-288'], surfaces: { 'z9-495-288': 'v1' } };
+    const state = setState(set, indexOf([surfaceOnly('v2')]), false, false, true);
+    assert.strictEqual(state.status, 'update_available');
+    assert.deepStrictEqual(state.updates, [{ id: 'z9-495-288', from: 'v1', to: 'v2' }]);
+    assert.deepStrictEqual(state.missing, []);
+  });
+
   it('takes the surfaces out when depths are switched off, and keeps a dropped unit’s', () => {
     const set = s100Set([a1.id, 'z9-1-1'], { [a1.id]: 'v1', 'z9-1-1': 'v0' });
     const index = indexOf([a1]);
@@ -1285,7 +1295,7 @@ describe('building a set from a local index', () => {
     );
     await build(set.id);
 
-    const folder = path.join('Open Data Charts', 'Nouméa');
+    const folder = path.join('Open Data Charts', 'Nouméa_S-100');
     assert.deepStrictEqual(changes, [{ written: folder, surfaces: true }]);
     assert.ok(!fs.existsSync(path.join(chartPath, 'Open Data Charts', 'Nouméa.mbtiles')));
     const products = await readExchangeSets(path.join(chartPath, folder));
@@ -1317,7 +1327,7 @@ describe('building a set from a local index', () => {
 
     changes.length = 0;
     const renamed = await odc.rename(odc.sets.get(set.id) as OpenDataSet, 'Lagoon');
-    const moved = path.join('Open Data Charts', 'Lagoon');
+    const moved = path.join('Open Data Charts', 'Lagoon_S-100');
     assert.strictEqual(renamed.surfaceFolder, moved);
     assert.ok(!fs.existsSync(path.join(chartPath, folder)));
     assert.deepStrictEqual(changes, [{ written: moved, removed: folder, surfaces: true }]);
@@ -1342,6 +1352,31 @@ describe('building a set from a local index', () => {
     assert.strictEqual(after.surfaceFolder, null);
     assert.deepStrictEqual([after.cells, after.surfaces], [{}, {}]);
     assert.strictEqual(odc.cache.has('s101', 'z9-493-288', 'v1'), false);
+  });
+
+  it('keeps an S-100 set apart from the MBTiles set of its name and from a chart of its folder’s', async () => {
+    const { odc, chartPath, units, build, finish } = await shadingFixture('surface-named', true);
+    const unitIds = units.map((u) => u.id);
+    const charts = path.join(chartPath, 'Open Data Charts');
+    const mbtiles = { ...odc.sets.create('Lagoon'), unitIds, terrain: false };
+    odc.sets.save(mbtiles);
+    await build(mbtiles.id);
+    const s100 = { ...odc.sets.create('Lagoon', 's100'), unitIds };
+    odc.sets.save(s100);
+    await build(s100.id);
+    assert.ok(fs.existsSync(path.join(charts, 'Lagoon.mbtiles')));
+    assert.ok(fs.existsSync(path.join(charts, 'Lagoon_S-100', 'CATALOG.XML')));
+
+    fs.writeFileSync(path.join(charts, 'Atoll_S-100.pmtiles'), 'theirs');
+    const named = { ...odc.sets.create('Atoll', 's100'), unitIds };
+    odc.sets.save(named);
+    const progress = await finish(named.id);
+    assert.strictEqual(progress.phase, 'failed');
+    assert.match(progress.message, /A chart named Atoll_S-100\.pmtiles already exists/);
+    assert.ok(!fs.existsSync(path.join(charts, 'Atoll_S-100')));
+    await assert.rejects(odc.rename(odc.sets.get(s100.id) as OpenDataSet, 'Atoll'), {
+      message: /A chart named Atoll_S-100\.pmtiles already exists/
+    });
   });
 
   it('builds an S-100 set whose areas have no cells yet into nothing', async () => {
@@ -1401,9 +1436,9 @@ describe('building a set from a local index', () => {
     const progress = await finish(other.id);
     const renamed = await renaming;
     assert.strictEqual(progress.phase, 'failed');
-    assert.match(progress.message, /A folder named Atoll already exists/);
-    assert.strictEqual(renamed.surfaceFolder, path.join('Open Data Charts', 'Atoll'));
-    const folder = path.join(chartPath, 'Open Data Charts', 'Atoll');
+    assert.match(progress.message, /A folder named Atoll_S-100 already exists/);
+    assert.strictEqual(renamed.surfaceFolder, path.join('Open Data Charts', 'Atoll_S-100'));
+    const folder = path.join(chartPath, 'Open Data Charts', 'Atoll_S-100');
     assert.strictEqual(
       fs.readFileSync(path.join(folder, '.open-data-set'), 'utf8'),
       `${moving.id}\n`
@@ -1430,13 +1465,13 @@ describe('building a set from a local index', () => {
     while (!server.requests.some((r) => r.startsWith(cellPath))) {
       await new Promise((r) => setTimeout(r, 5));
     }
-    await assert.rejects(odc.rename(odc.sets.get(moving.id) as OpenDataSet, 'Atoll'), {
-      message: /Another chart set is writing Atoll\. /
+    await assert.rejects(odc.rename(odc.sets.get(moving.id) as OpenDataSet, 'Atoll_S-100'), {
+      message: /Another chart set is writing Atoll_S-100\. /
     });
     released = true;
     assert.strictEqual((await building).phase, 'completed');
     // A set that wants the shading the refused rename aimed at can still write it.
-    const third = { ...odc.sets.create('Atoll'), unitIds };
+    const third = { ...odc.sets.create('Atoll_S-100'), unitIds };
     odc.sets.save(third);
     const progress = await finish(third.id);
     assert.strictEqual(progress.phase, 'completed', progress.message);
@@ -1458,7 +1493,7 @@ describe('building a set from a local index', () => {
     assert.ok(fs.existsSync(path.join(folder, '101ODCXZ9-493-288.000')));
     assert.strictEqual(
       (odc.sets.get(set.id) as OpenDataSet).surfaceFolder,
-      path.join('Open Data Charts', 'Reef')
+      path.join('Open Data Charts', 'Reef_S-100')
     );
   });
 
@@ -1580,7 +1615,7 @@ describe('building a set from a local index', () => {
     const unrecorded = { ...built, surfaceFolder: null, cells: {}, surfaces: {} };
     odc.sets.save(unrecorded);
     const renamed = await odc.rename(unrecorded, 'Lagoon');
-    const moved = path.join(chartPath, 'Open Data Charts', 'Lagoon');
+    const moved = path.join(chartPath, 'Open Data Charts', 'Lagoon_S-100');
     assert.ok(!fs.existsSync(folder));
     assert.ok(fs.existsSync(path.join(moved, 'CATALOG.XML')));
     assert.strictEqual(renamed.surfaceFolder, null);
@@ -1633,7 +1668,7 @@ describe('building a set from a local index', () => {
     const { odc, chartPath, units, build } = await shadingFixture('surface-resume', true);
     const set = { ...odc.sets.create('Reef', 's100'), unitIds: units.map((u) => u.id) };
     odc.sets.save(set);
-    const folder = path.join(chartPath, 'Open Data Charts', 'Reef');
+    const folder = path.join(chartPath, 'Open Data Charts', 'Reef_S-100');
     fs.mkdirSync(folder, { recursive: true });
     fs.writeFileSync(path.join(folder, '.open-data-set'), `${set.id}\n`);
     fs.writeFileSync(path.join(folder, '.102ODCXZ9-493-288.h5.tmp'), 'half');
@@ -1651,21 +1686,21 @@ describe('building a set from a local index', () => {
     const set = { ...odc.sets.create('Atoll', 's100'), unitIds: units.map((u) => u.id) };
     odc.sets.save(set);
     const charts = path.join(chartPath, 'Open Data Charts');
-    const staging = path.join(charts, '.Atoll.open-data-a1b2c3');
+    const staging = path.join(charts, '.Atoll_S-100.open-data-a1b2c3');
     fs.mkdirSync(staging, { recursive: true });
     fs.writeFileSync(path.join(staging, '.open-data-set'), `${set.id}\n`);
     // A folder of the same pattern that is not this set's stays as it is.
-    const foreign = path.join(charts, '.Atoll.open-data-mine');
+    const foreign = path.join(charts, '.Atoll_S-100.open-data-mine');
     fs.mkdirSync(foreign);
     fs.writeFileSync(path.join(foreign, 'notes.txt'), 'mine');
     await build(set.id);
-    const folder = path.join(charts, 'Atoll');
+    const folder = path.join(charts, 'Atoll_S-100');
     assert.strictEqual(fs.readFileSync(path.join(folder, '.open-data-set'), 'utf8'), `${set.id}\n`);
     assert.ok(!fs.existsSync(staging));
     assert.strictEqual(fs.readFileSync(path.join(foreign, 'notes.txt'), 'utf8'), 'mine');
     assert.deepStrictEqual(
-      fs.readdirSync(charts).filter((n) => n.startsWith('.Atoll.open-data-')),
-      ['.Atoll.open-data-mine']
+      fs.readdirSync(charts).filter((n) => n.startsWith('.Atoll_S-100.open-data-')),
+      ['.Atoll_S-100.open-data-mine']
     );
     const products = await readExchangeSets(folder);
     assert.strictEqual(products?.hdf5[0]?.datasets.length, 1);
@@ -1680,14 +1715,14 @@ describe('building a set from a local index', () => {
       const { odc, chartPath, units, finish } = await shadingFixture('surface-foreign', true);
       const set = { ...odc.sets.create('Lagoon', 's100'), unitIds: units.map((u) => u.id) };
       odc.sets.save(set);
-      const theirs = path.join(chartPath, 'Open Data Charts', 'Lagoon');
+      const theirs = path.join(chartPath, 'Open Data Charts', 'Lagoon_S-100');
       fs.mkdirSync(theirs, { recursive: true });
       for (const name of files) {
         fs.writeFileSync(path.join(theirs, name), 'someone-else\n');
       }
       const progress = await finish(set.id);
       assert.strictEqual(progress.phase, 'failed');
-      assert.match(progress.message, /A folder named Lagoon already exists/);
+      assert.match(progress.message, /A folder named Lagoon_S-100 already exists/);
       assert.deepStrictEqual(fs.readdirSync(theirs).sort(), [...files]);
     });
   }
@@ -1696,12 +1731,12 @@ describe('building a set from a local index', () => {
     const { odc, chartPath, units, finish } = await shadingFixture('surface-place', true);
     const set = { ...odc.sets.create('Lagoon', 's100'), unitIds: units.map((u) => u.id) };
     odc.sets.save(set);
-    const theirs = path.join(chartPath, 'Open Data Charts', 'Lagoon');
+    const theirs = path.join(chartPath, 'Open Data Charts', 'Lagoon_S-100');
     fs.mkdirSync(theirs, { recursive: true });
     fs.writeFileSync(path.join(theirs, 'notes.txt'), 'mine');
     const progress = await finish(set.id);
     assert.strictEqual(progress.phase, 'failed');
-    assert.match(progress.message, /A folder named Lagoon already exists/);
+    assert.match(progress.message, /A folder named Lagoon_S-100 already exists/);
     assert.strictEqual(fs.readFileSync(path.join(theirs, 'notes.txt'), 'utf8'), 'mine');
   });
 

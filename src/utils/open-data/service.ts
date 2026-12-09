@@ -92,7 +92,7 @@ export interface DecoratedUnit {
   quality: string | null;
   changes: string | null;
   diskBytes: number;
-  /** Whether the index lists the unit's S-101 cell. */
+  /** Whether the index lists the unit's S-101 cell or S-102 surface. */
   s100: boolean;
 }
 
@@ -139,6 +139,11 @@ const NOT_FOR_NAVIGATION = '(not for navigation)';
 const SHADING_SUFFIX = '_terrain_shading';
 // sanitizeChartFilename's limit, so the suffix is never cut off.
 const MAX_STEM = 100;
+// An S-100 set's charts take their identifiers from its folder: the suffix keeps them apart
+// from the MBTiles chart of a set of the same name, as one identifier names one chart.
+const S100_SUFFIX = '_S-100';
+// Charts named by a file, whose identifier an exchange set folder of the same stem would take.
+const CHART_EXTENSIONS = ['.mbtiles', '.pmtiles'];
 
 class UserError extends Error {
   constructor(
@@ -233,11 +238,24 @@ export class OpenDataCharts {
   }
 
   /**
-   * The set's S-100 exchange set: a folder named like the set, so its cells are the chart
-   * `<name>` and its surfaces `<name>-s102` (an MBTiles set's, `<chart>-s102` beside its chart).
+   * The set's S-100 exchange set: a folder named like the set, `<name>_S-100`, so its cells
+   * are the chart `<name>_S-100` and its surfaces `<name>_S-100-s102` (an MBTiles set's
+   * surfaces, from an earlier version, are `<chart>-s102` beside its chart).
    */
   private surfaceTarget(set: OpenDataSet, name = set.name): string {
-    return path.join(set.folder, sanitizeChartFilename(name) || set.id);
+    if (set.kind !== 's100') {
+      return path.join(set.folder, sanitizeChartFilename(name) || set.id);
+    }
+    const base = sanitizeChartFilename(name)
+      .slice(0, MAX_STEM - S100_SUFFIX.length)
+      .replace(/[-._]+$/g, '');
+    return path.join(set.folder, `${base || set.id}${S100_SUFFIX}`);
+  }
+
+  /** A chart file beside `folder` whose identifier the folder's exchange set would take. */
+  private chartNamedLike(folder: string): string | null {
+    const file = CHART_EXTENSIONS.map((ext) => `${folder}${ext}`).find((f) => fs.existsSync(f));
+    return file ? path.basename(file) : null;
   }
 
   private absolute(relative: string): string {
@@ -277,7 +295,7 @@ export class OpenDataCharts {
     const surfacesExist = this.surfacesExist(set);
     const units = new Map((index?.units ?? []).map((u) => [u.id, u]));
     const s100 = set.kind === 's100';
-    const held = s100 ? set.cells : set.built;
+    const held = s100 ? { ...set.surfaces, ...set.cells } : set.built;
     const ids = [...new Set([...set.unitIds, ...Object.keys(held)])];
     const decorated: DecoratedUnit[] = ids.map((id) => {
       const unit = units.get(id);
@@ -292,7 +310,7 @@ export class OpenDataCharts {
         quality: unit?.quality?.best ?? null,
         changes: unit?.changes ?? null,
         diskBytes: cachedVersion ? this.cache.bytes(s100 ? 's101' : 'units', id, cachedVersion) : 0,
-        s100: unit?.s101 !== undefined
+        s100: unit?.s101 !== undefined || unit?.s102 !== undefined
       };
     });
     const selected = set.unitIds.map((id) => units.get(id)).filter((u) => u !== undefined);
@@ -646,15 +664,14 @@ export class OpenDataCharts {
     const relative = set.surfaceFolder ?? this.surfaceTarget(set);
     const target = this.absolute(relative);
     const plan = this.exchangeSetPlan(set, index, relative);
-    if (
-      set.surfaceFolder === null &&
-      plan.add.length > 0 &&
-      !surfaceFolderClaimable(target, set.id)
-    ) {
-      throw new UserError(
-        `A folder named ${path.basename(relative)} already exists in ${set.folder}. Rename the set, then try again.`,
-        409
-      );
+    if (set.surfaceFolder === null && plan.add.length > 0) {
+      const named = this.chartNamedLike(target);
+      if (!surfaceFolderClaimable(target, set.id) || named !== null) {
+        throw new UserError(
+          `A ${named !== null ? `chart named ${named}` : `folder named ${path.basename(relative)}`} already exists in ${set.folder}. Rename the set, then try again.`,
+          409
+        );
+      }
     }
     const missing = plan.missing.length > 0 ? `; not published: ${plan.missing.join(', ')}` : '';
     if (!surfacesHaveWork(plan)) {
@@ -1097,8 +1114,9 @@ export class OpenDataCharts {
       this.sets.save(renamed);
       return renamed;
     }
-    if (fs.existsSync(to)) {
-      throw new UserError(`A chart named ${path.basename(to)} already exists`, 409);
+    const named = this.chartNamedLike(to);
+    if (fs.existsSync(to) || named !== null) {
+      throw new UserError(`A chart named ${named ?? path.basename(to)} already exists`, 409);
     }
     const saved = { ...renamed, surfaceFolder: set.surfaceFolder === null ? null : relative };
     const release = this.claim(to, set.id);
