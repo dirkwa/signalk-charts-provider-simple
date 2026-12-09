@@ -13,6 +13,10 @@ levels and S-111 surface currents are charts of their own
 are left out for now.
 Encrypted cells (S-100 Part 15) are not supported.
 
+An Open Data Charts S-100 set writes such an exchange set itself, one cell
+per area (`101ODCX<unit>.000`, not for navigation), in a folder named like
+the set with `_S-100` after it.
+
 ## Which cells
 
 For each cell name, the newest edition the catalog lists, its base cell

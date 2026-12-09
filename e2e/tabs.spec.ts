@@ -9,7 +9,8 @@ test.describe('tabs', () => {
     for (const name of [
       /My Charts/i,
       /ENC Charts/i,
-      /Open Data Charts/i,
+      /Open Data Charts \(MBTiles\)/i,
+      /Open Data Charts \(S-100\)/i,
       /Online Charts/i,
       /Advanced/i
     ]) {

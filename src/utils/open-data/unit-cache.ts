@@ -1,6 +1,6 @@
 /**
  * Downloaded unit and overview files, under `<dataDir>/open-data-cache/`,
- * named `<id>.<version>.mbtiles` so a new version never overwrites the file
+ * named `<id>.<version>.<extension>` so a new version never overwrites the file
  * a chart was built from. Files are shared by every set; the ones no set
  * uses any more are pruned.
  */
@@ -24,10 +24,18 @@ const IDLE_TIMEOUT_MS = 60_000;
 const CACHEDIR_TAG =
   'Signature: 8a477f597d28d172789f06886806bc55\n# Open Data Charts downloads; they are downloaded again when needed.\n';
 
-export type CacheKind = 'units' | 'overviews' | 'hillshade' | 's102';
+export type CacheKind = 'units' | 'overviews' | 'hillshade' | 's101' | 's102';
+
+const EXTENSIONS: Record<CacheKind, string> = {
+  units: 'mbtiles',
+  overviews: 'mbtiles',
+  hillshade: 'mbtiles',
+  s101: '000',
+  s102: 'h5'
+};
 
 const fileName = (kind: CacheKind, id: string, version: string): string =>
-  `${id}.${version}.${kind === 's102' ? 'h5' : 'mbtiles'}`;
+  `${id}.${version}.${EXTENSIONS[kind]}`;
 
 export interface DownloadTarget {
   url: string;
@@ -150,7 +158,7 @@ export class UnitCache {
    */
   prune(keep: ReadonlySet<string>): string[] {
     const removed: string[] = [];
-    for (const kind of ['units', 'overviews', 'hillshade', 's102'] as const) {
+    for (const kind of Object.keys(EXTENSIONS) as CacheKind[]) {
       const dir = path.join(this.root, kind);
       let names: string[];
       try {

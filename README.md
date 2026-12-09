@@ -10,7 +10,7 @@ Nautical charts for your Signal K server. Pick the charts for your cruising area
 2. Open it from **Webapps** in the admin interface, or at `http://[your-server]:3000/signalk-charts-provider-simple/`.
 3. Get your charts, in one of three ways:
    - **ENC Charts**: free official charts from hydrographic offices, such as NOAA in the US and the European inland waterways. Click **New**, name your chart set, tap the chart areas you want on the map, and press **Download & Convert**.
-   - **Open Data Charts**: charts made from open data, for waters with no free official charts. They are **not for navigation**. Picked on a map the same way.
+   - **Open Data Charts (MBTiles)** and **Open Data Charts (S-100)**: charts made from open data, for waters with no free official charts, as vector charts or as S-101 cells with S-102 depths. They are **not for navigation**. Picked on a map the same way.
    - **My Charts → Upload**: charts you already have, as `.mbtiles` or `.pmtiles` files, or a ZIP of S-57 ENC or BSB raster charts from your hydrographic office, which is converted for you.
 4. Open your chart plotter: the new charts are in its chart list.
 
@@ -20,7 +20,7 @@ Nautical charts for your Signal K server. Pick the charts for your cruising area
 
 - **My Charts**: every chart on the server. Switch charts or whole folders on and off for the chart plotters, sort them into folders, rename, delete, and upload your own.
 - **ENC Charts**: chart sets of free official ENC charts, picked on a map. A set shows when a new edition is out; **Download & Convert** then fetches only the changed cells.
-- **Open Data Charts**: chart sets built by the [Open Data Charts](https://github.com/dirkwa/open-data-charts) project from surveys, models and OpenStreetMap, coloured by how good the depth data is. Not for navigation.
+- **Open Data Charts (MBTiles)** and **Open Data Charts (S-100)**: chart sets built by the [Open Data Charts](https://github.com/dirkwa/open-data-charts) project from surveys, models and OpenStreetMap, coloured by how good the depth data is, as vector charts or as an S-100 exchange set (S-101 cells, S-102 depths). Not for navigation.
 - **Online Charts**: charts that stream from the internet, such as weather radar, depth layers and base maps, added with one click. Many can be kept for offline use, and an area can be downloaded ahead of a passage.
 - **Advanced**: the chart catalog, satellite imagery, downloads from a URL, conversion of charts already on the server, and WFS data for other plugins. See [Advanced features](docs/advanced.md).
 

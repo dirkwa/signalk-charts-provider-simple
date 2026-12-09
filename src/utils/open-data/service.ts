@@ -44,7 +44,8 @@ import {
   removeSurfaces,
   surfaceFolderClaimable,
   surfaceFolderOwner,
-  writeSurfaces
+  writeSurfaces,
+  type ExchangeProduct
 } from './surfaces.js';
 import { parseUnitId, type UnitTile } from './tiles.js';
 import { UnitCache, type CacheKind } from './unit-cache.js';
@@ -91,6 +92,8 @@ export interface DecoratedUnit {
   quality: string | null;
   changes: string | null;
   diskBytes: number;
+  /** Whether the index lists the unit's S-101 cell or S-102 surface. */
+  s100: boolean;
 }
 
 export type DecoratedSet = OpenDataSet &
@@ -110,6 +113,15 @@ export type DecoratedSet = OpenDataSet &
     progress: RunProgress | null;
   };
 
+const NOTHING_PLANNED: SetPlan = {
+  fresh: false,
+  add: [],
+  remove: [],
+  overviews: null,
+  missing: []
+};
+const NO_SHADING: ShadingPlan = { fresh: false, add: [], remove: [] };
+
 // Runs outlive a plugin restart (a config save), like the ENC chart sets'.
 const runs = new Map<string, Run>();
 const FINISHED_RUN_LINGER_MS = 10_000;
@@ -127,6 +139,11 @@ const NOT_FOR_NAVIGATION = '(not for navigation)';
 const SHADING_SUFFIX = '_terrain_shading';
 // sanitizeChartFilename's limit, so the suffix is never cut off.
 const MAX_STEM = 100;
+// An S-100 set's charts take their identifiers from its folder: the suffix keeps them apart
+// from the MBTiles chart of a set of the same name, as one identifier names one chart.
+const S100_SUFFIX = '_S-100';
+// Charts named by a file, whose identifier an exchange set folder of the same stem would take.
+const CHART_EXTENSIONS = ['.mbtiles', '.pmtiles'];
 
 class UserError extends Error {
   constructor(
@@ -220,9 +237,25 @@ export class OpenDataCharts {
     return path.join(set.folder, `${distinct ? stem : `${set.id}-terrain`}.mbtiles`);
   }
 
-  /** The exchange set of the depth surfaces: a folder named like the chart, so its chart is `<chart>-s102`. */
+  /**
+   * The set's S-100 exchange set: a folder named like the set, `<name>_S-100`, so its cells
+   * are the chart `<name>_S-100` and its surfaces `<name>_S-100-s102` (an MBTiles set's
+   * surfaces, from an earlier version, are `<chart>-s102` beside its chart).
+   */
   private surfaceTarget(set: OpenDataSet, name = set.name): string {
-    return path.join(set.folder, sanitizeChartFilename(name) || set.id);
+    if (set.kind !== 's100') {
+      return path.join(set.folder, sanitizeChartFilename(name) || set.id);
+    }
+    const base = sanitizeChartFilename(name)
+      .slice(0, MAX_STEM - S100_SUFFIX.length)
+      .replace(/[-._]+$/g, '');
+    return path.join(set.folder, `${base || set.id}${S100_SUFFIX}`);
+  }
+
+  /** A chart file beside `folder` whose identifier the folder's exchange set would take. */
+  private chartNamedLike(folder: string): string | null {
+    const file = CHART_EXTENSIONS.map((ext) => `${folder}${ext}`).find((f) => fs.existsSync(f));
+    return file ? path.basename(file) : null;
   }
 
   private absolute(relative: string): string {
@@ -246,7 +279,6 @@ export class OpenDataCharts {
     return set.surfaceFolder !== null && fs.existsSync(this.absolute(set.surfaceFolder));
   }
 
-  /** The recorded surface folder, as long as it still carries this set's marker. */
   /**
    * The surface folder marked as this set's: the recorded one, or, where none is
    * recorded, the one a build cut short left under the set's name.
@@ -262,25 +294,29 @@ export class OpenDataCharts {
     const shadingExists = this.shadingExists(set);
     const surfacesExist = this.surfacesExist(set);
     const units = new Map((index?.units ?? []).map((u) => [u.id, u]));
-    const ids = [...new Set([...set.unitIds, ...Object.keys(set.built)])];
+    const s100 = set.kind === 's100';
+    const held = s100 ? { ...set.surfaces, ...set.cells } : set.built;
+    const ids = [...new Set([...set.unitIds, ...Object.keys(held)])];
     const decorated: DecoratedUnit[] = ids.map((id) => {
       const unit = units.get(id);
-      const builtVersion = set.built[id] ?? null;
+      const builtVersion = held[id] ?? null;
       const cachedVersion = unit?.version ?? builtVersion;
       return {
         id,
         region: unit?.region ?? null,
         version: unit?.version ?? null,
         builtVersion,
-        size: unit?.size ?? null,
+        size: (s100 ? unit?.s101?.size : unit?.size) ?? null,
         quality: unit?.quality?.best ?? null,
         changes: unit?.changes ?? null,
-        diskBytes: cachedVersion ? this.cache.bytes('units', id, cachedVersion) : 0
+        diskBytes: cachedVersion ? this.cache.bytes(s100 ? 's101' : 'units', id, cachedVersion) : 0,
+        s100: unit?.s101 !== undefined || unit?.s102 !== undefined
       };
     });
     const selected = set.unitIds.map((id) => units.get(id)).filter((u) => u !== undefined);
-    const plan = index && set.unitIds.length > 0 ? planSet(set, index, chartExists) : null;
-    const shading = index && set.unitIds.length > 0 ? planShading(set, index, shadingExists) : null;
+    const plan = index && set.unitIds.length > 0 && !s100 ? planSet(set, index, chartExists) : null;
+    const shading =
+      index && set.unitIds.length > 0 && !s100 ? planShading(set, index, shadingExists) : null;
     const surfaces =
       index && set.unitIds.length > 0 ? planSurfaces(set, index, surfacesExist) : null;
     const run = runs.get(set.id);
@@ -290,7 +326,7 @@ export class OpenDataCharts {
       chartExists,
       shadingExists,
       surfacesExist,
-      selectedBytes: selected.reduce((sum, u) => sum + u.size, 0),
+      selectedBytes: selected.reduce((sum, u) => sum + (s100 ? (u.s101?.size ?? 0) : u.size), 0),
       shadingBytes: selected.reduce((sum, u) => sum + (u.hillshade?.size ?? 0), 0),
       surfaceBytes: selected.reduce((sum, u) => sum + (u.s102?.size ?? 0), 0),
       downloadBytes:
@@ -301,7 +337,7 @@ export class OpenDataCharts {
           .filter((s) => !this.cache.has('hillshade', s.id, s.version))
           .reduce((sum, s) => sum + s.size, 0) +
         (surfaces?.add ?? [])
-          .filter((s) => !this.cache.has('s102', s.id, s.version))
+          .filter((s) => !this.cache.has(cacheKind(s.product), s.id, s.version))
           .reduce((sum, s) => sum + s.size, 0),
       freeBytes: freeDiskBytes(this.existingFolder(set)),
       units: decorated,
@@ -334,7 +370,9 @@ export class OpenDataCharts {
         built: u.built ?? null,
         quality: u.quality ?? null,
         surveys: u.surveys ?? null,
-        changes: u.changes ?? null
+        changes: u.changes ?? null,
+        s101: u.s101 !== undefined,
+        s102: u.s102 !== undefined
       }))
     };
   }
@@ -455,6 +493,9 @@ export class OpenDataCharts {
     }
     if (set.unitIds.length === 0) {
       return this.removeChart(set, run);
+    }
+    if (set.kind === 's100') {
+      return this.buildExchangeSet(set, index, run);
     }
     const relative = set.chartFile ?? this.chartTarget(set);
     const target = this.absolute(relative);
@@ -614,6 +655,60 @@ export class OpenDataCharts {
     return `Chart ${path.basename(relative)} is ready${missing}`;
   }
 
+  /** An S-100 set has no chart: its build brings its exchange set in line with the index. */
+  private async buildExchangeSet(
+    set: OpenDataSet,
+    index: OpenDataIndex,
+    run: Run
+  ): Promise<string> {
+    const relative = set.surfaceFolder ?? this.surfaceTarget(set);
+    const target = this.absolute(relative);
+    const plan = this.exchangeSetPlan(set, index, relative);
+    if (set.surfaceFolder === null && plan.add.length > 0) {
+      const named = this.chartNamedLike(target);
+      if (!surfaceFolderClaimable(target, set.id) || named !== null) {
+        throw new UserError(
+          `A ${named !== null ? `chart named ${named}` : `folder named ${path.basename(relative)}`} already exists in ${set.folder}. Rename the set, then try again.`,
+          409
+        );
+      }
+    }
+    const missing = plan.missing.length > 0 ? `; not published: ${plan.missing.join(', ')}` : '';
+    if (!surfacesHaveWork(plan)) {
+      return set.surfaceFolder === null
+        ? `None of these areas has S-100 data yet${missing}`
+        : `Nothing changed; the exchange set is up to date${missing}`;
+    }
+    const release = this.claim(target, set.id);
+    try {
+      this.checkFreeSpace(set, NOTHING_PLANNED, null, NO_SHADING, null, plan);
+      await this.download(NOTHING_PLANNED, NO_SHADING, plan, run);
+      run.progress.message = 'Writing the exchange set…';
+      await this.writeSurfaces(set, index, relative, plan, run);
+    } finally {
+      release();
+    }
+    const saved = this.sets.get(set.id) ?? set;
+    return saved.surfaceFolder !== null
+      ? `Exchange set ${path.basename(relative)} is ready${missing}`
+      : `None of these areas has S-100 data yet${missing}`;
+  }
+
+  /** The exchange set's plan, taking in a folder a build cut short left unrecorded. */
+  private exchangeSetPlan(
+    set: OpenDataSet,
+    index: OpenDataIndex,
+    relative: string
+  ): SurfacePlan & { missing: string[] } {
+    const target = this.absolute(relative);
+    const unrecorded = set.surfaceFolder === null && surfaceFolderOwner(target) === set.id;
+    return {
+      ...planSurfaces(set, index, set.surfaceFolder !== null && fs.existsSync(target)),
+      ...(unrecorded ? { clear: true } : {}),
+      missing: setState(set, index, false, false, this.surfacesExist(set)).missing
+    };
+  }
+
   private async writeSurfaces(
     set: OpenDataSet,
     index: OpenDataIndex,
@@ -623,19 +718,27 @@ export class OpenDataCharts {
   ): Promise<void> {
     const dir = this.absolute(relative);
     const current = this.sets.get(set.id) ?? set;
-    const surfaces = afterSurfaces(current, plan, set.surfaceFolder !== null && fs.existsSync(dir));
+    const held = afterSurfaces(current, plan, set.surfaceFolder !== null && fs.existsSync(dir));
     const built = new Map(index.units.map((u) => [u.id, u.built]));
+    const entries = [
+      ...Object.keys(held.cells).map((id) => ({ product: 'S-101' as const, id })),
+      ...Object.keys(held.surfaces).map((id) => ({ product: 'S-102' as const, id }))
+    ].map((e) => ({ ...e, built: built.get(e.id) }));
     await writeSurfaces(
       dir,
       set.id,
-      plan.add.map((s) => ({ id: s.id, file: this.cache.file('s102', s.id, s.version) })),
-      Object.keys(surfaces).map((id) => ({ id, built: built.get(id) })),
+      plan.add.map((s) => ({
+        product: s.product,
+        id: s.id,
+        file: this.cache.file(cacheKind(s.product), s.id, s.version)
+      })),
+      entries,
       () => {
         commit(run);
       }
     );
-    const kept = Object.keys(surfaces).length > 0;
-    this.saveBuilt(set, { surfaces, surfaceFolder: kept ? relative : null });
+    const kept = entries.length > 0;
+    this.saveBuilt(set, { ...held, surfaceFolder: kept ? relative : null });
     await this.deps.chartsChanged({
       ...(kept ? { written: relative } : { removed: relative }),
       surfaces: true
@@ -672,10 +775,13 @@ export class OpenDataCharts {
       chartFile: null,
       shaded: {},
       shadingFile: null,
+      cells: {},
       surfaces: {},
       surfaceFolder: null
     });
-    return 'The set is empty; its chart was removed';
+    return set.kind === 's100'
+      ? 'The set is empty; its exchange set was removed'
+      : 'The set is empty; its chart was removed';
   }
 
   private checkFreeSpace(
@@ -725,7 +831,7 @@ export class OpenDataCharts {
         target: s
       })),
       ...surfaces.add.map((s) => ({
-        kind: 's102' as const,
+        kind: cacheKind(s.product),
         id: s.id,
         version: s.version,
         target: s
@@ -1008,8 +1114,9 @@ export class OpenDataCharts {
       this.sets.save(renamed);
       return renamed;
     }
-    if (fs.existsSync(to)) {
-      throw new UserError(`A chart named ${path.basename(to)} already exists`, 409);
+    const named = this.chartNamedLike(to);
+    if (fs.existsSync(to) || named !== null) {
+      throw new UserError(`A chart named ${named ?? path.basename(to)} already exists`, 409);
     }
     const saved = { ...renamed, surfaceFolder: set.surfaceFolder === null ? null : relative };
     const release = this.claim(to, set.id);
@@ -1055,18 +1162,25 @@ export class OpenDataCharts {
       for (const [id, version] of Object.entries(set.shaded)) {
         keepFile('hillshade', id, version);
       }
+      for (const [id, version] of Object.entries(set.cells)) {
+        keepFile('s101', id, version);
+      }
       for (const [id, version] of Object.entries(set.surfaces)) {
         keepFile('s102', id, version);
       }
       for (const id of set.unitIds) {
         const unit = units.get(id);
-        if (unit) {
-          keepFile('units', id, unit.version);
-          if (unit.hillshade && set.terrain) {
-            keepFile('hillshade', id, unit.version);
+        if (unit && set.kind === 's100') {
+          if (unit.s101) {
+            keepFile('s101', id, unit.version);
           }
           if (unit.s102 && set.depths) {
             keepFile('s102', id, unit.version);
+          }
+        } else if (unit) {
+          keepFile('units', id, unit.version);
+          if (unit.hillshade && set.terrain) {
+            keepFile('hillshade', id, unit.version);
           }
           const overview = index?.regions.find((r) => r.id === unit.region)?.overview;
           if (overview) {
@@ -1079,6 +1193,10 @@ export class OpenDataCharts {
       this.deps.debug(`Open Data Charts: removed unused download ${name}`);
     }
   }
+}
+
+function cacheKind(product: ExchangeProduct): 's101' | 's102' {
+  return product === 'S-101' ? 's101' : 's102';
 }
 
 function unitTile(id: string): UnitTile {
@@ -1104,7 +1222,10 @@ export interface RouteRegistrar {
   delete(path: string, handler: (req: Request, res: Response) => void): unknown;
 }
 
-const NameBody = Type.Object({ name: Type.String({ minLength: 1, maxLength: 120 }) });
+const NameBody = Type.Object({
+  name: Type.String({ minLength: 1, maxLength: 120 }),
+  kind: Type.Optional(Type.Union([Type.Literal('mbtiles'), Type.Literal('s100')]))
+});
 const UpdateBody = Type.Object({
   name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
   terrain: Type.Optional(Type.Boolean()),
@@ -1203,7 +1324,7 @@ export function registerOpenDataRoutes(
     handle((odc, req, res) => {
       const body = parseBody(NameBody, req, res);
       if (body) {
-        res.status(201).json(odc.decorate(odc.sets.create(body.name)));
+        res.status(201).json(odc.decorate(odc.sets.create(body.name, body.kind)));
       }
     })
   );

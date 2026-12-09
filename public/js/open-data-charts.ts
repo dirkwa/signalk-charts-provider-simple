@@ -1,7 +1,10 @@
-// Open Data Charts tab: pick units (z9 map tiles) of the Open Data Charts
+// Open Data Charts tabs: pick units (z9 map tiles) of the Open Data Charts
 // index on a map into a named set; the server downloads them and builds one
-// MBTiles chart per set. These charts are made from open data and are not
-// for navigation, which the tab says and asks the user to acknowledge once.
+// MBTiles chart per set (the MBTiles tab), or one S-100 exchange set with the
+// units' S-101 cells and S-102 depths (the S-100 tab). Both tabs share one
+// map and its page, moved into the tab that is open. These charts are made
+// from open data and are not for navigation, which the tabs say and ask the
+// user to acknowledge once.
 
 const ODC_API = '/plugins/signalk-charts-provider-simple/open-data';
 const ODC_UNIT_COUNT = 512;
@@ -36,7 +39,11 @@ interface OdcUnit {
   quality: { best: string; share?: Record<string, number> } | null;
   surveys: number | null;
   changes: string | null;
+  s101: boolean;
+  s102: boolean;
 }
+
+type OdcKind = 'mbtiles' | 's100';
 
 interface OdcIndexResponse {
   status: { status: string; message: string | null };
@@ -61,6 +68,7 @@ interface OdcSetUnit {
   quality: string | null;
   changes: string | null;
   diskBytes: number;
+  s100: boolean;
 }
 
 interface OdcProgress {
@@ -75,6 +83,7 @@ interface OdcProgress {
 interface OdcSet {
   id: string;
   name: string;
+  kind: OdcKind;
   folder: string;
   unitIds: string[];
   built: Record<string, string>;
@@ -112,6 +121,7 @@ const ODC_VESSEL_ZOOM = 9;
 const odcRects = new Map<string, L.Rectangle>();
 let odcQualities: OdcQuality[] = [];
 let odcSets: OdcSet[] = [];
+let odcKind: OdcKind = 'mbtiles';
 let odcActiveId: string | null = null;
 let odcAcknowledged = false;
 let odcPanMode = false;
@@ -119,14 +129,53 @@ let odcPoll: ReturnType<typeof setInterval> | null = null;
 let odcLoadError: string | null = null;
 let odcHoverTip: L.Tooltip | null = null;
 
-window.handleOpenDataTabActive = function (): void {
+window.handleOpenDataTabActive = function (kind: OdcKind = 'mbtiles'): void {
+  const changed = kind !== odcKind;
+  odcKind = kind;
+  const output = document.getElementById('openDataOutput');
+  const tab = document.getElementById(kind === 's100' ? 'openDataS100' : 'openData');
+  if (output && tab && output.parentElement !== tab) {
+    tab.appendChild(output);
+  }
   if (!odcInitialized) {
     void odcInit();
     return;
   }
-  odcMap?.invalidateSize();
+  odcRenderKind();
+  if (changed) {
+    // The cached sets of this tab show at once; the request below brings them up to date.
+    odcActiveId = odcKindSets()[0]?.id ?? null;
+    odcRenderAll();
+  }
+  window.setTimeout(() => {
+    odcMap?.invalidateSize();
+  }, 0);
   void odcLoadSets();
 };
+
+const ODC_BANNERS: Record<OdcKind, string> = {
+  mbtiles: `Charts built from open data: Shom surveys, OpenStreetMap and more.
+      <strong>Not for navigation.</strong> Depths and dangers may be missing or wrong;
+      use official charts to navigate.`,
+  s100: `The same open data as S-100 datasets: S-101 chart cells, and S-102 depth surfaces
+      a plotter shades by depth and draws a safety contour on. One exchange set per set.
+      <strong>Not for navigation.</strong> Depths and dangers may be missing or wrong;
+      use official charts to navigate.`
+};
+
+/** The banner and labels of the tab that is open. */
+function odcRenderKind(): void {
+  const banner = document.getElementById('odcBanner');
+  if (banner) {
+    banner.innerHTML = ODC_BANNERS[odcKind];
+  }
+  odcRenderLegend();
+}
+
+/** The sets of the tab that is open. */
+function odcKindSets(): OdcSet[] {
+  return odcSets.filter((s) => s.kind === odcKind);
+}
 
 async function odcInit(): Promise<void> {
   odcInitialized = true;
@@ -135,11 +184,7 @@ async function odcInit(): Promise<void> {
     return;
   }
   output.innerHTML = `
-    <div class="odc-banner">
-      Charts built from open data: Shom surveys, OpenStreetMap and more.
-      <strong>Not for navigation.</strong> Depths and dangers may be missing or wrong;
-      use official charts to navigate.
-    </div>
+    <div class="odc-banner" id="odcBanner">${ODC_BANNERS[odcKind]}</div>
     <div class="cc-container">
       <div class="cc-left">
         <div class="cc-list-header">Chart sets</div>
@@ -214,7 +259,7 @@ function odcInitMap(): void {
 }
 
 function odcActive(): OdcSet | null {
-  return odcSets.find((s) => s.id === odcActiveId) ?? null;
+  return odcKindSets().find((s) => s.id === odcActiveId) ?? null;
 }
 
 function odcCanSelect(): boolean {
@@ -333,7 +378,10 @@ function odcRestyle(): void {
   const selected = new Set(set?.unitIds ?? []);
   const updates = new Set(set?.updates.map((u) => u.id) ?? []);
   for (const [id, rect] of odcRects) {
-    const color = odcQualityColor(odcUnits.get(id)?.quality?.best);
+    const unit = odcUnits.get(id);
+    const color = odcQualityColor(unit?.quality?.best);
+    // The S-100 tab still lets a unit without a cell be picked: it comes in once one is published.
+    const withoutData = odcKind === 's100' && unit?.s101 !== true && unit?.s102 !== true;
     if (selected.has(id)) {
       rect.setStyle({
         color: updates.has(id) ? '#e65100' : '#102a43',
@@ -344,7 +392,13 @@ function odcRestyle(): void {
       });
       rect.bringToFront();
     } else {
-      rect.setStyle({ color, weight: 1, dashArray: undefined, fillColor: color, fillOpacity: 0.2 });
+      rect.setStyle({
+        color,
+        weight: 1,
+        dashArray: withoutData ? '2 4' : undefined,
+        fillColor: color,
+        fillOpacity: withoutData ? 0.05 : 0.2
+      });
     }
   }
 }
@@ -362,6 +416,11 @@ function odcRenderLegend(): void {
     '<span class="cc-legend-item"><span class="cc-swatch odc-swatch-selected"></span>In the set</span>',
     '<span class="cc-legend-item"><span class="cc-swatch odc-swatch-update"></span>Update available</span>'
   );
+  if (odcKind === 's100') {
+    items.push(
+      '<span class="cc-legend-item"><span class="cc-swatch odc-swatch-no-data"></span>No S-100 data yet</span>'
+    );
+  }
   legend.innerHTML = items.join('');
 }
 
@@ -662,8 +721,9 @@ async function odcLoadSets(): Promise<void> {
     // The last sets stay on screen, and polling goes on, until a read succeeds.
     odcLoadError = error instanceof Error ? error.message : String(error);
   }
-  if (odcActiveId === null || !odcSets.some((s) => s.id === odcActiveId)) {
-    odcActiveId = odcSets[0]?.id ?? null;
+  const sets = odcKindSets();
+  if (odcActiveId === null || !sets.some((s) => s.id === odcActiveId)) {
+    odcActiveId = sets[0]?.id ?? null;
   }
   odcRenderAll();
 }
@@ -709,13 +769,14 @@ function odcRenderList(): void {
     odcLoadError !== null
       ? `<div class="cc-empty">Could not read the chart sets: ${odcEsc(odcLoadError)}</div>`
       : '';
+  const sets = odcKindSets();
   list.innerHTML =
     error +
-    (odcSets.length === 0
+    (sets.length === 0
       ? error
         ? ''
         : '<div class="cc-empty">No chart sets yet. Click “New” to create one.</div>'
-      : odcSets
+      : sets
           .map(
             (set) => `
       <div class="cc-list-row${set.id === odcActiveId ? ' active' : ''}" role="button" tabindex="0"
@@ -729,7 +790,10 @@ function odcRenderList(): void {
 }
 
 function odcSelectedBytes(set: OdcSet): number {
-  return set.unitIds.reduce((sum, id) => sum + (odcUnits.get(id)?.size ?? 0), 0);
+  // The index on the page gives the charts' sizes, not the cells'; the server's figure is the one.
+  return set.kind === 's100'
+    ? set.selectedBytes
+    : set.unitIds.reduce((sum, id) => sum + (odcUnits.get(id)?.size ?? 0), 0);
 }
 
 function odcRenderDetail(): void {
@@ -740,8 +804,12 @@ function odcRenderDetail(): void {
   const del = document.getElementById('odcDeleteBtn') as HTMLButtonElement | null;
   if (build) {
     build.disabled =
-      !set || set.busy || (set.unitIds.length === 0 && !set.chartExists) || set.status === 'up_to_date';
-    build.textContent = !set?.chartExists ? 'Download' : set.status === 'update_available' ? 'Update' : 'Apply';
+      !set ||
+      set.busy ||
+      (set.unitIds.length === 0 && !set.chartExists && !set.surfacesExist) ||
+      set.status === 'up_to_date';
+    const exists = set?.kind === 's100' ? set.surfacesExist : set?.chartExists;
+    build.textContent = !exists ? 'Download' : set?.status === 'update_available' ? 'Update' : 'Apply';
   }
   if (rename) {
     rename.disabled = !set || set.busy;
@@ -780,11 +848,13 @@ function odcRenderDetail(): void {
       const version = u.builtVersion ?? u.version ?? '';
       const note = !inSet
         ? 'removed on apply'
-        : u.builtVersion === null
-          ? 'new'
-          : u.version !== null && u.version !== u.builtVersion
-            ? 'update'
-            : '';
+        : set.kind === 's100' && !u.s100
+          ? 'no S-100 data yet'
+          : u.builtVersion === null
+            ? 'new'
+            : u.version !== null && u.version !== u.builtVersion
+              ? 'update'
+              : '';
       return `<tr>
         <td title="Best data: ${odcEsc(odcQualityLabel(u.quality))}"><span class="odc-dot" style="background:${odcQualityColor(u.quality)}"></span>${odcEsc(u.id)}</td>
         <td title="${odcEsc(version)}">${odcEsc(version.slice(0, 8))}${note ? ` <em>${note}</em>` : ''}</td>
@@ -798,14 +868,7 @@ function odcRenderDetail(): void {
     <div class="cc-detail-status cc-status-${status.dot}">${odcEsc(status.text)}</div>
     ${updates}${missing}
     <div class="cc-detail-meta">${String(set.unitIds.length)} area(s) · ${odcFormatSize(odcSelectedBytes(set))}</div>
-    <label class="mask-option" title="Shading of hills and mountains on land, a separate chart drawn over the set's chart">
-      <input type="checkbox" data-odc-terrain data-needs="readwrite"${set.terrain ? ' checked' : ''}${set.busy ? ' disabled' : ''} />
-      Terrain shading${set.shadingBytes > 0 ? ` (${odcFormatSize(set.shadingBytes)})` : ''}
-    </label>
-    <label class="mask-option" title="The depths as S-102 surfaces, a separate chart that plotters reading S-102 shade by depth and draw a safety contour on">
-      <input type="checkbox" data-odc-depths data-needs="readwrite"${set.depths ? ' checked' : ''}${set.busy ? ' disabled' : ''} />
-      Depth surfaces (S-102)${set.surfaceBytes > 0 ? ` (${odcFormatSize(set.surfaceBytes)})` : ''}
-    </label>
+    ${odcOptions(set)}
     <div class="cc-detail-date">To download: ${odcFormatSize(set.downloadBytes)} · Free in the chart folder: ${
       set.freeBytes !== null ? odcFormatSize(set.freeBytes) : 'unknown'
     }</div>
@@ -822,8 +885,10 @@ function odcRenderDetail(): void {
         : ''
     }
     ${
-      set.surfaceFolder && set.surfacesExist
-        ? `<div class="cc-detail-date">Depth surfaces: ${odcEsc(set.surfaceFolder)}</div>`
+      set.surfaceFolder && set.surfacesExist && set.kind === 's100'
+        ? `<div class="cc-detail-date">Exchange set: ${odcEsc(set.surfaceFolder)}${
+            set.lastBuiltAt ? `, built ${odcEsc(new Date(set.lastBuiltAt).toLocaleString())}` : ''
+          }</div>`
         : ''
     }
     ${
@@ -831,6 +896,24 @@ function odcRenderDetail(): void {
         ? `<div class="odc-units-wrap"><table class="odc-units"><thead><tr><th>Area</th><th>Version</th><th>Size</th><th>On disk</th></tr></thead><tbody>${rows}</tbody></table></div>`
         : ''
     }`;
+}
+
+function odcOptions(set: OdcSet): string {
+  const disabled = set.busy ? ' disabled' : '';
+  if (set.kind === 's100') {
+    return `<label class="mask-option" title="The depths as S-102 surfaces, a chart of their own that plotters reading S-102 shade by depth and draw a safety contour on">
+      <input type="checkbox" data-odc-depths data-needs="readwrite"${set.depths ? ' checked' : ''}${disabled} />
+      Depth surfaces (S-102)${set.surfaceBytes > 0 ? ` (${odcFormatSize(set.surfaceBytes)})` : ''}
+    </label>`;
+  }
+  const moved =
+    set.surfaceFolder && set.surfacesExist
+      ? `<div class="cc-detail-date">Depth surfaces (S-102) are in the Open Data Charts (S-100) tab now. This set's folder ${odcEsc(set.surfaceFolder)} goes with its next update.</div>`
+      : '';
+  return `<label class="mask-option" title="Shading of hills and mountains on land, a separate chart drawn over the set's chart">
+      <input type="checkbox" data-odc-terrain data-needs="readwrite"${set.terrain ? ' checked' : ''}${disabled} />
+      Terrain shading${set.shadingBytes > 0 ? ` (${odcFormatSize(set.shadingBytes)})` : ''}
+    </label>${moved}`;
 }
 
 function odcRenderProgress(set: OdcSet | null): void {
@@ -859,7 +942,9 @@ function odcRenderProgress(set: OdcSet | null): void {
         <div class="cc-prog-caption">${
           p.phase === 'downloading'
             ? `${String(p.unitsDone)} of ${String(p.unitsTotal)} · ${odcFormatSize(p.bytesDone)} of ${odcFormatSize(p.bytesTotal)}`
-            : 'Building the chart'
+            : set.kind === 's100'
+              ? 'Writing the exchange set'
+              : 'Building the chart'
         }</div>
         <div class="cc-bar"><div class="cc-bar-fill${indeterminate ? ' cc-bar-indeterminate' : ''}" style="${
           indeterminate ? '' : `width:${String(pct)}%`
@@ -1035,7 +1120,12 @@ function odcWireHandlers(output: HTMLElement): void {
         }
         break;
       case 'delete':
-        if (set && confirm(`Delete the chart set “${set.name}”? Its chart stays in My Charts.`)) {
+        if (
+          set &&
+          confirm(
+            `Delete the chart set “${set.name}”? Its ${set.kind === 's100' ? 'exchange set' : 'chart'} stays in My Charts.`
+          )
+        ) {
           void odcRequest(`${ODC_API}/sets/${encodeURIComponent(set.id)}`, { method: 'DELETE' })
             .catch((error: unknown) => {
               alert(error instanceof Error ? error.message : String(error));
@@ -1097,7 +1187,10 @@ async function odcCreate(): Promise<void> {
     return;
   }
   try {
-    const set = (await odcRequest(`${ODC_API}/sets`, { method: 'POST', json: { name } })) as OdcSet;
+    const set = (await odcRequest(`${ODC_API}/sets`, {
+      method: 'POST',
+      json: { name, kind: odcKind }
+    })) as OdcSet;
     odcActiveId = set.id;
     if (input) {
       input.value = '';

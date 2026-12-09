@@ -1,8 +1,9 @@
 /**
- * A set's S-102 depth surfaces as an S-100 exchange set: one HDF5 file per
- * unit and the CATALOG.XML that lists them, in a folder beside the set's
- * chart. The chart loader serves it like any exchange set, as the chart
- * `<folder>-s102` (docs/hdf5-charts.md).
+ * A set's S-100 datasets as an S-100 exchange set: one file per unit and
+ * product (S-101 cells, S-102 depth surfaces) and the CATALOG.XML that lists
+ * them, in a folder named like the set. The chart loader serves it like any
+ * exchange set: the cells as the chart `<folder>`, the surfaces as
+ * `<folder>-s102` (docs/s101-charts.md, docs/hdf5-charts.md).
  */
 
 import fs from 'fs';
@@ -12,29 +13,41 @@ import { parseUnitId, unitBounds } from './tiles.js';
 const CATALOG = 'CATALOG.XML';
 /** Names the set that wrote the folder, so a build cut short can take it up again. */
 const OWNER = '.open-data-set';
-/** S-102 datasets are named 102, a four-character producer code, then free text. */
-const FILE_PREFIX = '102ODCX';
-const FILE_NAME = /^102ODCX(Z9-\d{1,3}-\d{1,3})\.h5$/;
-// What placing a surface or the catalog leaves when it stops halfway.
-const TEMPORARY = /^\.(102ODCXZ9-\d{1,3}-\d{1,3}\.h5|CATALOG\.XML)\.tmp$/;
+export type ExchangeProduct = 'S-101' | 'S-102';
+/** S-1xx datasets are named 1xx, a four-character producer code, then free text. */
+const FILE_PREFIX: Record<ExchangeProduct, string> = { 'S-101': '101ODCX', 'S-102': '102ODCX' };
+const EXTENSION: Record<ExchangeProduct, string> = { 'S-101': '000', 'S-102': 'h5' };
+const FILE_NAME = /^10[12]ODCXZ9-\d{1,3}-\d{1,3}\.(000|h5)$/;
+// What placing a file or the catalog leaves when it stops halfway.
+const TEMPORARY = /^\.(10[12]ODCXZ9-\d{1,3}-\d{1,3}\.(000|h5)|CATALOG\.XML)\.tmp$/;
+// The S-101 display scales of a unit's zoom range, z17 to z9, as open-data-charts writes them in the cell.
+const S101_SCALES = { maximum: 4000, optimum: 22000, minimum: 1500000 };
 
-export function surfaceFileName(unitId: string): string {
-  return `${FILE_PREFIX}${unitId.toUpperCase()}.h5`;
+export function surfaceFileName(unitId: string, product: ExchangeProduct): string {
+  return `${FILE_PREFIX[product]}${unitId.toUpperCase()}.${EXTENSION[product]}`;
 }
 
 export interface SurfaceSource {
+  product: ExchangeProduct;
   id: string;
-  /** The downloaded surface. */
+  /** The downloaded file. */
   file: string;
 }
 
 export interface SurfaceEntry {
+  product: ExchangeProduct;
   id: string;
   /** When the unit was built (ISO 8601), if the index says. */
   built?: string;
 }
 
 const decimal = (value: number): string => `<gco:Decimal>${String(value)}</gco:Decimal>`;
+const scales = `      <S100XC:dataCoverage>
+        <S100XC:maximumDisplayScale>${String(S101_SCALES.maximum)}</S100XC:maximumDisplayScale>
+        <S100XC:minimumDisplayScale>${String(S101_SCALES.minimum)}</S100XC:minimumDisplayScale>
+        <S100XC:optimumDisplayScale>${String(S101_SCALES.optimum)}</S100XC:optimumDisplayScale>
+      </S100XC:dataCoverage>
+`;
 
 function datasetXml(entry: SurfaceEntry): string | null {
   const tile = parseUnitId(entry.id);
@@ -45,25 +58,25 @@ function datasetXml(entry: SurfaceEntry): string | null {
   const issueDate = /^\d{4}-\d{2}-\d{2}/.exec(entry.built ?? '')?.[0];
   return `  <S100XC:datasetDiscoveryMetadata>
     <S100XC:S100_DatasetDiscoveryMetadata>
-      <S100XC:fileName>file:/${surfaceFileName(entry.id)}</S100XC:fileName>
+      <S100XC:fileName>file:/${surfaceFileName(entry.id, entry.product)}</S100XC:fileName>
       <S100XC:purpose>newDataset</S100XC:purpose>
       <S100XC:notForNavigation>true</S100XC:notForNavigation>
       <S100XC:editionNumber>1</S100XC:editionNumber>
       <S100XC:updateNumber>0</S100XC:updateNumber>
-${issueDate ? `      <S100XC:issueDate>${issueDate}</S100XC:issueDate>\n` : ''}      <S100XC:boundingBox>
+${issueDate ? `      <S100XC:issueDate>${issueDate}</S100XC:issueDate>\n` : ''}${entry.product === 'S-101' ? scales : ''}      <S100XC:boundingBox>
         <gex:westBoundLongitude>${decimal(west)}</gex:westBoundLongitude>
         <gex:eastBoundLongitude>${decimal(east)}</gex:eastBoundLongitude>
         <gex:southBoundLatitude>${decimal(south)}</gex:southBoundLatitude>
         <gex:northBoundLatitude>${decimal(north)}</gex:northBoundLatitude>
       </S100XC:boundingBox>
-      <S100XC:productSpecification><S100XC:productIdentifier>S-102</S100XC:productIdentifier></S100XC:productSpecification>
+      <S100XC:productSpecification><S100XC:productIdentifier>${entry.product}</S100XC:productIdentifier></S100XC:productSpecification>
     </S100XC:S100_DatasetDiscoveryMetadata>
   </S100XC:datasetDiscoveryMetadata>`;
 }
 
 export function surfaceCatalog(entries: readonly SurfaceEntry[]): string {
   const datasets = [...entries]
-    .sort((a, b) => a.id.localeCompare(b.id))
+    .sort((a, b) => a.product.localeCompare(b.product) || a.id.localeCompare(b.id))
     .map(datasetXml)
     .filter((x) => x !== null);
   return `<?xml version="1.0" encoding="UTF-8"?>
@@ -82,7 +95,7 @@ export function surfaceFolderOwner(dir: string): string | null {
   }
 }
 
-/** Whether set `setId` may write its surfaces into `dir`: a folder that is not there yet, or its own. */
+/** Whether set `setId` may write its exchange set into `dir`: a folder that is not there yet, or its own. */
 export function surfaceFolderClaimable(dir: string, setId: string): boolean {
   return !fs.existsSync(dir) || surfaceFolderOwner(dir) === setId;
 }
@@ -109,7 +122,7 @@ async function createMarkedFolder(dir: string, setId: string): Promise<void> {
   try {
     await fs.promises.writeFile(path.join(staging, OWNER), `${setId}\n`);
     if (fs.existsSync(dir)) {
-      throw new Error(`${path.basename(dir)} appeared while its surfaces were being prepared`);
+      throw new Error(`${path.basename(dir)} appeared while its exchange set was being prepared`);
     }
     await fs.promises.rename(staging, dir);
   } catch (error) {
@@ -132,8 +145,8 @@ async function stageWhole(file: string, target: string): Promise<string> {
 
 /**
  * Brings the exchange set in `dir` to `entries`: the new and changed
- * surfaces and the catalog are staged beside their places, then renamed
- * into them, surfaces first, then the files the catalog no longer lists
+ * files and the catalog are staged beside their places, then renamed
+ * into them, the files first, then the files the catalog no longer lists
  * go, so the loader never sees a catalog naming a missing file. With no
  * entries the set's own files go and the folder too, if nothing else is in it.
  * Files are placed asynchronously: a copy across file systems takes a while.
@@ -155,11 +168,11 @@ export async function writeSurfaces(
     }
     throw new Error(`${path.basename(dir)} holds files of another set or of the user`);
   }
-  const keep = new Set(entries.map((e) => surfaceFileName(e.id)));
+  const keep = new Set(entries.map((e) => surfaceFileName(e.id, e.product)));
   if (entries.length > 0) {
     const staged: [string, string][] = [];
     for (const s of add) {
-      const target = path.join(dir, surfaceFileName(s.id));
+      const target = path.join(dir, surfaceFileName(s.id, s.product));
       staged.push([await stageWhole(s.file, target), target]);
     }
     const catalog = path.join(dir, `.${CATALOG}.tmp`);
