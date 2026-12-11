@@ -1731,14 +1731,30 @@ describe('building a set from a local index', () => {
     );
 
     // A build stopped after its catalog went in but before the set was saved
-    // leaves a list naming a cell that is gone: a unit kept as it is lists only the files it has.
+    // leaves a list naming the cells that catalog replaced: a unit kept as it is
+    // is listed as published, with the cell the newer version added.
+    const added = '101ODCXZ12-3947-2307.000';
+    const v3 = [...v2, cellOf(added, body(added))];
+    await writeSurfaces(
+      folder,
+      'set-1',
+      [
+        {
+          ...entry,
+          file: zipOf(path.join(dir, 'v3.zip'), [...names.slice(0, 2), added]),
+          cells: v3
+        }
+      ],
+      [{ ...entry, cells: v3 }]
+    );
     await writeSurfaces(folder, 'set-1', [], [{ ...entry, cells: v1 }]);
     const kept = await readExchangeSets(folder);
     assert.deepStrictEqual(kept?.s101?.cells.map((c) => c.name).sort(), [
       '101ODCXZ12-3945-2307',
+      '101ODCXZ12-3947-2307',
       '101ODCXZ9-493-288'
     ]);
-    assert.ok(fs.existsSync(path.join(folder, names[1])));
+    assert.deepStrictEqual(fs.readFileSync(path.join(folder, added)), body(added));
   });
 
   it('publishes no catalog once the build is cancelled', async () => {

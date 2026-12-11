@@ -12,7 +12,8 @@ import fs from 'fs';
 import path from 'path';
 import { pipeline } from 'stream/promises';
 import unzipper from 'unzipper';
-import { parseUnitId, unitBounds } from './tiles.js';
+import { readExchangeSets } from '../s100-exchange-set.js';
+import { parseUnitId, UNIT_ZOOM, unitBounds, unitId } from './tiles.js';
 
 const CATALOG = 'CATALOG.XML';
 /** Names the set that wrote the folder, so a build cut short can take it up again. */
@@ -236,6 +237,48 @@ async function stageCells(
   return staged;
 }
 
+const CELL_FILE = /^101ODCXZ(\d+)-(\d+)-(\d+)\.000$/;
+
+/**
+ * The cells the published catalog in `dir` lists, by unit. Files go in before
+ * the catalog names them and leave after it stops, so it names only files that
+ * are there, whatever the saved set says after a build that was stopped.
+ */
+async function publishedCells(
+  dir: string,
+  stale: ReadonlyMap<string, ExchangeCell>
+): Promise<Map<string, ExchangeCell[]>> {
+  const byUnit = new Map<string, ExchangeCell[]>();
+  for (const cell of (await readExchangeSets(dir))?.s101?.cells ?? []) {
+    const file = cell.files[0];
+    const [, z, x, y] = (CELL_FILE.exec(file) ?? []).map(Number);
+    const { minimumDisplayScale, optimumDisplayScale, maximumDisplayScale } = cell;
+    if (
+      z === undefined ||
+      z < UNIT_ZOOM ||
+      minimumDisplayScale === undefined ||
+      optimumDisplayScale === undefined ||
+      maximumDisplayScale === undefined
+    ) {
+      continue;
+    }
+    const shift = z - UNIT_ZOOM;
+    const unit = unitId({ x: Math.floor(x / 2 ** shift), y: Math.floor(y / 2 ** shift) });
+    const cells = byUnit.get(unit) ?? [];
+    cells.push({
+      dataset: file,
+      bbox: cell.bounds,
+      minimumDisplayScale,
+      optimumDisplayScale,
+      maximumDisplayScale,
+      // Only a cell being placed is checked against its hash.
+      sha256: stale.get(file)?.sha256 ?? ''
+    });
+    byUnit.set(unit, cells);
+  }
+  return byUnit;
+}
+
 /**
  * Brings the exchange set in `dir` to `entries`: the new and changed
  * files and the catalog are staged beside their places, then renamed
@@ -263,6 +306,11 @@ export async function writeSurfaces(
   }
   let keep = new Set<string>();
   if (entries.length > 0) {
+    const added = new Set(add.filter((s) => s.product === 'S-101').map((s) => s.id));
+    const stale = new Map(
+      entries.flatMap((e) => e.cells ?? []).map((cell) => [cell.dataset, cell] as const)
+    );
+    const published = await publishedCells(dir, stale);
     const staged: [string, string][] = [];
     const catalog = path.join(dir, `.${CATALOG}.tmp`);
     try {
@@ -274,17 +322,19 @@ export async function writeSurfaces(
           staged.push([await stageWhole(s.file, target), target]);
         }
       }
-      // A unit kept from an earlier build is listed with the files it has: a build
-      // stopped after its catalog went in but before the set was saved leaves a
-      // cell list naming files that are gone.
+      // A unit kept from an earlier build is listed as the published catalog has it:
+      // a build stopped after its catalog went in but before the set was saved
+      // leaves a cell list naming the cells that catalog replaced.
       const placed = new Set(staged.map(([, target]) => path.basename(target)));
       const present = (file: string): boolean =>
         placed.has(file) || fs.existsSync(path.join(dir, file));
-      const listed = entries.map((e) =>
-        e.product === 'S-101' && e.cells
-          ? { ...e, cells: e.cells.filter((cell) => present(cell.dataset)) }
-          : e
-      );
+      const listed = entries.map((e) => {
+        if (e.product !== 'S-101' || !e.cells || added.has(e.id)) {
+          return e;
+        }
+        const cells = published.get(e.id) ?? e.cells;
+        return { ...e, cells: cells.filter((cell) => present(cell.dataset)) };
+      });
       keep = new Set(listed.flatMap(datasetsOf).map((d) => d.file));
       await fs.promises.writeFile(catalog, surfaceCatalog(listed));
     } catch (error) {
