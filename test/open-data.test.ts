@@ -622,6 +622,18 @@ describe('planning an S-100 set’s exchange set', () => {
     );
   });
 
+  it('skips a unit whose id spells its tile another way', () => {
+    const result = interpretOpenDataIndex({
+      schemaVersion: 1,
+      ...indexOf([a1, { ...unit('z9-49-28', 'v1'), id: 'z9-049-028' }])
+    });
+    assert.ok(result.ok);
+    assert.deepStrictEqual(
+      result.index.units.map((u) => u.id),
+      [a1.id]
+    );
+  });
+
   it('drops cells that lie outside their unit or are named twice', () => {
     const [overview, detail] = cell('v1', 493).cells;
     const result = interpretOpenDataIndex({
@@ -1669,7 +1681,8 @@ describe('building a set from a local index', () => {
       '101ODCXZ9-493-288'
     ]);
 
-    const wrong = [{ ...v2[0], sha256: 'f'.repeat(64) }];
+    // The first cell matches, the second does not: neither is left staged.
+    const wrong = [v2[0], { ...v2[1], sha256: 'f'.repeat(64) }];
     await assert.rejects(
       writeSurfaces(
         folder,
@@ -1680,6 +1693,10 @@ describe('building a set from a local index', () => {
       { message: /does not match the index/ }
     );
     assert.ok(fs.existsSync(path.join(folder, names[1])));
+    assert.deepStrictEqual(
+      fs.readdirSync(folder).filter((n) => n.endsWith('.tmp')),
+      []
+    );
   });
 
   it('publishes no catalog once the build is cancelled', async () => {

@@ -201,29 +201,37 @@ async function stageCells(
 ): Promise<[string, string][]> {
   const files = new Map((await unzipper.Open.file(zip)).files.map((f) => [f.path, f]));
   const staged: [string, string][] = [];
-  for (const cell of cells) {
-    const entry = files.get(cell.dataset);
-    if (!entry || entry.type !== 'File') {
-      throw new Error(`${path.basename(zip)} has no cell ${cell.dataset}`);
+  let tmp: string | null = null;
+  try {
+    for (const cell of cells) {
+      const entry = files.get(cell.dataset);
+      if (!entry || entry.type !== 'File') {
+        throw new Error(`${path.basename(zip)} has no cell ${cell.dataset}`);
+      }
+      const target = path.join(dir, cell.dataset);
+      tmp = stagingPath(target);
+      const hash = crypto.createHash('sha256');
+      await pipeline(
+        entry.stream(),
+        async function* (chunks: AsyncIterable<Buffer>) {
+          for await (const chunk of chunks) {
+            hash.update(chunk);
+            yield chunk;
+          }
+        },
+        fs.createWriteStream(tmp)
+      );
+      if (hash.digest('hex') !== cell.sha256.toLowerCase()) {
+        throw new Error(`${cell.dataset} in ${path.basename(zip)} does not match the index`);
+      }
+      staged.push([tmp, target]);
+      tmp = null;
     }
-    const target = path.join(dir, cell.dataset);
-    const tmp = stagingPath(target);
-    const hash = crypto.createHash('sha256');
-    await pipeline(
-      entry.stream(),
-      async function* (chunks: AsyncIterable<Buffer>) {
-        for await (const chunk of chunks) {
-          hash.update(chunk);
-          yield chunk;
-        }
-      },
-      fs.createWriteStream(tmp)
-    );
-    if (hash.digest('hex') !== cell.sha256.toLowerCase()) {
-      await fs.promises.rm(tmp, { force: true });
-      throw new Error(`${cell.dataset} in ${path.basename(zip)} does not match the index`);
-    }
-    staged.push([tmp, target]);
+  } catch (error) {
+    // The cells staged so far, and a partly written one, are this extraction's alone.
+    const left = [...staged.map(([staging]) => staging), ...(tmp === null ? [] : [tmp])];
+    await Promise.all(left.map((file) => fs.promises.rm(file, { force: true })));
+    throw error;
   }
   return staged;
 }

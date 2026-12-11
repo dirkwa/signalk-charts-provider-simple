@@ -9,7 +9,7 @@
 
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { parseUnitId, UNIT_ZOOM } from './tiles.js';
+import { parseUnitId, UNIT_ZOOM, unitId } from './tiles.js';
 
 export const OPEN_DATA_INDEX_SCHEMA_VERSION = 1;
 
@@ -177,11 +177,15 @@ function cellsInUnit(s101: OpenDataS101, unit: OpenDataUnit): boolean {
   );
 }
 
-/** A unit whose id, tile and zoom range agree, so its rows can be told apart. */
+/**
+ * A unit whose id, tile and zoom range agree, so its rows can be told apart.
+ * Its id is the tile's one spelling: two ids for one tile would claim the same cells.
+ */
 function isUsableUnit(unit: OpenDataUnit): boolean {
   const tile = parseUnitId(unit.id);
   return (
     tile !== null &&
+    unitId(tile) === unit.id &&
     tile.x === unit.x &&
     tile.y === unit.y &&
     unit.minzoom >= UNIT_ZOOM &&
