@@ -261,7 +261,7 @@ export async function writeSurfaces(
     }
     throw new Error(`${path.basename(dir)} holds files of another set or of the user`);
   }
-  const keep = new Set(entries.flatMap(datasetsOf).map((d) => d.file));
+  let keep = new Set<string>();
   if (entries.length > 0) {
     const staged: [string, string][] = [];
     const catalog = path.join(dir, `.${CATALOG}.tmp`);
@@ -274,7 +274,19 @@ export async function writeSurfaces(
           staged.push([await stageWhole(s.file, target), target]);
         }
       }
-      await fs.promises.writeFile(catalog, surfaceCatalog(entries));
+      // A unit kept from an earlier build is listed with the files it has: a build
+      // stopped after its catalog went in but before the set was saved leaves a
+      // cell list naming files that are gone.
+      const placed = new Set(staged.map(([, target]) => path.basename(target)));
+      const present = (file: string): boolean =>
+        placed.has(file) || fs.existsSync(path.join(dir, file));
+      const listed = entries.map((e) =>
+        e.product === 'S-101' && e.cells
+          ? { ...e, cells: e.cells.filter((cell) => present(cell.dataset)) }
+          : e
+      );
+      keep = new Set(listed.flatMap(datasetsOf).map((d) => d.file));
+      await fs.promises.writeFile(catalog, surfaceCatalog(listed));
     } catch (error) {
       await Promise.all(
         [...staged.map(([tmp]) => tmp), catalog].map((file) =>

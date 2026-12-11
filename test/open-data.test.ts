@@ -1729,6 +1729,16 @@ describe('building a set from a local index', () => {
       fs.readdirSync(folder).filter((n) => n.endsWith('.tmp')),
       []
     );
+
+    // A build stopped after its catalog went in but before the set was saved
+    // leaves a list naming a cell that is gone: a unit kept as it is lists only the files it has.
+    await writeSurfaces(folder, 'set-1', [], [{ ...entry, cells: v1 }]);
+    const kept = await readExchangeSets(folder);
+    assert.deepStrictEqual(kept?.s101?.cells.map((c) => c.name).sort(), [
+      '101ODCXZ12-3945-2307',
+      '101ODCXZ9-493-288'
+    ]);
+    assert.ok(fs.existsSync(path.join(folder, names[1])));
   });
 
   it('publishes no catalog once the build is cancelled', async () => {
