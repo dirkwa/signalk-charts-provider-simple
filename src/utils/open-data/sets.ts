@@ -245,8 +245,8 @@ function wantedSurfaces(set: OpenDataSet, index: OpenDataIndex): SurfaceToAdd[] 
   const out: SurfaceToAdd[] = [];
   for (const id of set.unitIds) {
     const unit = units.get(id);
-    if (unit?.s101 && wants(set, 'S-101')) {
-      out.push({ ...unit.s101, product: 'S-101', id, version: unit.version });
+    if (unit?.s101Cells && wants(set, 'S-101')) {
+      out.push({ ...unit.s101Cells, product: 'S-101', id, version: unit.version });
     }
     if (unit?.s102 && wants(set, 'S-102')) {
       out.push({ ...unit.s102, product: 'S-102', id, version: unit.version });

@@ -523,7 +523,7 @@ describe('planning an S-100 set’s exchange set', () => {
     ]
   });
   const both = (version: string, x: number) => ({
-    s101: cell(version, x),
+    s101Cells: cell(version, x),
     s102: surface(version)
   });
   const a1 = unit('z9-492-288', 'v1', both('v1', 492));
@@ -551,7 +551,7 @@ describe('planning an S-100 set’s exchange set', () => {
     const held = { [a1.id]: 'v1', [b1.id]: 'v1' };
     assert.deepStrictEqual(afterSurfaces(set, plan, false), {
       cells: held,
-      cellLists: { [a1.id]: a1.s101?.cells, [b1.id]: b1.s101?.cells },
+      cellLists: { [a1.id]: a1.s101Cells?.cells, [b1.id]: b1.s101Cells?.cells },
       surfaces: held
     });
     assert.strictEqual(
@@ -610,11 +610,11 @@ describe('planning an S-100 set’s exchange set', () => {
   it('drops a cell the index entry cannot describe and keeps the unit', () => {
     const result = interpretOpenDataIndex({
       schemaVersion: 1,
-      ...indexOf([a1, { ...b1, s101: { ...cell('v1', 493), size: 0 } }])
+      ...indexOf([a1, { ...b1, s101Cells: { ...cell('v1', 493), size: 0 } }])
     });
     assert.ok(result.ok);
     assert.deepStrictEqual(
-      result.index.units.map((u) => [u.id, u.s101 !== undefined, u.s102 !== undefined]),
+      result.index.units.map((u) => [u.id, u.s101Cells !== undefined, u.s102 !== undefined]),
       [
         [a1.id, true, true],
         [b1.id, false, true]
@@ -627,14 +627,14 @@ describe('planning an S-100 set’s exchange set', () => {
     const result = interpretOpenDataIndex({
       schemaVersion: 1,
       ...indexOf([
-        { ...a1, s101: cell('v1', 493) },
-        { ...b1, s101: { ...cell('v1', 493), cells: [overview, detail, detail] } },
-        unit('z9-494-288', 'v1', { s101: cell('v1', 494) })
+        { ...a1, s101Cells: cell('v1', 493) },
+        { ...b1, s101Cells: { ...cell('v1', 493), cells: [overview, detail, detail] } },
+        unit('z9-494-288', 'v1', { s101Cells: cell('v1', 494) })
       ])
     });
     assert.ok(result.ok);
     assert.deepStrictEqual(
-      result.index.units.map((u) => [u.id, u.s101 !== undefined]),
+      result.index.units.map((u) => [u.id, u.s101Cells !== undefined]),
       [
         [a1.id, false],
         [b1.id, false],
@@ -1277,7 +1277,10 @@ describe('building a set from a local index', () => {
     };
     const units = [
       unit('z9-492-288', 'v1', { ...land, hillshade: { ...shade, minzoom: 9, maxzoom: 12 } }),
-      unit('z9-493-288', 'v1', { ...sea, ...(withSurface ? { s101: cell, s102: surface } : {}) })
+      unit('z9-493-288', 'v1', {
+        ...sea,
+        ...(withSurface ? { s101Cells: cell, s102: surface } : {})
+      })
     ];
     server.files.set(
       `/${prefix}/index.json`,

@@ -114,7 +114,7 @@ const UnitSchema = Type.Object({
   surveys: Type.Optional(Type.Number()),
   changes: Type.Optional(Type.String()),
   hillshade: Type.Optional(HillshadeSchema),
-  s101: Type.Optional(S101Schema),
+  s101Cells: Type.Optional(S101Schema),
   s102: Type.Optional(S102Schema)
 });
 
@@ -149,7 +149,7 @@ function withoutUnreadableExtras(item: unknown): unknown {
   if (item === null || typeof item !== 'object') {
     return item;
   }
-  const { hillshade, s101, s102, ...unit } = item as Record<string, unknown>;
+  const { hillshade, s101Cells, s102, ...unit } = item as Record<string, unknown>;
   return {
     ...unit,
     ...(Value.Check(HillshadeSchema, hillshade) &&
@@ -157,7 +157,7 @@ function withoutUnreadableExtras(item: unknown): unknown {
     hillshade.minzoom <= hillshade.maxzoom
       ? { hillshade }
       : {}),
-    ...(Value.Check(S101Schema, s101) ? { s101 } : {}),
+    ...(Value.Check(S101Schema, s101Cells) ? { s101Cells } : {}),
     ...(Value.Check(S102Schema, s102) ? { s102 } : {})
   };
 }
@@ -230,8 +230,8 @@ export function interpretOpenDataIndex(raw: unknown): InterpretedOpenDataIndex {
     const item = withoutUnreadableExtras(raw);
     if (Value.Check(UnitSchema, item) && isUsableUnit(item) && !unitIds.has(item.id)) {
       unitIds.add(item.id);
-      const { s101, ...rest } = item;
-      units.push(s101 && cellsInUnit(s101, item) ? item : rest);
+      const { s101Cells, ...rest } = item;
+      units.push(s101Cells && cellsInUnit(s101Cells, item) ? item : rest);
     } else {
       skipped++;
     }
