@@ -641,7 +641,14 @@ describe('planning an S-100 set’s exchange set', () => {
       ...indexOf([
         { ...a1, s101Cells: cell('v1', 493) },
         { ...b1, s101Cells: { ...cell('v1', 493), cells: [overview, detail, detail] } },
-        unit('z9-494-288', 'v1', { s101Cells: cell('v1', 494) })
+        unit('z9-494-288', 'v1', { s101Cells: cell('v1', 494) }),
+        // At z41 the shifts wrap around and would place this cell in its unit.
+        unit('z9-495-288', 'v1', {
+          s101Cells: {
+            ...cell('v1', 495),
+            cells: [{ ...cell('v1', 495).cells[0], dataset: '101ODCXZ41-495-288.000' }]
+          }
+        })
       ])
     });
     assert.ok(result.ok);
@@ -650,7 +657,8 @@ describe('planning an S-100 set’s exchange set', () => {
       [
         [a1.id, false],
         [b1.id, false],
-        ['z9-494-288', true]
+        ['z9-494-288', true],
+        ['z9-495-288', false]
       ]
     );
   });
@@ -1693,6 +1701,30 @@ describe('building a set from a local index', () => {
       { message: /does not match the index/ }
     );
     assert.ok(fs.existsSync(path.join(folder, names[1])));
+    assert.deepStrictEqual(
+      fs.readdirSync(folder).filter((n) => n.endsWith('.tmp')),
+      []
+    );
+
+    // One unit's cells are staged, the next unit's fail: none of them is left staged.
+    const other = { product: 'S-101', id: 'z9-494-288' } as const;
+    const otherName = '101ODCXZ9-494-288.000';
+    const otherCells = [{ ...cellOf(otherName, body(otherName)), sha256: 'f'.repeat(64) }];
+    await assert.rejects(
+      writeSurfaces(
+        folder,
+        'set-1',
+        [
+          { ...entry, file: path.join(dir, 'v2.zip'), cells: v2 },
+          { ...other, file: zipOf(path.join(dir, 'other.zip'), [otherName]), cells: otherCells }
+        ],
+        [
+          { ...entry, cells: v2 },
+          { ...other, cells: otherCells }
+        ]
+      ),
+      { message: /does not match the index/ }
+    );
     assert.deepStrictEqual(
       fs.readdirSync(folder).filter((n) => n.endsWith('.tmp')),
       []

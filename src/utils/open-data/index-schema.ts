@@ -163,6 +163,8 @@ function withoutUnreadableExtras(item: unknown): unknown {
 }
 
 const CELL_TILE = /^101ODCXZ(\d+)-(\d+)-(\d+)\.000$/;
+// Tile x and y at this zoom still fit the 32 bits JavaScript shifts in.
+const MAX_CELL_ZOOM = 24;
 
 /** Cells named once each, every one over a tile inside the unit, so units never share a file. */
 function cellsInUnit(s101: OpenDataS101, unit: OpenDataUnit): boolean {
@@ -172,7 +174,7 @@ function cellsInUnit(s101: OpenDataS101, unit: OpenDataUnit): boolean {
     s101.cells.every((c) => {
       const [, z, x, y] = (CELL_TILE.exec(c.dataset) ?? []).map(Number);
       const shift = z - UNIT_ZOOM;
-      return shift >= 0 && x >> shift === unit.x && y >> shift === unit.y;
+      return z <= MAX_CELL_ZOOM && shift >= 0 && x >> shift === unit.x && y >> shift === unit.y;
     })
   );
 }

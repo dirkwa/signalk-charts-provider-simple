@@ -264,16 +264,25 @@ export async function writeSurfaces(
   const keep = new Set(entries.flatMap(datasetsOf).map((d) => d.file));
   if (entries.length > 0) {
     const staged: [string, string][] = [];
-    for (const s of add) {
-      if (s.cells) {
-        staged.push(...(await stageCells(s.file, s.cells, dir)));
-      } else {
-        const target = path.join(dir, surfaceFileName(s.id, s.product));
-        staged.push([await stageWhole(s.file, target), target]);
-      }
-    }
     const catalog = path.join(dir, `.${CATALOG}.tmp`);
-    await fs.promises.writeFile(catalog, surfaceCatalog(entries));
+    try {
+      for (const s of add) {
+        if (s.cells) {
+          staged.push(...(await stageCells(s.file, s.cells, dir)));
+        } else {
+          const target = path.join(dir, surfaceFileName(s.id, s.product));
+          staged.push([await stageWhole(s.file, target), target]);
+        }
+      }
+      await fs.promises.writeFile(catalog, surfaceCatalog(entries));
+    } catch (error) {
+      await Promise.all(
+        [...staged.map(([tmp]) => tmp), catalog].map((file) =>
+          fs.promises.rm(file, { force: true })
+        )
+      );
+      throw error;
+    }
     staged.push([catalog, path.join(dir, CATALOG)]);
     commit();
     for (const [tmp, target] of staged) {
