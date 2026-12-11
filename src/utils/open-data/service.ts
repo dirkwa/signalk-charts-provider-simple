@@ -721,7 +721,11 @@ export class OpenDataCharts {
     const held = afterSurfaces(current, plan, set.surfaceFolder !== null && fs.existsSync(dir));
     const built = new Map(index.units.map((u) => [u.id, u.built]));
     const entries = [
-      ...Object.keys(held.cells).map((id) => ({ product: 'S-101' as const, id })),
+      ...Object.keys(held.cells).map((id) => ({
+        product: 'S-101' as const,
+        id,
+        ...(id in held.cellLists ? { cells: held.cellLists[id] } : {})
+      })),
       ...Object.keys(held.surfaces).map((id) => ({ product: 'S-102' as const, id }))
     ].map((e) => ({ ...e, built: built.get(e.id) }));
     await writeSurfaces(
@@ -730,7 +734,8 @@ export class OpenDataCharts {
       plan.add.map((s) => ({
         product: s.product,
         id: s.id,
-        file: this.cache.file(cacheKind(s.product), s.id, s.version)
+        file: this.cache.file(cacheKind(s.product), s.id, s.version),
+        ...(s.cells ? { cells: s.cells } : {})
       })),
       entries,
       () => {

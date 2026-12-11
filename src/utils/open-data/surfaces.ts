@@ -1,13 +1,17 @@
 /**
- * A set's S-100 datasets as an S-100 exchange set: one file per unit and
- * product (S-101 cells, S-102 depth surfaces) and the CATALOG.XML that lists
- * them, in a folder named like the set. The chart loader serves it like any
+ * A set's S-100 datasets as an S-100 exchange set: each unit's S-101 cells
+ * (an overview cell and detail cells, from the unit's zip), its S-102 depth
+ * surface, and the CATALOG.XML that lists them with each cell's display
+ * scales, in a folder named like the set. The chart loader serves it like any
  * exchange set: the cells as the chart `<folder>`, the surfaces as
  * `<folder>-s102` (docs/s101-charts.md, docs/hdf5-charts.md).
  */
 
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { pipeline } from 'stream/promises';
+import unzipper from 'unzipper';
 import { parseUnitId, unitBounds } from './tiles.js';
 
 const CATALOG = 'CATALOG.XML';
@@ -17,21 +21,31 @@ export type ExchangeProduct = 'S-101' | 'S-102';
 /** S-1xx datasets are named 1xx, a four-character producer code, then free text. */
 const FILE_PREFIX: Record<ExchangeProduct, string> = { 'S-101': '101ODCX', 'S-102': '102ODCX' };
 const EXTENSION: Record<ExchangeProduct, string> = { 'S-101': '000', 'S-102': 'h5' };
-const FILE_NAME = /^10[12]ODCXZ9-\d{1,3}-\d{1,3}\.(000|h5)$/;
+const FILE_NAME = /^10[12]ODCXZ\d{1,2}-\d{1,7}-\d{1,7}\.(000|h5)$/;
 // What placing a file or the catalog leaves when it stops halfway.
-const TEMPORARY = /^\.(10[12]ODCXZ9-\d{1,3}-\d{1,3}\.(000|h5)|CATALOG\.XML)\.tmp$/;
-// The S-101 display scales of a unit's zoom range, z17 to z9, as open-data-charts writes them in the cell.
-const S101_SCALES = { maximum: 4000, optimum: 22000, minimum: 1500000 };
+const TEMPORARY = /^\.(10[12]ODCXZ\d{1,2}-\d{1,7}-\d{1,7}\.(000|h5)|CATALOG\.XML)\.tmp$/;
 
 export function surfaceFileName(unitId: string, product: ExchangeProduct): string {
   return `${FILE_PREFIX[product]}${unitId.toUpperCase()}.${EXTENSION[product]}`;
 }
 
+/** An S-101 cell as the index lists it. */
+export interface ExchangeCell {
+  dataset: string;
+  bbox: [number, number, number, number];
+  minimumDisplayScale: number;
+  optimumDisplayScale: number;
+  maximumDisplayScale: number;
+  sha256: string;
+}
+
 export interface SurfaceSource {
   product: ExchangeProduct;
   id: string;
-  /** The downloaded file. */
+  /** The downloaded file: the S-102 surface, or the zip of the unit's S-101 cells. */
   file: string;
+  /** The S-101 cells to take out of the zip. */
+  cells?: readonly ExchangeCell[];
 }
 
 export interface SurfaceEntry {
@@ -39,46 +53,79 @@ export interface SurfaceEntry {
   id: string;
   /** When the unit was built (ISO 8601), if the index says. */
   built?: string;
+  /** The unit's S-101 cells; an S-101 entry without them is one cell over the unit, named like a surface. */
+  cells?: readonly ExchangeCell[];
 }
 
 const decimal = (value: number): string => `<gco:Decimal>${String(value)}</gco:Decimal>`;
-const scales = `      <S100XC:dataCoverage>
-        <S100XC:maximumDisplayScale>${String(S101_SCALES.maximum)}</S100XC:maximumDisplayScale>
-        <S100XC:minimumDisplayScale>${String(S101_SCALES.minimum)}</S100XC:minimumDisplayScale>
-        <S100XC:optimumDisplayScale>${String(S101_SCALES.optimum)}</S100XC:optimumDisplayScale>
+
+interface CatalogDataset {
+  file: string;
+  product: ExchangeProduct;
+  bounds: [number, number, number, number];
+  built?: string;
+  cell?: ExchangeCell;
+}
+
+/** The files an entry puts in the exchange set. */
+function datasetsOf(entry: SurfaceEntry): CatalogDataset[] {
+  if (entry.product === 'S-101' && entry.cells) {
+    return entry.cells.map((cell) => ({
+      file: cell.dataset,
+      product: entry.product,
+      bounds: cell.bbox,
+      built: entry.built,
+      cell
+    }));
+  }
+  const tile = parseUnitId(entry.id);
+  return tile
+    ? [
+        {
+          file: surfaceFileName(entry.id, entry.product),
+          product: entry.product,
+          bounds: unitBounds(tile),
+          built: entry.built
+        }
+      ]
+    : [];
+}
+
+function scalesXml(cell: ExchangeCell): string {
+  return `      <S100XC:dataCoverage>
+        <S100XC:maximumDisplayScale>${String(cell.maximumDisplayScale)}</S100XC:maximumDisplayScale>
+        <S100XC:minimumDisplayScale>${String(cell.minimumDisplayScale)}</S100XC:minimumDisplayScale>
+        <S100XC:optimumDisplayScale>${String(cell.optimumDisplayScale)}</S100XC:optimumDisplayScale>
       </S100XC:dataCoverage>
 `;
+}
 
-function datasetXml(entry: SurfaceEntry): string | null {
-  const tile = parseUnitId(entry.id);
-  if (!tile) {
-    return null;
-  }
-  const [west, south, east, north] = unitBounds(tile);
-  const issueDate = /^\d{4}-\d{2}-\d{2}/.exec(entry.built ?? '')?.[0];
+function datasetXml(dataset: CatalogDataset): string {
+  const [west, south, east, north] = dataset.bounds;
+  const issueDate = /^\d{4}-\d{2}-\d{2}/.exec(dataset.built ?? '')?.[0];
   return `  <S100XC:datasetDiscoveryMetadata>
     <S100XC:S100_DatasetDiscoveryMetadata>
-      <S100XC:fileName>file:/${surfaceFileName(entry.id, entry.product)}</S100XC:fileName>
+      <S100XC:fileName>file:/${dataset.file}</S100XC:fileName>
       <S100XC:purpose>newDataset</S100XC:purpose>
       <S100XC:notForNavigation>true</S100XC:notForNavigation>
       <S100XC:editionNumber>1</S100XC:editionNumber>
       <S100XC:updateNumber>0</S100XC:updateNumber>
-${issueDate ? `      <S100XC:issueDate>${issueDate}</S100XC:issueDate>\n` : ''}${entry.product === 'S-101' ? scales : ''}      <S100XC:boundingBox>
+${issueDate ? `      <S100XC:issueDate>${issueDate}</S100XC:issueDate>\n` : ''}${dataset.cell ? scalesXml(dataset.cell) : ''}      <S100XC:boundingBox>
         <gex:westBoundLongitude>${decimal(west)}</gex:westBoundLongitude>
         <gex:eastBoundLongitude>${decimal(east)}</gex:eastBoundLongitude>
         <gex:southBoundLatitude>${decimal(south)}</gex:southBoundLatitude>
         <gex:northBoundLatitude>${decimal(north)}</gex:northBoundLatitude>
       </S100XC:boundingBox>
-      <S100XC:productSpecification><S100XC:productIdentifier>${entry.product}</S100XC:productIdentifier></S100XC:productSpecification>
+      <S100XC:productSpecification><S100XC:productIdentifier>${dataset.product}</S100XC:productIdentifier></S100XC:productSpecification>
     </S100XC:S100_DatasetDiscoveryMetadata>
   </S100XC:datasetDiscoveryMetadata>`;
 }
 
 export function surfaceCatalog(entries: readonly SurfaceEntry[]): string {
-  const datasets = [...entries]
-    .sort((a, b) => a.product.localeCompare(b.product) || a.id.localeCompare(b.id))
-    .map(datasetXml)
-    .filter((x) => x !== null);
+  const datasets = entries
+    .flatMap(datasetsOf)
+    .sort((a, b) => a.product.localeCompare(b.product) || a.file.localeCompare(b.file))
+    .map(datasetXml);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <S100XC:S100_ExchangeCatalogue xmlns:S100XC="http://www.iho.int/s100/xc/5.2" xmlns:gco="http://standards.iso.org/iso/19115/-3/gco/1.0" xmlns:gex="http://standards.iso.org/iso/19115/-3/gex/1.0">
 ${datasets.join('\n')}
@@ -131,9 +178,12 @@ async function createMarkedFolder(dir: string, setId: string): Promise<void> {
   }
 }
 
+const stagingPath = (target: string): string =>
+  path.join(path.dirname(target), `.${path.basename(target)}.tmp`);
+
 /** Stages `file` beside `target` whole: a hard link where the file system allows one, else a copy. */
 async function stageWhole(file: string, target: string): Promise<string> {
-  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.tmp`);
+  const tmp = stagingPath(target);
   await fs.promises.rm(tmp, { force: true });
   try {
     await fs.promises.link(file, tmp);
@@ -141,6 +191,41 @@ async function stageWhole(file: string, target: string): Promise<string> {
     await fs.promises.copyFile(file, tmp);
   }
   return tmp;
+}
+
+/** Stages each cell out of the unit's zip into `dir`, checked against the index's hash. */
+async function stageCells(
+  zip: string,
+  cells: readonly ExchangeCell[],
+  dir: string
+): Promise<[string, string][]> {
+  const files = new Map((await unzipper.Open.file(zip)).files.map((f) => [f.path, f]));
+  const staged: [string, string][] = [];
+  for (const cell of cells) {
+    const entry = files.get(cell.dataset);
+    if (!entry || entry.type !== 'File') {
+      throw new Error(`${path.basename(zip)} has no cell ${cell.dataset}`);
+    }
+    const target = path.join(dir, cell.dataset);
+    const tmp = stagingPath(target);
+    const hash = crypto.createHash('sha256');
+    await pipeline(
+      entry.stream(),
+      async function* (chunks: AsyncIterable<Buffer>) {
+        for await (const chunk of chunks) {
+          hash.update(chunk);
+          yield chunk;
+        }
+      },
+      fs.createWriteStream(tmp)
+    );
+    if (hash.digest('hex') !== cell.sha256.toLowerCase()) {
+      await fs.promises.rm(tmp, { force: true });
+      throw new Error(`${cell.dataset} in ${path.basename(zip)} does not match the index`);
+    }
+    staged.push([tmp, target]);
+  }
+  return staged;
 }
 
 /**
@@ -168,12 +253,16 @@ export async function writeSurfaces(
     }
     throw new Error(`${path.basename(dir)} holds files of another set or of the user`);
   }
-  const keep = new Set(entries.map((e) => surfaceFileName(e.id, e.product)));
+  const keep = new Set(entries.flatMap(datasetsOf).map((d) => d.file));
   if (entries.length > 0) {
     const staged: [string, string][] = [];
     for (const s of add) {
-      const target = path.join(dir, surfaceFileName(s.id, s.product));
-      staged.push([await stageWhole(s.file, target), target]);
+      if (s.cells) {
+        staged.push(...(await stageCells(s.file, s.cells, dir)));
+      } else {
+        const target = path.join(dir, surfaceFileName(s.id, s.product));
+        staged.push([await stageWhole(s.file, target), target]);
+      }
     }
     const catalog = path.join(dir, `.${CATALOG}.tmp`);
     await fs.promises.writeFile(catalog, surfaceCatalog(entries));

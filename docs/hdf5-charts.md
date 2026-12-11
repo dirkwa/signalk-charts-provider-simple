@@ -26,7 +26,7 @@ A folder whose set holds HDF5 products only is no chart folder: charts
 beside its catalog are served and listed as well.
 
 An Open Data Charts S-100 set writes such a set itself: a folder named
-like the set with `_S-100` after it, its units' S-101 cells (`101ODCX<unit>.000`) and, with depth
+like the set with `_S-100` after it, its units' S-101 cells ([S-101 charts](s101-charts.md)) and, with depth
 surfaces on, their S-102 surfaces (`102ODCX<unit>.h5`) in it, all marked not
 for navigation.
 
