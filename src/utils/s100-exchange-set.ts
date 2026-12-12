@@ -67,6 +67,9 @@ export interface Hdf5Dataset {
   issueDate?: string;
   /** [west, south, east, north] in degrees. */
   bounds: [number, number, number, number];
+  optimumDisplayScale?: number;
+  maximumDisplayScale?: number;
+  minimumDisplayScale?: number;
   notForNavigation: boolean;
   /** The first and last instant the dataset covers (ISO 8601), where the catalog gives them. */
   temporalExtent?: { begin: string; end: string };
@@ -291,6 +294,9 @@ function datasetsOf(entries: DatasetEntry[]): {
       update: newest.update,
       ...(newest.issueDate ? { issueDate: newest.issueDate } : {}),
       bounds: newest.bounds,
+      ...(newest.optimum !== undefined ? { optimumDisplayScale: newest.optimum } : {}),
+      ...(newest.maximum !== undefined ? { maximumDisplayScale: newest.maximum } : {}),
+      ...(newest.minimum !== undefined ? { minimumDisplayScale: newest.minimum } : {}),
       notForNavigation: newest.notForNavigation,
       ...(newest.temporalExtent ? { temporalExtent: newest.temporalExtent } : {}),
       file: newest.file

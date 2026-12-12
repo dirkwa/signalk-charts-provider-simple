@@ -4,7 +4,7 @@
  * set ('s100') into one S-100 exchange set, `surfaceFolder`, holding the
  * units' S-101 cells (`cells` records each unit's version, `cellLists` its
  * cells with their display scales) and, with `depths` on, their
- * S-102 surfaces (`surfaces`). Each set is JSON under `<dataDir>/open-data-sets/`;
+ * S-102 surfaces (`surfaces`, and `surfaceLists` the same way). Each set is JSON under `<dataDir>/open-data-sets/`;
  * fields are only ever added, and a set written by a newer version keeps
  * the fields this one does not know when it is saved again.
  *
@@ -64,6 +64,8 @@ export interface OpenDataSet {
   cellLists: Record<string, ExchangeCell[]>;
   /** Unit id → version of the S-102 surfaces the exchange set holds. */
   surfaces: Record<string, string>;
+  /** Unit id → the S-102 surfaces the exchange set holds of it, as the index listed them. */
+  surfaceLists: Record<string, ExchangeCell[]>;
   /** Chart-folder-relative folder of the exchange set, or null while there is none. */
   surfaceFolder: string | null;
   createdAt: string;
@@ -111,7 +113,7 @@ export interface SurfaceToAdd {
   url: string;
   sha256: string;
   size: number;
-  /** An S-101 zip's cells. */
+  /** The datasets to take out of the unit's zip: its S-101 cells or S-102 surfaces. */
   cells?: ExchangeCell[];
 }
 
@@ -248,8 +250,9 @@ function wantedSurfaces(set: OpenDataSet, index: OpenDataIndex): SurfaceToAdd[] 
     if (unit?.s101Cells && wants(set, 'S-101')) {
       out.push({ ...unit.s101Cells, product: 'S-101', id, version: unit.version });
     }
-    if (unit?.s102 && wants(set, 'S-102')) {
-      out.push({ ...unit.s102, product: 'S-102', id, version: unit.version });
+    if (unit?.s102Tiles && wants(set, 'S-102')) {
+      const { surfaces, ...zip } = unit.s102Tiles;
+      out.push({ ...zip, cells: surfaces, product: 'S-102', id, version: unit.version });
     }
   }
   return out;
@@ -291,29 +294,33 @@ export function afterSurfaces(
   set: OpenDataSet,
   plan: SurfacePlan,
   folderExists: boolean
-): Pick<OpenDataSet, 'cells' | 'cellLists' | 'surfaces'> {
+): Pick<OpenDataSet, 'cells' | 'cellLists' | 'surfaces' | 'surfaceLists'> {
   const held = {
     'S-101': folderExists ? { ...set.cells } : {},
     'S-102': folderExists ? { ...set.surfaces } : {}
   };
-  const cellLists = folderExists ? { ...set.cellLists } : {};
+  const lists = {
+    'S-101': folderExists ? { ...set.cellLists } : {},
+    'S-102': folderExists ? { ...set.surfaceLists } : {}
+  };
   for (const { product, id } of plan.remove) {
     delete held[product][id];
-    if (product === 'S-101') {
-      delete cellLists[id];
-    }
+    delete lists[product][id];
   }
   for (const s of plan.add) {
     held[s.product][s.id] = s.version;
-    if (s.product === 'S-101') {
-      if (s.cells) {
-        cellLists[s.id] = s.cells;
-      } else {
-        delete cellLists[s.id];
-      }
+    if (s.cells) {
+      lists[s.product][s.id] = s.cells;
+    } else {
+      delete lists[s.product][s.id];
     }
   }
-  return { cells: held['S-101'], cellLists, surfaces: held['S-102'] };
+  return {
+    cells: held['S-101'],
+    cellLists: lists['S-101'],
+    surfaces: held['S-102'],
+    surfaceLists: lists['S-102']
+  };
 }
 
 /** The state of an S-100 set, from its exchange set: there is no chart. */
@@ -530,6 +537,7 @@ export class OpenDataSetStore {
       cells: {},
       cellLists: {},
       surfaces: {},
+      surfaceLists: {},
       surfaceFolder: null,
       createdAt: now,
       updatedAt: now,
@@ -589,7 +597,7 @@ function stringRecord(value: unknown): Record<string, string> {
   );
 }
 
-const CELL_FILE = /^101ODCXZ\d{1,2}-\d{1,7}-\d{1,7}\.000$/;
+const DATASET_FILE = /^10[12]ODCXZ\d{1,2}-\d{1,7}-\d{1,7}\.(?:000|h5)$/;
 const isBox = (v: unknown): v is [number, number, number, number] =>
   Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
 
@@ -600,7 +608,7 @@ function exchangeCell(value: unknown): ExchangeCell | null {
   const c = value as Record<string, unknown>;
   const scale = (v: unknown): v is number => typeof v === 'number' && v > 0;
   return typeof c.dataset === 'string' &&
-    CELL_FILE.test(c.dataset) &&
+    DATASET_FILE.test(c.dataset) &&
     typeof c.sha256 === 'string' &&
     isBox(c.bbox) &&
     scale(c.minimumDisplayScale) &&
@@ -617,7 +625,7 @@ function exchangeCell(value: unknown): ExchangeCell | null {
     : null;
 }
 
-/** A unit whose recorded cells cannot all be read is left out: its entry falls back to one cell over the unit. */
+/** A unit whose recorded datasets cannot all be read is left out: its entry falls back to one dataset over the unit. */
 function cellListsOf(value: unknown): Record<string, ExchangeCell[]> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return {};
@@ -661,6 +669,7 @@ function normalizeSet(raw: Record<string, unknown>, id: string): OpenDataSet {
     cells: stringRecord(raw.cells),
     cellLists: cellListsOf(raw.cellLists),
     surfaces: stringRecord(raw.surfaces),
+    surfaceLists: cellListsOf(raw.surfaceLists),
     surfaceFolder: typeof raw.surfaceFolder === 'string' ? raw.surfaceFolder : null,
     createdAt: text(raw.createdAt, now),
     updatedAt: text(raw.updatedAt, now),

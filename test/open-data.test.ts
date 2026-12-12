@@ -199,6 +199,7 @@ function emptySet(unitIds: string[], built: Record<string, string> = {}): OpenDa
     cells: {},
     cellLists: {},
     surfaces: {},
+    surfaceLists: {},
     surfaceFolder: null,
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-01T00:00:00Z',
@@ -498,11 +499,15 @@ describe('planning a set’s terrain shading', () => {
 });
 
 describe('planning an S-100 set’s exchange set', () => {
-  const surface = (version: string) => ({
-    url: `https://example.com/s.${version}.s102.h5`,
+  const surface = (version: string, x = 492) => ({
+    url: `https://example.com/s.${version}.s102.zip`,
     sha256: 'd'.repeat(64),
     size: 5,
-    verticalDatum: 23
+    verticalDatum: 23,
+    surfaces: [
+      cellEntry(`102ODCXZ9-${String(x)}-288.h5`, [1_500_000, 180_000, 90_000]),
+      cellEntry(`102ODCXZ12-${String(x * 8 + 1)}-2307.h5`, [90_000, 22_000, 4_000])
+    ]
   });
   const cellEntry = (dataset: string, scales: [number, number, number]) => ({
     dataset,
@@ -524,7 +529,7 @@ describe('planning an S-100 set’s exchange set', () => {
   });
   const both = (version: string, x: number) => ({
     s101Cells: cell(version, x),
-    s102: surface(version)
+    s102Tiles: surface(version, x)
   });
   const a1 = unit('z9-492-288', 'v1', both('v1', 492));
   const b1 = unit('z9-493-288', 'v1', both('v1', 493));
@@ -552,7 +557,8 @@ describe('planning an S-100 set’s exchange set', () => {
     assert.deepStrictEqual(afterSurfaces(set, plan, false), {
       cells: held,
       cellLists: { [a1.id]: a1.s101Cells?.cells, [b1.id]: b1.s101Cells?.cells },
-      surfaces: held
+      surfaces: held,
+      surfaceLists: { [a1.id]: a1.s102Tiles?.surfaces, [b1.id]: b1.s102Tiles?.surfaces }
     });
     assert.strictEqual(
       setState(set, indexOf([a1, b1, land]), false, false, false).status,
@@ -573,7 +579,7 @@ describe('planning an S-100 set’s exchange set', () => {
 
   it('reports an update of a unit that has a surface and no cell', () => {
     const surfaceOnly = (version: string) =>
-      unit('z9-495-288', version, { s102: surface(version) });
+      unit('z9-495-288', version, { s102Tiles: surface(version, 495) });
     const set = { ...s100Set([], {}), unitIds: ['z9-495-288'], surfaces: { 'z9-495-288': 'v1' } };
     const state = setState(set, indexOf([surfaceOnly('v2')]), false, false, true);
     assert.strictEqual(state.status, 'update_available');
@@ -595,7 +601,8 @@ describe('planning an S-100 set’s exchange set', () => {
     assert.deepStrictEqual(afterSurfaces(off, plan, true), {
       cells: { [a1.id]: 'v1', 'z9-1-1': 'v0' },
       cellLists: {},
-      surfaces: {}
+      surfaces: {},
+      surfaceLists: {}
     });
   });
 
@@ -614,7 +621,7 @@ describe('planning an S-100 set’s exchange set', () => {
     });
     assert.ok(result.ok);
     assert.deepStrictEqual(
-      result.index.units.map((u) => [u.id, u.s101Cells !== undefined, u.s102 !== undefined]),
+      result.index.units.map((u) => [u.id, u.s101Cells !== undefined, u.s102Tiles !== undefined]),
       [
         [a1.id, true, true],
         [b1.id, false, true]
@@ -666,16 +673,47 @@ describe('planning an S-100 set’s exchange set', () => {
   it('drops a surface the index entry cannot describe and keeps the unit', () => {
     const result = interpretOpenDataIndex({
       schemaVersion: 1,
-      ...indexOf([a1, { ...b1, s102: { ...surface('v1'), sha256: 'nope' } }])
+      ...indexOf([a1, { ...b1, s102Tiles: { ...surface('v1', 493), sha256: 'nope' } }])
     });
     assert.ok(result.ok);
     assert.deepStrictEqual(
-      result.index.units.map((u) => [u.id, u.s102 !== undefined]),
+      result.index.units.map((u) => [u.id, u.s102Tiles !== undefined]),
       [
         [a1.id, true],
         [b1.id, false]
       ]
     );
+  });
+
+  it('drops surfaces that lie outside their unit', () => {
+    const result = interpretOpenDataIndex({
+      schemaVersion: 1,
+      ...indexOf([a1, { ...b1, s102Tiles: surface('v1', 492) }])
+    });
+    assert.ok(result.ok);
+    assert.deepStrictEqual(
+      result.index.units.map((u) => [u.id, u.s101Cells !== undefined, u.s102Tiles !== undefined]),
+      [
+        [a1.id, true, true],
+        [b1.id, true, false]
+      ]
+    );
+  });
+
+  it('takes each unit’s surfaces out of its zip with their display scales', () => {
+    const set = s100Set([a1.id]);
+    const plan = planSurfaces(set, indexOf([a1]), false);
+    const surfaces = plan.add.find((s) => s.product === 'S-102');
+    assert.deepStrictEqual(
+      surfaces?.cells?.map((c) => [c.dataset, c.maximumDisplayScale]),
+      [
+        ['102ODCXZ9-492-288.h5', 90_000],
+        ['102ODCXZ12-3937-2307.h5', 4_000]
+      ]
+    );
+    assert.deepStrictEqual(afterSurfaces(set, plan, false).surfaceLists, {
+      [a1.id]: surface('v1').surfaces
+    });
   });
 });
 
@@ -1250,13 +1288,43 @@ describe('building a set from a local index', () => {
     const land = serveFile('z9-492-288.v1.mbtiles', unitTiles(492, 288, 'v1'));
     const shade = serveFile('z9-492-288.v1.hillshade.mbtiles', unitTiles(492, 288, 'shade', 12));
     const sea = serveFile('z9-493-288.v1.mbtiles', unitTiles(493, 288, 'v1'));
-    const surfaceBody = Buffer.from('not really HDF5, served as delivered');
-    server.files.set(`/${prefix}/z9-493-288.v1.s102.h5`, surfaceBody);
+    const overviewSurface = Buffer.from('not really HDF5: the overview surface');
+    const detailSurface = Buffer.from('not really HDF5: a detail surface');
+    const surfaceBody = storedZip([
+      { name: '102ODCXZ9-493-288.h5', data: overviewSurface },
+      { name: '102ODCXZ12-3945-2307.h5', data: detailSurface }
+    ]);
+    server.files.set(`/${prefix}/z9-493-288.v1.s102.zip`, surfaceBody);
     const surface = {
-      url: `${server.url}/${prefix}/z9-493-288.v1.s102.h5`,
+      url: `${server.url}/${prefix}/z9-493-288.v1.s102.zip`,
       size: surfaceBody.length,
       sha256: sha256(surfaceBody),
-      verticalDatum: 23
+      verticalDatum: 23,
+      surfaces: [
+        {
+          dataset: '102ODCXZ9-493-288.h5',
+          bbox: unitBounds({ x: 493, y: 288 }),
+          minimumDisplayScale: 1_500_000,
+          optimumDisplayScale: 180_000,
+          maximumDisplayScale: 90_000,
+          size: overviewSurface.length,
+          sha256: sha256(overviewSurface)
+        },
+        {
+          dataset: '102ODCXZ12-3945-2307.h5',
+          bbox: [166.728516, -22.268764, 166.816406, -22.187405] as [
+            number,
+            number,
+            number,
+            number
+          ],
+          minimumDisplayScale: 90_000,
+          optimumDisplayScale: 22_000,
+          maximumDisplayScale: 4_000,
+          size: detailSurface.length,
+          sha256: sha256(detailSurface)
+        }
+      ]
     };
     const overviewBody = Buffer.from('not really ISO 8211: the overview cell');
     const detailBody = Buffer.from('not really ISO 8211: a detail cell');
@@ -1299,7 +1367,7 @@ describe('building a set from a local index', () => {
       unit('z9-492-288', 'v1', { ...land, hillshade: { ...shade, minzoom: 9, maxzoom: 12 } }),
       unit('z9-493-288', 'v1', {
         ...sea,
-        ...(withSurface ? { s101Cells: cell, s102: surface } : {})
+        ...(withSurface ? { s101Cells: cell, s102Tiles: surface } : {})
       })
     ];
     server.files.set(
@@ -1363,6 +1431,8 @@ describe('building a set from a local index', () => {
       units,
       shade,
       surfaceBody,
+      overviewSurface,
+      detailSurface,
       cellBody,
       overviewBody,
       detailBody,
@@ -1380,6 +1450,8 @@ describe('building a set from a local index', () => {
       changes,
       units,
       surfaceBody,
+      overviewSurface,
+      detailSurface,
       cellBody,
       overviewBody,
       detailBody,
@@ -1438,14 +1510,33 @@ describe('building a set from a local index', () => {
     const [surfaces] = products.hdf5;
     assert.strictEqual(surfaces.product, 'S-102');
     assert.deepStrictEqual(
-      surfaces.datasets.map((d) => [d.name, d.notForNavigation]),
-      [['102ODCXZ9-493-288', true]]
+      surfaces.datasets.map((d) => [
+        d.name,
+        d.notForNavigation,
+        d.minimumDisplayScale,
+        d.optimumDisplayScale,
+        d.maximumDisplayScale,
+        d.bounds
+      ]),
+      [
+        [
+          '102ODCXZ12-3945-2307',
+          true,
+          90_000,
+          22_000,
+          4_000,
+          [166.728516, -22.268764, 166.816406, -22.187405]
+        ],
+        ['102ODCXZ9-493-288', true, 1_500_000, 180_000, 90_000, unitBounds({ x: 493, y: 288 })]
+      ]
     );
-    const [w, s, e, n] = unitBounds({ x: 493, y: 288 });
-    assert.deepStrictEqual(surfaces.datasets[0].bounds, [w, s, e, n]);
     assert.deepStrictEqual(
       fs.readFileSync(surfaces.paths.get('102ODCXZ9-493-288.h5') ?? ''),
-      surfaceBody
+      overviewSurface
+    );
+    assert.deepStrictEqual(
+      fs.readFileSync(surfaces.paths.get('102ODCXZ12-3945-2307.h5') ?? ''),
+      detailSurface
     );
     decorated = odc.decorate(odc.sets.get(set.id) as OpenDataSet);
     assert.strictEqual(decorated.status, 'up_to_date');
@@ -1918,7 +2009,7 @@ describe('building a set from a local index', () => {
     const products = await readExchangeSets(folder);
     assert.deepStrictEqual(
       products?.hdf5[0]?.datasets.map((d) => d.name),
-      ['102ODCXZ9-493-288']
+      ['102ODCXZ12-3945-2307', '102ODCXZ9-493-288']
     );
     assert.ok(!fs.existsSync(path.join(folder, '.102ODCXZ9-493-288.h5.tmp')));
   });
@@ -1945,7 +2036,7 @@ describe('building a set from a local index', () => {
       ['.Atoll_S-100.open-data-mine']
     );
     const products = await readExchangeSets(folder);
-    assert.strictEqual(products?.hdf5[0]?.datasets.length, 1);
+    assert.strictEqual(products?.hdf5[0]?.datasets.length, 2);
   });
 
   for (const [what, files] of [
