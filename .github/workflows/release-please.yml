@@ -41,7 +41,7 @@ jobs:
       actions: write
     steps:
       # No inputs: setting release-type here would ignore release-please-config.json.
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+      - uses: googleapis/release-please-action@21a2b05a5faf3c5fea4996318c611f7d506ce848 # v5.0.1
         id: release
 
       # Tags pushed with GITHUB_TOKEN don't trigger tag workflows, so
