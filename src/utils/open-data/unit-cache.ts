@@ -30,7 +30,7 @@ const EXTENSIONS: Record<CacheKind, string> = {
   units: 'mbtiles',
   overviews: 'mbtiles',
   hillshade: 'mbtiles',
-  s101: '000',
+  s101: 'zip',
   s102: 'h5'
 };
 

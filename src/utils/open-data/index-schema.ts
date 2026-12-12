@@ -9,7 +9,7 @@
 
 import { Type, type Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { parseUnitId, UNIT_ZOOM } from './tiles.js';
+import { parseUnitId, UNIT_ZOOM, unitId } from './tiles.js';
 
 export const OPEN_DATA_INDEX_SCHEMA_VERSION = 1;
 
@@ -62,11 +62,25 @@ const HillshadeSchema = Type.Object({
   maxzoom: Zoom
 });
 
-// The unit as an S-101 ENC cell (ISO 8211) over the same z9 tile.
+const DisplayScale = Type.Integer({ minimum: 1 });
+
+// One S-101 cell of a unit: the overview over the z9 tile or a detail cell over a z12 tile.
+const S101CellSchema = Type.Object({
+  dataset: Type.String({ pattern: '^101ODCXZ[0-9]{1,2}-[0-9]{1,7}-[0-9]{1,7}\\.000$' }),
+  bbox: Bbox,
+  minimumDisplayScale: DisplayScale,
+  optimumDisplayScale: DisplayScale,
+  maximumDisplayScale: DisplayScale,
+  size: Type.Integer({ minimum: 1 }),
+  sha256: Sha256
+});
+
+// The unit as S-101 ENC cells (ISO 8211), all in one zip.
 const S101Schema = Type.Object({
   url: HttpUrl,
   sha256: Sha256,
-  size: Type.Integer({ minimum: 1 })
+  size: Type.Integer({ minimum: 1 }),
+  cells: Type.Array(S101CellSchema, { minItems: 1 })
 });
 
 // A unit's depths as an S-102 bathymetric surface (HDF5) over the same z9 tile.
@@ -100,7 +114,7 @@ const UnitSchema = Type.Object({
   surveys: Type.Optional(Type.Number()),
   changes: Type.Optional(Type.String()),
   hillshade: Type.Optional(HillshadeSchema),
-  s101: Type.Optional(S101Schema),
+  s101Cells: Type.Optional(S101Schema),
   s102: Type.Optional(S102Schema)
 });
 
@@ -109,6 +123,7 @@ export type OpenDataRegion = Static<typeof RegionSchema>;
 export type OpenDataUnit = Static<typeof UnitSchema>;
 export type OpenDataHillshade = Static<typeof HillshadeSchema>;
 export type OpenDataS101 = Static<typeof S101Schema>;
+export type OpenDataS101Cell = Static<typeof S101CellSchema>;
 export type OpenDataS102 = Static<typeof S102Schema>;
 
 export interface OpenDataIndex {
@@ -129,12 +144,12 @@ function optionalString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
-/** The unit without a shading, S-101 cell or S-102 surface this version cannot read: the unit's chart still is. */
+/** The unit without a shading, S-101 cells or S-102 surface this version cannot read: the unit's chart still is. */
 function withoutUnreadableExtras(item: unknown): unknown {
   if (item === null || typeof item !== 'object') {
     return item;
   }
-  const { hillshade, s101, s102, ...unit } = item as Record<string, unknown>;
+  const { hillshade, s101Cells, s102, ...unit } = item as Record<string, unknown>;
   return {
     ...unit,
     ...(Value.Check(HillshadeSchema, hillshade) &&
@@ -142,16 +157,37 @@ function withoutUnreadableExtras(item: unknown): unknown {
     hillshade.minzoom <= hillshade.maxzoom
       ? { hillshade }
       : {}),
-    ...(Value.Check(S101Schema, s101) ? { s101 } : {}),
+    ...(Value.Check(S101Schema, s101Cells) ? { s101Cells } : {}),
     ...(Value.Check(S102Schema, s102) ? { s102 } : {})
   };
 }
 
-/** A unit whose id, tile and zoom range agree, so its rows can be told apart. */
+const CELL_TILE = /^101ODCXZ(\d+)-(\d+)-(\d+)\.000$/;
+// Tile x and y at this zoom still fit the 32 bits JavaScript shifts in.
+const MAX_CELL_ZOOM = 24;
+
+/** Cells named once each, every one over a tile inside the unit, so units never share a file. */
+function cellsInUnit(s101: OpenDataS101, unit: OpenDataUnit): boolean {
+  const names = new Set(s101.cells.map((c) => c.dataset));
+  return (
+    names.size === s101.cells.length &&
+    s101.cells.every((c) => {
+      const [, z, x, y] = (CELL_TILE.exec(c.dataset) ?? []).map(Number);
+      const shift = z - UNIT_ZOOM;
+      return z <= MAX_CELL_ZOOM && shift >= 0 && x >> shift === unit.x && y >> shift === unit.y;
+    })
+  );
+}
+
+/**
+ * A unit whose id, tile and zoom range agree, so its rows can be told apart.
+ * Its id is the tile's one spelling: two ids for one tile would claim the same cells.
+ */
 function isUsableUnit(unit: OpenDataUnit): boolean {
   const tile = parseUnitId(unit.id);
   return (
     tile !== null &&
+    unitId(tile) === unit.id &&
     tile.x === unit.x &&
     tile.y === unit.y &&
     unit.minzoom >= UNIT_ZOOM &&
@@ -200,7 +236,8 @@ export function interpretOpenDataIndex(raw: unknown): InterpretedOpenDataIndex {
     const item = withoutUnreadableExtras(raw);
     if (Value.Check(UnitSchema, item) && isUsableUnit(item) && !unitIds.has(item.id)) {
       unitIds.add(item.id);
-      units.push(item);
+      const { s101Cells, ...rest } = item;
+      units.push(s101Cells && cellsInUnit(s101Cells, item) ? item : rest);
     } else {
       skipped++;
     }

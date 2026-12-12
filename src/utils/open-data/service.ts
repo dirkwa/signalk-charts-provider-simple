@@ -306,11 +306,11 @@ export class OpenDataCharts {
         region: unit?.region ?? null,
         version: unit?.version ?? null,
         builtVersion,
-        size: (s100 ? unit?.s101?.size : unit?.size) ?? null,
+        size: (s100 ? unit?.s101Cells?.size : unit?.size) ?? null,
         quality: unit?.quality?.best ?? null,
         changes: unit?.changes ?? null,
         diskBytes: cachedVersion ? this.cache.bytes(s100 ? 's101' : 'units', id, cachedVersion) : 0,
-        s100: unit?.s101 !== undefined || unit?.s102 !== undefined
+        s100: unit?.s101Cells !== undefined || unit?.s102 !== undefined
       };
     });
     const selected = set.unitIds.map((id) => units.get(id)).filter((u) => u !== undefined);
@@ -326,7 +326,10 @@ export class OpenDataCharts {
       chartExists,
       shadingExists,
       surfacesExist,
-      selectedBytes: selected.reduce((sum, u) => sum + (s100 ? (u.s101?.size ?? 0) : u.size), 0),
+      selectedBytes: selected.reduce(
+        (sum, u) => sum + (s100 ? (u.s101Cells?.size ?? 0) : u.size),
+        0
+      ),
       shadingBytes: selected.reduce((sum, u) => sum + (u.hillshade?.size ?? 0), 0),
       surfaceBytes: selected.reduce((sum, u) => sum + (u.s102?.size ?? 0), 0),
       downloadBytes:
@@ -371,7 +374,7 @@ export class OpenDataCharts {
         quality: u.quality ?? null,
         surveys: u.surveys ?? null,
         changes: u.changes ?? null,
-        s101: u.s101 !== undefined,
+        s101: u.s101Cells !== undefined,
         s102: u.s102 !== undefined
       }))
     };
@@ -721,7 +724,11 @@ export class OpenDataCharts {
     const held = afterSurfaces(current, plan, set.surfaceFolder !== null && fs.existsSync(dir));
     const built = new Map(index.units.map((u) => [u.id, u.built]));
     const entries = [
-      ...Object.keys(held.cells).map((id) => ({ product: 'S-101' as const, id })),
+      ...Object.keys(held.cells).map((id) => ({
+        product: 'S-101' as const,
+        id,
+        ...(id in held.cellLists ? { cells: held.cellLists[id] } : {})
+      })),
       ...Object.keys(held.surfaces).map((id) => ({ product: 'S-102' as const, id }))
     ].map((e) => ({ ...e, built: built.get(e.id) }));
     await writeSurfaces(
@@ -730,7 +737,8 @@ export class OpenDataCharts {
       plan.add.map((s) => ({
         product: s.product,
         id: s.id,
-        file: this.cache.file(cacheKind(s.product), s.id, s.version)
+        file: this.cache.file(cacheKind(s.product), s.id, s.version),
+        ...(s.cells ? { cells: s.cells } : {})
       })),
       entries,
       () => {
@@ -1171,7 +1179,7 @@ export class OpenDataCharts {
       for (const id of set.unitIds) {
         const unit = units.get(id);
         if (unit && set.kind === 's100') {
-          if (unit.s101) {
+          if (unit.s101Cells) {
             keepFile('s101', id, unit.version);
           }
           if (unit.s102 && set.depths) {

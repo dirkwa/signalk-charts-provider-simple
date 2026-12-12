@@ -49,6 +49,7 @@ import { UnitCache } from '../dist/utils/open-data/unit-cache.js';
 import { OpenDataCharts } from '../dist/utils/open-data/service.js';
 import { MBTilesReader } from '../dist/utils/mbtiles-reader.js';
 import { readExchangeSets } from '../dist/utils/s100-exchange-set.js';
+import { storedZip } from './land-fixtures.js';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'open-data-test-'));
 after(() => {
@@ -196,6 +197,7 @@ function emptySet(unitIds: string[], built: Record<string, string> = {}): OpenDa
     shadingFile: null,
     depths: true,
     cells: {},
+    cellLists: {},
     surfaces: {},
     surfaceFolder: null,
     createdAt: '2026-11-01T00:00:00Z',
@@ -502,15 +504,31 @@ describe('planning an S-100 set’s exchange set', () => {
     size: 5,
     verticalDatum: 23
   });
-  const cell = (version: string) => ({
-    url: `https://example.com/s.${version}.s101.000`,
-    sha256: 'c'.repeat(64),
-    size: 7
+  const cellEntry = (dataset: string, scales: [number, number, number]) => ({
+    dataset,
+    bbox: [166, -22.5, 166.7, -22] as [number, number, number, number],
+    minimumDisplayScale: scales[0],
+    optimumDisplayScale: scales[1],
+    maximumDisplayScale: scales[2],
+    size: 3,
+    sha256: 'e'.repeat(64)
   });
-  const both = (version: string) => ({ s101: cell(version), s102: surface(version) });
-  const a1 = unit('z9-492-288', 'v1', both('v1'));
-  const b1 = unit('z9-493-288', 'v1', both('v1'));
-  const b2 = unit('z9-493-288', 'v2', both('v2'));
+  const cell = (version: string, x: number) => ({
+    url: `https://example.com/s.${version}.s101.zip`,
+    sha256: 'c'.repeat(64),
+    size: 7,
+    cells: [
+      cellEntry(`101ODCXZ9-${String(x)}-288.000`, [1_500_000, 180_000, 90_000]),
+      cellEntry(`101ODCXZ12-${String(x * 8 + 1)}-2307.000`, [90_000, 22_000, 4_000])
+    ]
+  });
+  const both = (version: string, x: number) => ({
+    s101Cells: cell(version, x),
+    s102: surface(version)
+  });
+  const a1 = unit('z9-492-288', 'v1', both('v1', 492));
+  const b1 = unit('z9-493-288', 'v1', both('v1', 493));
+  const b2 = unit('z9-493-288', 'v2', both('v2', 493));
   const land = unit('z9-494-288', 'v1');
   const s100Set = (unitIds: string[], held: Record<string, string> = {}): OpenDataSet => ({
     ...emptySet(unitIds),
@@ -531,7 +549,11 @@ describe('planning an S-100 set’s exchange set', () => {
       `S-102 ${b1.id}@v1`
     ]);
     const held = { [a1.id]: 'v1', [b1.id]: 'v1' };
-    assert.deepStrictEqual(afterSurfaces(set, plan, false), { cells: held, surfaces: held });
+    assert.deepStrictEqual(afterSurfaces(set, plan, false), {
+      cells: held,
+      cellLists: { [a1.id]: a1.s101Cells?.cells, [b1.id]: b1.s101Cells?.cells },
+      surfaces: held
+    });
     assert.strictEqual(
       setState(set, indexOf([a1, b1, land]), false, false, false).status,
       'not_built'
@@ -572,6 +594,7 @@ describe('planning an S-100 set’s exchange set', () => {
     ]);
     assert.deepStrictEqual(afterSurfaces(off, plan, true), {
       cells: { [a1.id]: 'v1', 'z9-1-1': 'v0' },
+      cellLists: {},
       surfaces: {}
     });
   });
@@ -587,14 +610,55 @@ describe('planning an S-100 set’s exchange set', () => {
   it('drops a cell the index entry cannot describe and keeps the unit', () => {
     const result = interpretOpenDataIndex({
       schemaVersion: 1,
-      ...indexOf([a1, { ...b1, s101: { ...cell('v1'), size: 0 } }])
+      ...indexOf([a1, { ...b1, s101Cells: { ...cell('v1', 493), size: 0 } }])
     });
     assert.ok(result.ok);
     assert.deepStrictEqual(
-      result.index.units.map((u) => [u.id, u.s101 !== undefined, u.s102 !== undefined]),
+      result.index.units.map((u) => [u.id, u.s101Cells !== undefined, u.s102 !== undefined]),
       [
         [a1.id, true, true],
         [b1.id, false, true]
+      ]
+    );
+  });
+
+  it('skips a unit whose id spells its tile another way', () => {
+    const result = interpretOpenDataIndex({
+      schemaVersion: 1,
+      ...indexOf([a1, { ...unit('z9-49-28', 'v1'), id: 'z9-049-028' }])
+    });
+    assert.ok(result.ok);
+    assert.deepStrictEqual(
+      result.index.units.map((u) => u.id),
+      [a1.id]
+    );
+  });
+
+  it('drops cells that lie outside their unit or are named twice', () => {
+    const [overview, detail] = cell('v1', 493).cells;
+    const result = interpretOpenDataIndex({
+      schemaVersion: 1,
+      ...indexOf([
+        { ...a1, s101Cells: cell('v1', 493) },
+        { ...b1, s101Cells: { ...cell('v1', 493), cells: [overview, detail, detail] } },
+        unit('z9-494-288', 'v1', { s101Cells: cell('v1', 494) }),
+        // At z41 the shifts wrap around and would place this cell in its unit.
+        unit('z9-495-288', 'v1', {
+          s101Cells: {
+            ...cell('v1', 495),
+            cells: [{ ...cell('v1', 495).cells[0], dataset: '101ODCXZ41-495-288.000' }]
+          }
+        })
+      ])
+    });
+    assert.ok(result.ok);
+    assert.deepStrictEqual(
+      result.index.units.map((u) => [u.id, u.s101Cells !== undefined]),
+      [
+        [a1.id, false],
+        [b1.id, false],
+        ['z9-494-288', true],
+        ['z9-495-288', false]
       ]
     );
   });
@@ -1194,16 +1258,49 @@ describe('building a set from a local index', () => {
       sha256: sha256(surfaceBody),
       verticalDatum: 23
     };
-    const cellBody = Buffer.from('not really ISO 8211, served as delivered');
-    server.files.set(`/${prefix}/z9-493-288.v1.s101.000`, cellBody);
+    const overviewBody = Buffer.from('not really ISO 8211: the overview cell');
+    const detailBody = Buffer.from('not really ISO 8211: a detail cell');
+    const cellBody = storedZip([
+      { name: '101ODCXZ9-493-288.000', data: overviewBody },
+      { name: '101ODCXZ12-3945-2307.000', data: detailBody }
+    ]);
+    server.files.set(`/${prefix}/z9-493-288.v1.s101.zip`, cellBody);
     const cell = {
-      url: `${server.url}/${prefix}/z9-493-288.v1.s101.000`,
+      url: `${server.url}/${prefix}/z9-493-288.v1.s101.zip`,
       size: cellBody.length,
-      sha256: sha256(cellBody)
+      sha256: sha256(cellBody),
+      cells: [
+        {
+          dataset: '101ODCXZ9-493-288.000',
+          bbox: unitBounds({ x: 493, y: 288 }),
+          minimumDisplayScale: 1_500_000,
+          optimumDisplayScale: 180_000,
+          maximumDisplayScale: 90_000,
+          size: overviewBody.length,
+          sha256: sha256(overviewBody)
+        },
+        {
+          dataset: '101ODCXZ12-3945-2307.000',
+          bbox: [166.728516, -22.268764, 166.816406, -22.187405] as [
+            number,
+            number,
+            number,
+            number
+          ],
+          minimumDisplayScale: 90_000,
+          optimumDisplayScale: 22_000,
+          maximumDisplayScale: 4_000,
+          size: detailBody.length,
+          sha256: sha256(detailBody)
+        }
+      ]
     };
     const units = [
       unit('z9-492-288', 'v1', { ...land, hillshade: { ...shade, minzoom: 9, maxzoom: 12 } }),
-      unit('z9-493-288', 'v1', { ...sea, ...(withSurface ? { s101: cell, s102: surface } : {}) })
+      unit('z9-493-288', 'v1', {
+        ...sea,
+        ...(withSurface ? { s101Cells: cell, s102: surface } : {})
+      })
     ];
     server.files.set(
       `/${prefix}/index.json`,
@@ -1267,6 +1364,8 @@ describe('building a set from a local index', () => {
       shade,
       surfaceBody,
       cellBody,
+      overviewBody,
+      detailBody,
       build,
       finish,
       notified,
@@ -1275,10 +1374,17 @@ describe('building a set from a local index', () => {
   };
 
   it('puts an S-100 set’s cells and surfaces in one exchange set, renames it and takes it out', async () => {
-    const { odc, chartPath, changes, units, surfaceBody, cellBody, build } = await shadingFixture(
-      'surfaces',
-      true
-    );
+    const {
+      odc,
+      chartPath,
+      changes,
+      units,
+      surfaceBody,
+      cellBody,
+      overviewBody,
+      detailBody,
+      build
+    } = await shadingFixture('surfaces', true);
     const set = { ...odc.sets.create('Nouméa', 's100'), unitIds: units.map((u) => u.id) };
     odc.sets.save(set);
     let decorated = odc.decorate(set);
@@ -1301,12 +1407,33 @@ describe('building a set from a local index', () => {
     const products = await readExchangeSets(path.join(chartPath, folder));
     assert.ok(products);
     assert.deepStrictEqual(
-      products.s101?.cells.map((c) => [c.name, c.notForNavigation, c.optimumDisplayScale]),
-      [['101ODCXZ9-493-288', true, 22000]]
+      products.s101?.cells.map((c) => [
+        c.name,
+        c.notForNavigation,
+        c.minimumDisplayScale,
+        c.optimumDisplayScale,
+        c.maximumDisplayScale,
+        c.bounds
+      ]),
+      [
+        [
+          '101ODCXZ12-3945-2307',
+          true,
+          90_000,
+          22_000,
+          4_000,
+          [166.728516, -22.268764, 166.816406, -22.187405]
+        ],
+        ['101ODCXZ9-493-288', true, 1_500_000, 180_000, 90_000, unitBounds({ x: 493, y: 288 })]
+      ]
     );
     assert.deepStrictEqual(
       fs.readFileSync(products.s101?.paths.get('101ODCXZ9-493-288.000') ?? ''),
-      cellBody
+      overviewBody
+    );
+    assert.deepStrictEqual(
+      fs.readFileSync(products.s101?.paths.get('101ODCXZ12-3945-2307.000') ?? ''),
+      detailBody
     );
     const [surfaces] = products.hdf5;
     assert.strictEqual(surfaces.product, 'S-102');
@@ -1339,7 +1466,7 @@ describe('building a set from a local index', () => {
     await build(set.id);
     assert.deepStrictEqual(changes, [{ written: moved, surfaces: true }]);
     const cellsOnly = await readExchangeSets(path.join(chartPath, moved));
-    assert.strictEqual(cellsOnly?.s101?.cells.length, 1);
+    assert.strictEqual(cellsOnly?.s101?.cells.length, 2);
     assert.deepStrictEqual(cellsOnly.hdf5, []);
     assert.strictEqual(odc.cache.has('s102', 'z9-493-288', 'v1'), false);
 
@@ -1458,7 +1585,7 @@ describe('building a set from a local index', () => {
     const other = { ...odc.sets.create('Atoll', 's100'), unitIds };
     odc.sets.save(other);
     // The build holds the surface folder while it downloads: keep it there until the rename is refused.
-    const cellPath = '/surface-race-shading/z9-493-288.v1.s101.000';
+    const cellPath = '/surface-race-shading/z9-493-288.v1.s101.zip';
     let released = false;
     server.breakOnce.set(cellPath, () => released);
     const building = finish(other.id);
@@ -1513,6 +1640,121 @@ describe('building a set from a local index', () => {
     await odc.rename(built, 'Lagoon');
     assert.ok(fs.existsSync(path.join(folder, 'CATALOG.XML')));
     assert.ok(!fs.existsSync(path.join(chartPath, 'Open Data Charts', 'Lagoon')));
+  });
+
+  it('takes a unit’s cells out of its zip and drops the cells a new version no longer has', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'surfaces-cells-'));
+    const folder = path.join(dir, 'Reef');
+    const body = (name: string) => Buffer.from(`cell ${name}`);
+    const cellOf = (dataset: string, data: Buffer) => ({
+      dataset,
+      bbox: [166, -22.5, 166.7, -22] as [number, number, number, number],
+      minimumDisplayScale: 90_000,
+      optimumDisplayScale: 22_000,
+      maximumDisplayScale: 4_000,
+      sha256: sha256(data)
+    });
+    const zipOf = (file: string, names: string[]): string => {
+      fs.writeFileSync(file, storedZip(names.map((name) => ({ name, data: body(name) }))));
+      return file;
+    };
+    const names = ['101ODCXZ9-493-288.000', '101ODCXZ12-3945-2307.000', '101ODCXZ12-3946-2307.000'];
+    const v1 = names.map((n) => cellOf(n, body(n)));
+    const entry = { product: 'S-101', id: 'z9-493-288' } as const;
+    await writeSurfaces(
+      folder,
+      'set-1',
+      [{ ...entry, file: zipOf(path.join(dir, 'v1.zip'), names), cells: v1 }],
+      [{ ...entry, cells: v1 }]
+    );
+    assert.deepStrictEqual(
+      fs
+        .readdirSync(folder)
+        .filter((n) => n.endsWith('.000'))
+        .sort(),
+      [...names].sort()
+    );
+    const v2 = v1.slice(0, 2);
+    await writeSurfaces(
+      folder,
+      'set-1',
+      [{ ...entry, file: zipOf(path.join(dir, 'v2.zip'), names.slice(0, 2)), cells: v2 }],
+      [{ ...entry, cells: v2 }]
+    );
+    assert.ok(!fs.existsSync(path.join(folder, names[2])));
+    assert.deepStrictEqual(fs.readFileSync(path.join(folder, names[1])), body(names[1]));
+    const products = await readExchangeSets(folder);
+    assert.deepStrictEqual(products?.s101?.cells.map((c) => c.name).sort(), [
+      '101ODCXZ12-3945-2307',
+      '101ODCXZ9-493-288'
+    ]);
+
+    // The first cell matches, the second does not: neither is left staged.
+    const wrong = [v2[0], { ...v2[1], sha256: 'f'.repeat(64) }];
+    await assert.rejects(
+      writeSurfaces(
+        folder,
+        'set-1',
+        [{ ...entry, file: path.join(dir, 'v2.zip'), cells: wrong }],
+        [{ ...entry, cells: wrong }]
+      ),
+      { message: /does not match the index/ }
+    );
+    assert.ok(fs.existsSync(path.join(folder, names[1])));
+    assert.deepStrictEqual(
+      fs.readdirSync(folder).filter((n) => n.endsWith('.tmp')),
+      []
+    );
+
+    // One unit's cells are staged, the next unit's fail: none of them is left staged.
+    const other = { product: 'S-101', id: 'z9-494-288' } as const;
+    const otherName = '101ODCXZ9-494-288.000';
+    const otherCells = [{ ...cellOf(otherName, body(otherName)), sha256: 'f'.repeat(64) }];
+    await assert.rejects(
+      writeSurfaces(
+        folder,
+        'set-1',
+        [
+          { ...entry, file: path.join(dir, 'v2.zip'), cells: v2 },
+          { ...other, file: zipOf(path.join(dir, 'other.zip'), [otherName]), cells: otherCells }
+        ],
+        [
+          { ...entry, cells: v2 },
+          { ...other, cells: otherCells }
+        ]
+      ),
+      { message: /does not match the index/ }
+    );
+    assert.deepStrictEqual(
+      fs.readdirSync(folder).filter((n) => n.endsWith('.tmp')),
+      []
+    );
+
+    // A build stopped after its catalog went in but before the set was saved
+    // leaves a list naming the cells that catalog replaced: a unit kept as it is
+    // is listed as published, with the cell the newer version added.
+    const added = '101ODCXZ12-3947-2307.000';
+    const v3 = [...v2, cellOf(added, body(added))];
+    await writeSurfaces(
+      folder,
+      'set-1',
+      [
+        {
+          ...entry,
+          file: zipOf(path.join(dir, 'v3.zip'), [...names.slice(0, 2), added]),
+          cells: v3
+        }
+      ],
+      [{ ...entry, cells: v3 }]
+    );
+    await writeSurfaces(folder, 'set-1', [], [{ ...entry, cells: v1 }]);
+    const kept = await readExchangeSets(folder);
+    assert.deepStrictEqual(kept?.s101?.cells.map((c) => c.name).sort(), [
+      '101ODCXZ12-3945-2307',
+      '101ODCXZ12-3947-2307',
+      '101ODCXZ9-493-288'
+    ]);
+    assert.deepStrictEqual(fs.readFileSync(path.join(folder, added)), body(added));
   });
 
   it('publishes no catalog once the build is cancelled', async () => {

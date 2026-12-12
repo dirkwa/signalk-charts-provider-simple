@@ -13,9 +13,13 @@ levels and S-111 surface currents are charts of their own
 are left out for now.
 Encrypted cells (S-100 Part 15) are not supported.
 
-An Open Data Charts S-100 set writes such an exchange set itself, one cell
-per area (`101ODCX<unit>.000`, not for navigation), in a folder named like
-the set with `_S-100` after it.
+An Open Data Charts S-100 set writes such an exchange set itself, not for
+navigation, in a folder named like the set with `_S-100` after it. Each
+area (a z9 tile) gives an overview cell for small scales
+(`101ODCXZ9-<x>-<y>.000`) and detail cells for large scales, one per z12
+tile with water in it (`101ODCXZ12-<x>-<y>.000`); the catalog gives each
+cell its bounding box and display scales as the index lists them, so a
+plotter loads only the cells of its view and scale.
 
 ## Which cells
 
