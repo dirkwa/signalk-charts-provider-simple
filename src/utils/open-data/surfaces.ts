@@ -1,8 +1,8 @@
 /**
  * A set's S-100 datasets as an S-100 exchange set: each unit's S-101 cells
- * (an overview cell and detail cells, from the unit's zip), its S-102 depth
- * surface, and the CATALOG.XML that lists them with each cell's display
- * scales, in a folder named like the set. The chart loader serves it like any
+ * and S-102 depth surfaces (an overview and detail datasets, each product
+ * from a zip of the unit's), and the CATALOG.XML that lists them with each
+ * dataset's display scales, in a folder named like the set. The chart loader serves it like any
  * exchange set: the cells as the chart `<folder>`, the surfaces as
  * `<folder>-s102` (docs/s101-charts.md, docs/hdf5-charts.md).
  */
@@ -30,7 +30,7 @@ export function surfaceFileName(unitId: string, product: ExchangeProduct): strin
   return `${FILE_PREFIX[product]}${unitId.toUpperCase()}.${EXTENSION[product]}`;
 }
 
-/** An S-101 cell as the index lists it. */
+/** An S-101 cell or S-102 surface as the index lists it. */
 export interface ExchangeCell {
   dataset: string;
   bbox: [number, number, number, number];
@@ -43,9 +43,9 @@ export interface ExchangeCell {
 export interface SurfaceSource {
   product: ExchangeProduct;
   id: string;
-  /** The downloaded file: the S-102 surface, or the zip of the unit's S-101 cells. */
+  /** The downloaded file: the zip of the unit's datasets of the product. */
   file: string;
-  /** The S-101 cells to take out of the zip. */
+  /** The datasets to take out of the zip; without them the file is one dataset over the unit. */
   cells?: readonly ExchangeCell[];
 }
 
@@ -54,7 +54,7 @@ export interface SurfaceEntry {
   id: string;
   /** When the unit was built (ISO 8601), if the index says. */
   built?: string;
-  /** The unit's S-101 cells; an S-101 entry without them is one cell over the unit, named like a surface. */
+  /** The unit's datasets of the product; an entry without them is one dataset over the unit, named like a surface. */
   cells?: readonly ExchangeCell[];
 }
 
@@ -70,7 +70,7 @@ interface CatalogDataset {
 
 /** The files an entry puts in the exchange set. */
 function datasetsOf(entry: SurfaceEntry): CatalogDataset[] {
-  if (entry.product === 'S-101' && entry.cells) {
+  if (entry.cells) {
     return entry.cells.map((cell) => ({
       file: cell.dataset,
       product: entry.product,
@@ -194,7 +194,7 @@ async function stageWhole(file: string, target: string): Promise<string> {
   return tmp;
 }
 
-/** Stages each cell out of the unit's zip into `dir`, checked against the index's hash. */
+/** Stages each dataset out of the unit's zip into `dir`, checked against the index's hash. */
 async function stageCells(
   zip: string,
   cells: readonly ExchangeCell[],
@@ -207,7 +207,7 @@ async function stageCells(
     for (const cell of cells) {
       const entry = files.get(cell.dataset);
       if (!entry || entry.type !== 'File') {
-        throw new Error(`${path.basename(zip)} has no cell ${cell.dataset}`);
+        throw new Error(`${path.basename(zip)} has no dataset ${cell.dataset}`);
       }
       const target = path.join(dir, cell.dataset);
       tmp = stagingPath(target);
@@ -229,7 +229,7 @@ async function stageCells(
       tmp = null;
     }
   } catch (error) {
-    // The cells staged so far, and a partly written one, are this extraction's alone.
+    // The datasets staged so far, and a partly written one, are this extraction's alone.
     const left = [...staged.map(([staging]) => staging), ...(tmp === null ? [] : [tmp])];
     await Promise.all(left.map((file) => fs.promises.rm(file, { force: true })));
     throw error;
@@ -237,22 +237,40 @@ async function stageCells(
   return staged;
 }
 
-const CELL_FILE = /^101ODCXZ(\d+)-(\d+)-(\d+)\.000$/;
+const DATASET_TILE = /^10[12]ODCXZ(\d+)-(\d+)-(\d+)\.(?:000|h5)$/;
+
+interface PublishedDataset {
+  file: string;
+  bounds: [number, number, number, number];
+  minimumDisplayScale?: number;
+  optimumDisplayScale?: number;
+  maximumDisplayScale?: number;
+}
+
+const listKey = (product: ExchangeProduct, unit: string): string => `${product} ${unit}`;
 
 /**
- * The cells the published catalog in `dir` lists, by unit. Files go in before
+ * The datasets the published catalog in `dir` lists, by product and unit. Files go in before
  * the catalog names them and leave after it stops, so it names only files that
  * are there, whatever the saved set says after a build that was stopped.
  */
-async function publishedCells(
+async function publishedDatasets(
   dir: string,
   stale: ReadonlyMap<string, ExchangeCell>
 ): Promise<Map<string, ExchangeCell[]>> {
+  const products = await readExchangeSets(dir);
+  const published: [ExchangeProduct, PublishedDataset][] = [
+    ...(products?.s101?.cells ?? []).map(
+      (cell) => ['S-101', { ...cell, file: cell.files[0] }] as [ExchangeProduct, PublishedDataset]
+    ),
+    ...(products?.hdf5.find((set) => set.product === 'S-102')?.datasets ?? []).map(
+      (dataset) => ['S-102', dataset] as [ExchangeProduct, PublishedDataset]
+    )
+  ];
   const byUnit = new Map<string, ExchangeCell[]>();
-  for (const cell of (await readExchangeSets(dir))?.s101?.cells ?? []) {
-    const file = cell.files[0];
-    const [, z, x, y] = (CELL_FILE.exec(file) ?? []).map(Number);
-    const { minimumDisplayScale, optimumDisplayScale, maximumDisplayScale } = cell;
+  for (const [product, dataset] of published) {
+    const [, z, x, y] = (DATASET_TILE.exec(dataset.file) ?? []).map(Number);
+    const { minimumDisplayScale, optimumDisplayScale, maximumDisplayScale } = dataset;
     if (
       z === undefined ||
       z < UNIT_ZOOM ||
@@ -263,18 +281,21 @@ async function publishedCells(
       continue;
     }
     const shift = z - UNIT_ZOOM;
-    const unit = unitId({ x: Math.floor(x / 2 ** shift), y: Math.floor(y / 2 ** shift) });
-    const cells = byUnit.get(unit) ?? [];
-    cells.push({
-      dataset: file,
-      bbox: cell.bounds,
+    const key = listKey(
+      product,
+      unitId({ x: Math.floor(x / 2 ** shift), y: Math.floor(y / 2 ** shift) })
+    );
+    const list = byUnit.get(key) ?? [];
+    list.push({
+      dataset: dataset.file,
+      bbox: dataset.bounds,
       minimumDisplayScale,
       optimumDisplayScale,
       maximumDisplayScale,
-      // Only a cell being placed is checked against its hash.
-      sha256: stale.get(file)?.sha256 ?? ''
+      // Only a dataset being placed is checked against its hash.
+      sha256: stale.get(dataset.file)?.sha256 ?? ''
     });
-    byUnit.set(unit, cells);
+    byUnit.set(key, list);
   }
   return byUnit;
 }
@@ -306,11 +327,11 @@ export async function writeSurfaces(
   }
   let keep = new Set<string>();
   if (entries.length > 0) {
-    const added = new Set(add.filter((s) => s.product === 'S-101').map((s) => s.id));
+    const added = new Set(add.map((s) => listKey(s.product, s.id)));
     const stale = new Map(
       entries.flatMap((e) => e.cells ?? []).map((cell) => [cell.dataset, cell] as const)
     );
-    const published = await publishedCells(dir, stale);
+    const published = await publishedDatasets(dir, stale);
     const staged: [string, string][] = [];
     const catalog = path.join(dir, `.${CATALOG}.tmp`);
     try {
@@ -324,15 +345,16 @@ export async function writeSurfaces(
       }
       // A unit kept from an earlier build is listed as the published catalog has it:
       // a build stopped after its catalog went in but before the set was saved
-      // leaves a cell list naming the cells that catalog replaced.
+      // leaves a list naming the datasets that catalog replaced.
       const placed = new Set(staged.map(([, target]) => path.basename(target)));
       const present = (file: string): boolean =>
         placed.has(file) || fs.existsSync(path.join(dir, file));
       const listed = entries.map((e) => {
-        if (e.product !== 'S-101' || !e.cells || added.has(e.id)) {
+        const key = listKey(e.product, e.id);
+        if (!e.cells || added.has(key)) {
           return e;
         }
-        const cells = published.get(e.id) ?? e.cells;
+        const cells = published.get(key) ?? e.cells;
         return { ...e, cells: cells.filter((cell) => present(cell.dataset)) };
       });
       keep = new Set(listed.flatMap(datasetsOf).map((d) => d.file));

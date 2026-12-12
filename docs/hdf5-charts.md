@@ -104,7 +104,11 @@ instant it shows.
 `file` is relative to the list's URL (`new URL(file, listUrl)`), so it
 leads to the file through a proxy too. Only the files the list names are
 served. A dataset whose catalog entry gives its temporal extent has
-`temporalExtent` (`{ "begin": …, "end": … }`, ISO 8601). Fields are added
+`temporalExtent` (`{ "begin": …, "end": … }`, ISO 8601), and one whose
+entry gives display scales has `minimumDisplayScale`,
+`optimumDisplayScale` and `maximumDisplayScale` (scale denominators, as for
+S-101 cells), so a plotter can draw a coarse overview at small scales and
+finer datasets over it at large ones. Fields are added
 to this answer, never renamed or removed.
 
 `catalogue` is the URL, relative to the list's, of the product's IHO

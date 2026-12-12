@@ -83,12 +83,24 @@ const S101Schema = Type.Object({
   cells: Type.Array(S101CellSchema, { minItems: 1 })
 });
 
-// A unit's depths as an S-102 bathymetric surface (HDF5) over the same z9 tile.
+// One S-102 surface of a unit: the overview over the z9 tile or a detail surface over a z12 tile.
+const S102SurfaceSchema = Type.Object({
+  dataset: Type.String({ pattern: '^102ODCXZ[0-9]{1,2}-[0-9]{1,7}-[0-9]{1,7}\\.h5$' }),
+  bbox: Bbox,
+  minimumDisplayScale: DisplayScale,
+  optimumDisplayScale: DisplayScale,
+  maximumDisplayScale: DisplayScale,
+  size: Type.Integer({ minimum: 1 }),
+  sha256: Sha256
+});
+
+// The unit's depths as S-102 bathymetric surfaces (HDF5), all in one zip.
 const S102Schema = Type.Object({
   url: HttpUrl,
   sha256: Sha256,
   size: Type.Integer({ minimum: 1 }),
-  verticalDatum: Type.Optional(Type.Integer())
+  verticalDatum: Type.Optional(Type.Integer()),
+  surfaces: Type.Array(S102SurfaceSchema, { minItems: 1 })
 });
 
 const UnitSchema = Type.Object({
@@ -115,7 +127,7 @@ const UnitSchema = Type.Object({
   changes: Type.Optional(Type.String()),
   hillshade: Type.Optional(HillshadeSchema),
   s101Cells: Type.Optional(S101Schema),
-  s102: Type.Optional(S102Schema)
+  s102Tiles: Type.Optional(S102Schema)
 });
 
 export type OpenDataOverview = Static<typeof OverviewSchema>;
@@ -144,12 +156,12 @@ function optionalString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
-/** The unit without a shading, S-101 cells or S-102 surface this version cannot read: the unit's chart still is. */
+/** The unit without a shading, S-101 cells or S-102 surfaces this version cannot read: the unit's chart still is. */
 function withoutUnreadableExtras(item: unknown): unknown {
   if (item === null || typeof item !== 'object') {
     return item;
   }
-  const { hillshade, s101Cells, s102, ...unit } = item as Record<string, unknown>;
+  const { hillshade, s101Cells, s102Tiles, ...unit } = item as Record<string, unknown>;
   return {
     ...unit,
     ...(Value.Check(HillshadeSchema, hillshade) &&
@@ -158,21 +170,21 @@ function withoutUnreadableExtras(item: unknown): unknown {
       ? { hillshade }
       : {}),
     ...(Value.Check(S101Schema, s101Cells) ? { s101Cells } : {}),
-    ...(Value.Check(S102Schema, s102) ? { s102 } : {})
+    ...(Value.Check(S102Schema, s102Tiles) ? { s102Tiles } : {})
   };
 }
 
-const CELL_TILE = /^101ODCXZ(\d+)-(\d+)-(\d+)\.000$/;
+const DATASET_TILE = /^10[12]ODCXZ(\d+)-(\d+)-(\d+)\.(?:000|h5)$/;
 // Tile x and y at this zoom still fit the 32 bits JavaScript shifts in.
 const MAX_CELL_ZOOM = 24;
 
-/** Cells named once each, every one over a tile inside the unit, so units never share a file. */
-function cellsInUnit(s101: OpenDataS101, unit: OpenDataUnit): boolean {
-  const names = new Set(s101.cells.map((c) => c.dataset));
+/** Datasets named once each, every one over a tile inside the unit, so units never share a file. */
+function datasetsInUnit(datasets: readonly { dataset: string }[], unit: OpenDataUnit): boolean {
+  const names = new Set(datasets.map((d) => d.dataset));
   return (
-    names.size === s101.cells.length &&
-    s101.cells.every((c) => {
-      const [, z, x, y] = (CELL_TILE.exec(c.dataset) ?? []).map(Number);
+    names.size === datasets.length &&
+    datasets.every((d) => {
+      const [, z, x, y] = (DATASET_TILE.exec(d.dataset) ?? []).map(Number);
       const shift = z - UNIT_ZOOM;
       return z <= MAX_CELL_ZOOM && shift >= 0 && x >> shift === unit.x && y >> shift === unit.y;
     })
@@ -236,8 +248,12 @@ export function interpretOpenDataIndex(raw: unknown): InterpretedOpenDataIndex {
     const item = withoutUnreadableExtras(raw);
     if (Value.Check(UnitSchema, item) && isUsableUnit(item) && !unitIds.has(item.id)) {
       unitIds.add(item.id);
-      const { s101Cells, ...rest } = item;
-      units.push(s101Cells && cellsInUnit(s101Cells, item) ? item : rest);
+      const { s101Cells, s102Tiles, ...rest } = item;
+      units.push({
+        ...rest,
+        ...(s101Cells && datasetsInUnit(s101Cells.cells, item) ? { s101Cells } : {}),
+        ...(s102Tiles && datasetsInUnit(s102Tiles.surfaces, item) ? { s102Tiles } : {})
+      });
     } else {
       skipped++;
     }

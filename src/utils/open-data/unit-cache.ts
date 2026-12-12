@@ -31,7 +31,7 @@ const EXTENSIONS: Record<CacheKind, string> = {
   overviews: 'mbtiles',
   hillshade: 'mbtiles',
   s101: 'zip',
-  s102: 'h5'
+  s102: 'zip'
 };
 
 const fileName = (kind: CacheKind, id: string, version: string): string =>

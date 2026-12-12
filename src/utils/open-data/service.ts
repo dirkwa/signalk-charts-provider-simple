@@ -310,7 +310,7 @@ export class OpenDataCharts {
         quality: unit?.quality?.best ?? null,
         changes: unit?.changes ?? null,
         diskBytes: cachedVersion ? this.cache.bytes(s100 ? 's101' : 'units', id, cachedVersion) : 0,
-        s100: unit?.s101Cells !== undefined || unit?.s102 !== undefined
+        s100: unit?.s101Cells !== undefined || unit?.s102Tiles !== undefined
       };
     });
     const selected = set.unitIds.map((id) => units.get(id)).filter((u) => u !== undefined);
@@ -331,7 +331,7 @@ export class OpenDataCharts {
         0
       ),
       shadingBytes: selected.reduce((sum, u) => sum + (u.hillshade?.size ?? 0), 0),
-      surfaceBytes: selected.reduce((sum, u) => sum + (u.s102?.size ?? 0), 0),
+      surfaceBytes: selected.reduce((sum, u) => sum + (u.s102Tiles?.size ?? 0), 0),
       downloadBytes:
         (plan?.add ?? [])
           .filter((u) => !this.cache.has('units', u.id, u.version))
@@ -375,7 +375,7 @@ export class OpenDataCharts {
         surveys: u.surveys ?? null,
         changes: u.changes ?? null,
         s101: u.s101Cells !== undefined,
-        s102: u.s102 !== undefined
+        s102: u.s102Tiles !== undefined
       }))
     };
   }
@@ -729,7 +729,11 @@ export class OpenDataCharts {
         id,
         ...(id in held.cellLists ? { cells: held.cellLists[id] } : {})
       })),
-      ...Object.keys(held.surfaces).map((id) => ({ product: 'S-102' as const, id }))
+      ...Object.keys(held.surfaces).map((id) => ({
+        product: 'S-102' as const,
+        id,
+        ...(id in held.surfaceLists ? { cells: held.surfaceLists[id] } : {})
+      }))
     ].map((e) => ({ ...e, built: built.get(e.id) }));
     await writeSurfaces(
       dir,
@@ -785,6 +789,7 @@ export class OpenDataCharts {
       shadingFile: null,
       cells: {},
       surfaces: {},
+      surfaceLists: {},
       surfaceFolder: null
     });
     return set.kind === 's100'
@@ -1182,7 +1187,7 @@ export class OpenDataCharts {
           if (unit.s101Cells) {
             keepFile('s101', id, unit.version);
           }
-          if (unit.s102 && set.depths) {
+          if (unit.s102Tiles && set.depths) {
             keepFile('s102', id, unit.version);
           }
         } else if (unit) {
