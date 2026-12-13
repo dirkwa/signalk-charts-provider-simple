@@ -1,7 +1,7 @@
-# HDF5 charts: S-102, S-104, S-111
+# Dataset charts: S-102, S-104, S-111, S-122
 
-The HDF5 products of an S-100 exchange set in the chart folder are each
-served as one chart, beside the set's S-101 chart
+The HDF5 products (S-102, S-104, S-111) and the GML product S-122 of an
+S-100 exchange set in the chart folder are each served as one chart, beside the set's S-101 chart
 ([S-101 charts](s101-charts.md)), which finds the set the same way:
 
 | Product | What | Identifier |
@@ -9,12 +9,13 @@ served as one chart, beside the set's S-101 chart
 | S-102 | bathymetric surfaces (depths) | `<set>-s102` |
 | S-104 | water level forecasts | `<set>-s104` |
 | S-111 | surface current forecasts | `<set>-s111` |
+| S-122 | marine protected areas (GML) | `<set>-s122` |
 
 `<set>` is the set folder's name, so a plotter can show and hide each
-product apart from the chart. The chart's `type` is the product. Nothing
-is converted: each dataset is served as the HDF5 file delivered, and a
-plotter reads it itself, for example with `readS102`, `openS104` and
-`openS111` of the [@dirkwa/s-100](https://www.npmjs.com/package/@dirkwa/s-100)
+product apart from the chart. The chart's `type` is the product, its
+`format` `hdf5` or, for S-122, `gml`. Nothing is converted: each dataset is
+served as the file delivered, and a plotter reads it itself, for example
+with `readS102`, `openS104`, `openS111` and `readGml` of the [@dirkwa/s-100](https://www.npmjs.com/package/@dirkwa/s-100)
 library.
 
 If a chart named by its own file or folder already has one of these
@@ -27,8 +28,9 @@ beside its catalog are served and listed as well.
 
 An Open Data Charts S-100 set writes such a set itself: a folder named
 like the set with `_S-100` after it, its units' S-101 cells ([S-101 charts](s101-charts.md)) and, with depth
-surfaces on, their S-102 surfaces (`102ODCX<unit>.h5`) in it, all marked not
-for navigation.
+surfaces on, their S-102 surfaces (`102ODCX<unit>.h5`) and, with protected
+areas on, their S-122 marine protected areas (`122ODCX<unit>.gml`) in it, all
+marked not for navigation.
 
 ## Which datasets
 
@@ -36,7 +38,7 @@ For each dataset name, the newest edition the catalog lists, and in it the
 newest update. Each dataset is whole (a surface, or a forecast's every
 time step), so it is never combined with an older one. A dataset whose
 bounding box is missing, or whose file name is not one of its product's
-(`102…`, `104…`, `111…`, ending in `.h5`), is left out. The catalog's
+(`102…`, `104…`, `111…`, ending in `.h5`; `122…` ending in `.gml`), is left out. The catalog's
 signature is not checked.
 
 ## The chart resource
@@ -114,7 +116,8 @@ to this answer, never renamed or removed.
 `catalogue` is the URL, relative to the list's, of the product's IHO
 portrayal catalogue, packed like S-101's ([S-101 charts](s101-charts.md)):
 the S-102 catalogue's Lua rules shade the depths, the S-104 and S-111
-catalogues' XSLT rules label the water levels and draw the current arrows.
+catalogues' XSLT rules label the water levels and draw the current arrows,
+and the S-122 catalogue's XSLT rules outline and mark the protected areas.
 It is downloaded from OpenS100 once the server has a chart of the product
 (a few files each), kept in the data dir (`s102-catalogue/`, `s104-catalogue/`,
-`s111-catalogue/`), and answers 503 with `Retry-After` until it is there.
+`s111-catalogue/`, `s122-catalogue/`), and answers 503 with `Retry-After` until it is there.

@@ -15,7 +15,7 @@ export const S100_CATALOGUE_SOURCE =
   'https://raw.githubusercontent.com/S-100ExpertTeam/OpenS100/main/ProgramData/';
 
 /** The products drawn with an IHO portrayal catalogue. */
-export type CatalogueProduct = 'S-101' | 'S-102' | 'S-104' | 'S-111';
+export type CatalogueProduct = 'S-101' | 'S-102' | 'S-104' | 'S-111' | 'S-122';
 
 const CATALOGUE_FILE = 'catalogue.json';
 // Which library release packed the catalogue: a new one may pack more (the

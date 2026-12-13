@@ -30,7 +30,8 @@ export function tileJson(provider: ChartProvider, tileUrl: string): TileJson | n
   if (
     provider._fileFormat === 'online' ||
     provider._fileFormat === 's101' ||
-    provider._fileFormat === 'hdf5'
+    provider._fileFormat === 'hdf5' ||
+    provider._fileFormat === 'gml'
   ) {
     return null;
   }

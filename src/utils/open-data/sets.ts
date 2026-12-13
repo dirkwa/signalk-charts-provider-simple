@@ -3,8 +3,10 @@
  * (`kind` 'mbtiles') is built into one MBTiles in the chart folder; an S-100
  * set ('s100') into one S-100 exchange set, `surfaceFolder`, holding the
  * units' S-101 cells (`cells` records each unit's version, `cellLists` its
- * cells with their display scales) and, with `depths` on, their
- * S-102 surfaces (`surfaces`, and `surfaceLists` the same way). Each set is JSON under `<dataDir>/open-data-sets/`;
+ * cells with their display scales), with `depths` on, their
+ * S-102 surfaces (`surfaces`, and `surfaceLists` the same way) and, with
+ * `protectedAreas` on, their S-122 marine protected areas (`areas`,
+ * `areaLists`). Each set is JSON under `<dataDir>/open-data-sets/`;
  * fields are only ever added, and a set written by a newer version keeps
  * the fields this one does not know when it is saved again.
  *
@@ -66,6 +68,12 @@ export interface OpenDataSet {
   surfaces: Record<string, string>;
   /** Unit id → the S-102 surfaces the exchange set holds of it, as the index listed them. */
   surfaceLists: Record<string, ExchangeCell[]>;
+  /** An S-100 set: put the S-122 marine protected areas of the units that have some in its exchange set. */
+  protectedAreas: boolean;
+  /** Unit id → version of the S-122 dataset the exchange set holds. */
+  areas: Record<string, string>;
+  /** Unit id → the S-122 datasets the exchange set holds of it, as the index listed them. */
+  areaLists: Record<string, ExchangeCell[]>;
   /** Chart-folder-relative folder of the exchange set, or null while there is none. */
   surfaceFolder: string | null;
   createdAt: string;
@@ -113,7 +121,7 @@ export interface SurfaceToAdd {
   url: string;
   sha256: string;
   size: number;
-  /** The datasets to take out of the unit's zip: its S-101 cells or S-102 surfaces. */
+  /** The datasets to take out of the unit's zip: its S-101 cells, S-102 surfaces or S-122 dataset. */
   cells?: ExchangeCell[];
 }
 
@@ -233,12 +241,15 @@ export function afterShading(set: OpenDataSet, plan: ShadingPlan): Record<string
 
 /** Unit id → version of what the exchange set holds of `product`. */
 function heldOf(set: OpenDataSet, product: ExchangeProduct): Record<string, string> {
-  return product === 'S-101' ? set.cells : set.surfaces;
+  return { 'S-101': set.cells, 'S-102': set.surfaces, 'S-122': set.areas }[product];
 }
 
-/** Whether the set wants `product`: S-100 sets want cells, and surfaces with depths on. */
+/** Whether the set wants `product`: S-100 sets want cells, surfaces with depths on, protected areas with them on. */
 function wants(set: OpenDataSet, product: ExchangeProduct): boolean {
-  return set.kind === 's100' && (product === 'S-101' || set.depths);
+  return (
+    set.kind === 's100' &&
+    { 'S-101': true, 'S-102': set.depths, 'S-122': set.protectedAreas }[product]
+  );
 }
 
 /** The selected units' files the index lists, of each product the set wants. */
@@ -254,11 +265,15 @@ function wantedSurfaces(set: OpenDataSet, index: OpenDataIndex): SurfaceToAdd[] 
       const { surfaces, ...zip } = unit.s102Tiles;
       out.push({ ...zip, cells: surfaces, product: 'S-102', id, version: unit.version });
     }
+    if (unit?.s122 && wants(set, 'S-122')) {
+      const { datasets, ...zip } = unit.s122;
+      out.push({ ...zip, cells: datasets, product: 'S-122', id, version: unit.version });
+    }
   }
   return out;
 }
 
-const PRODUCTS: readonly ExchangeProduct[] = ['S-101', 'S-102'];
+const PRODUCTS: readonly ExchangeProduct[] = ['S-101', 'S-102', 'S-122'];
 
 /** What the exchange set needs; each file is whole, so nothing is built anew. */
 export function planSurfaces(
@@ -294,14 +309,16 @@ export function afterSurfaces(
   set: OpenDataSet,
   plan: SurfacePlan,
   folderExists: boolean
-): Pick<OpenDataSet, 'cells' | 'cellLists' | 'surfaces' | 'surfaceLists'> {
+): Pick<OpenDataSet, 'cells' | 'cellLists' | 'surfaces' | 'surfaceLists' | 'areas' | 'areaLists'> {
   const held = {
     'S-101': folderExists ? { ...set.cells } : {},
-    'S-102': folderExists ? { ...set.surfaces } : {}
+    'S-102': folderExists ? { ...set.surfaces } : {},
+    'S-122': folderExists ? { ...set.areas } : {}
   };
   const lists = {
     'S-101': folderExists ? { ...set.cellLists } : {},
-    'S-102': folderExists ? { ...set.surfaceLists } : {}
+    'S-102': folderExists ? { ...set.surfaceLists } : {},
+    'S-122': folderExists ? { ...set.areaLists } : {}
   };
   for (const { product, id } of plan.remove) {
     delete held[product][id];
@@ -319,7 +336,9 @@ export function afterSurfaces(
     cells: held['S-101'],
     cellLists: lists['S-101'],
     surfaces: held['S-102'],
-    surfaceLists: lists['S-102']
+    surfaceLists: lists['S-102'],
+    areas: held['S-122'],
+    areaLists: lists['S-122']
   };
 }
 
@@ -538,6 +557,9 @@ export class OpenDataSetStore {
       cellLists: {},
       surfaces: {},
       surfaceLists: {},
+      protectedAreas: true,
+      areas: {},
+      areaLists: {},
       surfaceFolder: null,
       createdAt: now,
       updatedAt: now,
@@ -670,6 +692,9 @@ function normalizeSet(raw: Record<string, unknown>, id: string): OpenDataSet {
     cellLists: cellListsOf(raw.cellLists),
     surfaces: stringRecord(raw.surfaces),
     surfaceLists: cellListsOf(raw.surfaceLists),
+    protectedAreas: typeof raw.protectedAreas === 'boolean' ? raw.protectedAreas : true,
+    areas: stringRecord(raw.areas),
+    areaLists: cellListsOf(raw.areaLists),
     surfaceFolder: typeof raw.surfaceFolder === 'string' ? raw.surfaceFolder : null,
     createdAt: text(raw.createdAt, now),
     updatedAt: text(raw.updatedAt, now),

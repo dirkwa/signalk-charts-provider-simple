@@ -1,7 +1,7 @@
 // Open Data Charts tabs: pick units (z9 map tiles) of the Open Data Charts
 // index on a map into a named set; the server downloads them and builds one
 // MBTiles chart per set (the MBTiles tab), or one S-100 exchange set with the
-// units' S-101 cells and S-102 depths (the S-100 tab). Both tabs share one
+// units' S-101 cells, S-102 depths and S-122 protected areas (the S-100 tab). Both tabs share one
 // map and its page, moved into the tab that is open. These charts are made
 // from open data and are not for navigation, which the tabs say and ask the
 // user to acknowledge once.
@@ -41,6 +41,7 @@ interface OdcUnit {
   changes: string | null;
   s101: boolean;
   s102: boolean;
+  s122?: boolean;
 }
 
 type OdcKind = 'mbtiles' | 's100';
@@ -96,6 +97,8 @@ interface OdcSet {
   surfaceFolder: string | null;
   surfacesExist: boolean;
   surfaceBytes: number;
+  protectedAreas: boolean;
+  areaBytes: number;
   lastBuiltAt: string | null;
   status: 'empty' | 'not_built' | 'changed' | 'update_available' | 'up_to_date';
   updates: { id: string; from: string; to: string; changes?: string }[];
@@ -381,7 +384,8 @@ function odcRestyle(): void {
     const unit = odcUnits.get(id);
     const color = odcQualityColor(unit?.quality?.best);
     // The S-100 tab still lets a unit without a cell be picked: it comes in once one is published.
-    const withoutData = odcKind === 's100' && unit?.s101 !== true && unit?.s102 !== true;
+    const withoutData =
+      odcKind === 's100' && unit?.s101 !== true && unit?.s102 !== true && unit?.s122 !== true;
     if (selected.has(id)) {
       rect.setStyle({
         color: updates.has(id) ? '#e65100' : '#102a43',
@@ -904,6 +908,10 @@ function odcOptions(set: OdcSet): string {
     return `<label class="mask-option" title="The depths as S-102 surfaces, a chart of their own that plotters reading S-102 shade by depth and draw a safety contour on">
       <input type="checkbox" data-odc-depths data-needs="readwrite"${set.depths ? ' checked' : ''}${disabled} />
       Depth surfaces (S-102)${set.surfaceBytes > 0 ? ` (${odcFormatSize(set.surfaceBytes)})` : ''}
+    </label>
+    <label class="mask-option" title="Marine protected areas from ProtectedSeas Navigator as S-122, a chart of their own with each area's rules (anchoring, fishing, entry and more)">
+      <input type="checkbox" data-odc-protected-areas data-needs="readwrite"${set.protectedAreas ? ' checked' : ''}${disabled} />
+      Protected areas (S-122)${set.areaBytes > 0 ? ` (${odcFormatSize(set.areaBytes)})` : ''}
     </label>`;
   }
   const moved =
@@ -978,7 +986,13 @@ async function odcRequest(
 // bring back a selection older than the one on screen.
 function odcPut(
   id: string,
-  change: { unitIds?: string[]; name?: string; terrain?: boolean; depths?: boolean }
+  change: {
+    unitIds?: string[];
+    name?: string;
+    terrain?: boolean;
+    depths?: boolean;
+    protectedAreas?: boolean;
+  }
 ): Promise<void> {
   odcPendingSaves++;
   odcSavesStarted++;
@@ -1165,6 +1179,14 @@ function odcWireHandlers(output: HTMLElement): void {
     if (set && target instanceof HTMLInputElement && target.matches('[data-odc-depths]')) {
       set.depths = target.checked;
       void odcPut(set.id, { depths: target.checked });
+    }
+    if (
+      set &&
+      target instanceof HTMLInputElement &&
+      target.matches('[data-odc-protected-areas]')
+    ) {
+      set.protectedAreas = target.checked;
+      void odcPut(set.id, { protectedAreas: target.checked });
     }
   });
   output.addEventListener('keydown', (ev) => {

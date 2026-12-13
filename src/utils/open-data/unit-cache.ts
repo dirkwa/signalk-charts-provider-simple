@@ -24,14 +24,15 @@ const IDLE_TIMEOUT_MS = 60_000;
 const CACHEDIR_TAG =
   'Signature: 8a477f597d28d172789f06886806bc55\n# Open Data Charts downloads; they are downloaded again when needed.\n';
 
-export type CacheKind = 'units' | 'overviews' | 'hillshade' | 's101' | 's102';
+export type CacheKind = 'units' | 'overviews' | 'hillshade' | 's101' | 's102' | 's122';
 
 const EXTENSIONS: Record<CacheKind, string> = {
   units: 'mbtiles',
   overviews: 'mbtiles',
   hillshade: 'mbtiles',
   s101: 'zip',
-  s102: 'zip'
+  s102: 'zip',
+  s122: 'zip'
 };
 
 const fileName = (kind: CacheKind, id: string, version: string): string =>

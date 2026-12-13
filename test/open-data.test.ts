@@ -200,6 +200,9 @@ function emptySet(unitIds: string[], built: Record<string, string> = {}): OpenDa
     cellLists: {},
     surfaces: {},
     surfaceLists: {},
+    protectedAreas: true,
+    areas: {},
+    areaLists: {},
     surfaceFolder: null,
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-01T00:00:00Z',
@@ -558,7 +561,9 @@ describe('planning an S-100 set’s exchange set', () => {
       cells: held,
       cellLists: { [a1.id]: a1.s101Cells?.cells, [b1.id]: b1.s101Cells?.cells },
       surfaces: held,
-      surfaceLists: { [a1.id]: a1.s102Tiles?.surfaces, [b1.id]: b1.s102Tiles?.surfaces }
+      surfaceLists: { [a1.id]: a1.s102Tiles?.surfaces, [b1.id]: b1.s102Tiles?.surfaces },
+      areas: {},
+      areaLists: {}
     });
     assert.strictEqual(
       setState(set, indexOf([a1, b1, land]), false, false, false).status,
@@ -602,7 +607,9 @@ describe('planning an S-100 set’s exchange set', () => {
       cells: { [a1.id]: 'v1', 'z9-1-1': 'v0' },
       cellLists: {},
       surfaces: {},
-      surfaceLists: {}
+      surfaceLists: {},
+      areas: {},
+      areaLists: {}
     });
   });
 
@@ -696,6 +703,50 @@ describe('planning an S-100 set’s exchange set', () => {
       [
         [a1.id, true, true],
         [b1.id, true, false]
+      ]
+    );
+  });
+
+  const areas = (x: number) => ({
+    url: `https://example.com/s.v1.s122.zip`,
+    sha256: 'f'.repeat(64),
+    size: 4,
+    datasets: [cellEntry(`122ODCXZ9-${String(x)}-288.gml`, [1_500_000, 180_000, 4_000])]
+  });
+
+  it('adds a unit’s protected areas while they are on and takes them out when off', () => {
+    const withAreas = { ...a1, s122: areas(492) };
+    const set = s100Set([a1.id]);
+    const plan = planSurfaces(set, indexOf([withAreas]), false);
+    assert.deepStrictEqual(names(plan), [
+      `S-101 ${a1.id}@v1`,
+      `S-102 ${a1.id}@v1`,
+      `S-122 ${a1.id}@v1`
+    ]);
+    const held = afterSurfaces(set, plan, false);
+    assert.deepStrictEqual(held.areas, { [a1.id]: 'v1' });
+    assert.deepStrictEqual(held.areaLists, { [a1.id]: areas(492).datasets });
+    const off = { ...set, ...held, protectedAreas: false };
+    assert.deepStrictEqual(planSurfaces(off, indexOf([withAreas]), true), {
+      add: [],
+      remove: [{ product: 'S-122', id: a1.id }]
+    });
+  });
+
+  it('drops protected areas that lie outside their unit', () => {
+    const result = interpretOpenDataIndex({
+      schemaVersion: 1,
+      ...indexOf([
+        { ...a1, s122: areas(492) },
+        { ...b1, s122: areas(492) }
+      ])
+    });
+    assert.ok(result.ok);
+    assert.deepStrictEqual(
+      result.index.units.map((u) => [u.id, u.s122 !== undefined]),
+      [
+        [a1.id, true],
+        [b1.id, false]
       ]
     );
   });
@@ -1273,7 +1324,7 @@ describe('building a set from a local index', () => {
     );
   });
 
-  const shadingFixture = async (prefix: string, withSurface = false) => {
+  const shadingFixture = async (prefix: string, withSurface = false, withAreas = false) => {
     const dir = tmpDir(prefix);
     const dataDir = path.join(dir, 'data');
     const chartPath = path.join(dir, 'charts');
@@ -1363,11 +1414,31 @@ describe('building a set from a local index', () => {
         }
       ]
     };
+    const areaDataset = Buffer.from('<S122:Dataset>not really S-122</S122:Dataset>');
+    const areaBody = storedZip([{ name: '122ODCXZ9-493-288.gml', data: areaDataset }]);
+    server.files.set(`/${prefix}/z9-493-288.v1.s122.zip`, areaBody);
+    const areas = {
+      url: `${server.url}/${prefix}/z9-493-288.v1.s122.zip`,
+      size: areaBody.length,
+      sha256: sha256(areaBody),
+      datasets: [
+        {
+          dataset: '122ODCXZ9-493-288.gml',
+          bbox: unitBounds({ x: 493, y: 288 }),
+          minimumDisplayScale: 1_500_000,
+          optimumDisplayScale: 180_000,
+          maximumDisplayScale: 4_000,
+          size: areaDataset.length,
+          sha256: sha256(areaDataset)
+        }
+      ]
+    };
     const units = [
       unit('z9-492-288', 'v1', { ...land, hillshade: { ...shade, minzoom: 9, maxzoom: 12 } }),
       unit('z9-493-288', 'v1', {
         ...sea,
-        ...(withSurface ? { s101Cells: cell, s102Tiles: surface } : {})
+        ...(withSurface ? { s101Cells: cell, s102Tiles: surface } : {}),
+        ...(withAreas ? { s122: areas } : {})
       })
     ];
     server.files.set(
@@ -1436,12 +1507,55 @@ describe('building a set from a local index', () => {
       cellBody,
       overviewBody,
       detailBody,
+      areaBody,
+      areaDataset,
       build,
       finish,
       notified,
       addLegacySurfaces
     };
   };
+
+  it('puts the units’ protected areas in the exchange set as S-122, and takes them out when off', async () => {
+    const { odc, chartPath, units, areaBody, areaDataset, build } = await shadingFixture(
+      'areas',
+      true,
+      true
+    );
+    const set = { ...odc.sets.create('Lagoon', 's100'), unitIds: [units[1].id] };
+    odc.sets.save(set);
+    assert.strictEqual(odc.decorate(set).areaBytes, areaBody.length);
+    assert.ok(odc.decorate(set).units.every((u) => u.id !== units[1].id || u.s100));
+    await build(set.id);
+    const folder = path.join(chartPath, 'Open Data Charts', 'Lagoon_S-100');
+    const products = await readExchangeSets(folder);
+    const areas = products?.datasets.find((d) => d.product === 'S-122');
+    assert.deepStrictEqual(
+      areas?.datasets.map((d) => [
+        d.file,
+        d.notForNavigation,
+        d.minimumDisplayScale,
+        d.maximumDisplayScale
+      ]),
+      [['122ODCXZ9-493-288.gml', true, 1_500_000, 4_000]]
+    );
+    assert.deepStrictEqual(
+      fs.readFileSync(areas?.paths.get('122ODCXZ9-493-288.gml') ?? ''),
+      areaDataset
+    );
+    assert.deepStrictEqual((odc.sets.get(set.id) as OpenDataSet).areas, { [units[1].id]: 'v1' });
+
+    odc.sets.save({ ...(odc.sets.get(set.id) as OpenDataSet), protectedAreas: false });
+    assert.strictEqual(odc.decorate(odc.sets.get(set.id) as OpenDataSet).status, 'changed');
+    await build(set.id);
+    assert.ok(!fs.existsSync(path.join(folder, '122ODCXZ9-493-288.gml')));
+    assert.ok(fs.existsSync(path.join(folder, '102ODCXZ9-493-288.h5')));
+    assert.deepStrictEqual(
+      (await readExchangeSets(folder))?.datasets.map((d) => d.product),
+      ['S-102']
+    );
+    assert.deepStrictEqual((odc.sets.get(set.id) as OpenDataSet).areas, {});
+  });
 
   it('puts an S-100 set’s cells and surfaces in one exchange set, renames it and takes it out', async () => {
     const {
@@ -1507,7 +1621,7 @@ describe('building a set from a local index', () => {
       fs.readFileSync(products.s101?.paths.get('101ODCXZ12-3945-2307.000') ?? ''),
       detailBody
     );
-    const [surfaces] = products.hdf5;
+    const [surfaces] = products.datasets;
     assert.strictEqual(surfaces.product, 'S-102');
     assert.deepStrictEqual(
       surfaces.datasets.map((d) => [
@@ -1558,7 +1672,7 @@ describe('building a set from a local index', () => {
     assert.deepStrictEqual(changes, [{ written: moved, surfaces: true }]);
     const cellsOnly = await readExchangeSets(path.join(chartPath, moved));
     assert.strictEqual(cellsOnly?.s101?.cells.length, 2);
-    assert.deepStrictEqual(cellsOnly.hdf5, []);
+    assert.deepStrictEqual(cellsOnly.datasets, []);
     assert.strictEqual(odc.cache.has('s102', 'z9-493-288', 'v1'), false);
 
     changes.length = 0;
@@ -2008,7 +2122,7 @@ describe('building a set from a local index', () => {
     await build(set.id);
     const products = await readExchangeSets(folder);
     assert.deepStrictEqual(
-      products?.hdf5[0]?.datasets.map((d) => d.name),
+      products?.datasets[0]?.datasets.map((d) => d.name),
       ['102ODCXZ12-3945-2307', '102ODCXZ9-493-288']
     );
     assert.ok(!fs.existsSync(path.join(folder, '.102ODCXZ9-493-288.h5.tmp')));
@@ -2036,7 +2150,7 @@ describe('building a set from a local index', () => {
       ['.Atoll_S-100.open-data-mine']
     );
     const products = await readExchangeSets(folder);
-    assert.strictEqual(products?.hdf5[0]?.datasets.length, 2);
+    assert.strictEqual(products?.datasets[0]?.datasets.length, 2);
   });
 
   for (const [what, files] of [

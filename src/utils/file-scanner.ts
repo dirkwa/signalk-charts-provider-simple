@@ -5,7 +5,12 @@ import type { ScannedChart } from '../types.js';
 import { isOnlineChartFile, readOnlineChartFile } from './online-charts.js';
 import { PMTilesReader } from './pmtiles-reader.js';
 import { isTileFolder } from '../charts-loader.js';
-import { isSetRootFolder, readExchangeSets, S101_PRODUCT } from './s100-exchange-set.js';
+import {
+  encodingOf,
+  isSetRootFolder,
+  readExchangeSets,
+  S101_PRODUCT
+} from './s100-exchange-set.js';
 
 interface ChartMetadata {
   name?: string;
@@ -79,8 +84,13 @@ async function chartDirectory(
       isChart: true,
       metadata: products.s101
         ? { format: 'iso8211', type: S101_PRODUCT }
-        : { format: 'hdf5', type: products.hdf5.map((set) => set.product).join(', ') },
-      // As in the loader, a set of HDF5 products alone does not hide the charts beside it.
+        : {
+            format: [...new Set(products.datasets.map((set) => encodingOf(set.product)))].join(
+              ', '
+            ),
+            type: products.datasets.map((set) => set.product).join(', ')
+          },
+      // As in the loader, a set of dataset products alone does not hide the charts beside it.
       chartsInside: !products.s101
     };
   }

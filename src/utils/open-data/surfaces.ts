@@ -1,10 +1,12 @@
 /**
- * A set's S-100 datasets as an S-100 exchange set: each unit's S-101 cells
- * and S-102 depth surfaces (an overview and detail datasets, each product
- * from a zip of the unit's), and the CATALOG.XML that lists them with each
- * dataset's display scales, in a folder named like the set. The chart loader serves it like any
- * exchange set: the cells as the chart `<folder>`, the surfaces as
- * `<folder>-s102` (docs/s101-charts.md, docs/hdf5-charts.md).
+ * A set's S-100 datasets as an S-100 exchange set: each unit's S-101 cells,
+ * S-102 depth surfaces (an overview and detail datasets) and S-122 marine
+ * protected areas, each product from a zip of the unit's, and the
+ * CATALOG.XML that lists them with each dataset's display scales, in a
+ * folder named like the set. The chart loader serves it like any exchange
+ * set: the cells as the chart `<folder>`, the surfaces as `<folder>-s102`,
+ * the protected areas as `<folder>-s122` (docs/s101-charts.md,
+ * docs/hdf5-charts.md).
  */
 
 import crypto from 'crypto';
@@ -18,19 +20,28 @@ import { parseUnitId, UNIT_ZOOM, unitBounds, unitId } from './tiles.js';
 const CATALOG = 'CATALOG.XML';
 /** Names the set that wrote the folder, so a build cut short can take it up again. */
 const OWNER = '.open-data-set';
-export type ExchangeProduct = 'S-101' | 'S-102';
+export type ExchangeProduct = 'S-101' | 'S-102' | 'S-122';
 /** S-1xx datasets are named 1xx, a four-character producer code, then free text. */
-const FILE_PREFIX: Record<ExchangeProduct, string> = { 'S-101': '101ODCX', 'S-102': '102ODCX' };
-const EXTENSION: Record<ExchangeProduct, string> = { 'S-101': '000', 'S-102': 'h5' };
-const FILE_NAME = /^10[12]ODCXZ\d{1,2}-\d{1,7}-\d{1,7}\.(000|h5)$/;
+const FILE_PREFIX: Record<ExchangeProduct, string> = {
+  'S-101': '101ODCX',
+  'S-102': '102ODCX',
+  'S-122': '122ODCX'
+};
+const EXTENSION: Record<ExchangeProduct, string> = {
+  'S-101': '000',
+  'S-102': 'h5',
+  'S-122': 'gml'
+};
+const DATASET_NAME = '1(?:01|02|22)ODCXZ\\d{1,2}-\\d{1,7}-\\d{1,7}\\.(?:000|h5|gml)';
+const FILE_NAME = new RegExp(`^${DATASET_NAME}$`);
 // What placing a file or the catalog leaves when it stops halfway.
-const TEMPORARY = /^\.(10[12]ODCXZ\d{1,2}-\d{1,7}-\d{1,7}\.(000|h5)|CATALOG\.XML)\.tmp$/;
+const TEMPORARY = new RegExp(`^\\.(?:${DATASET_NAME}|CATALOG\\.XML)\\.tmp$`);
 
 export function surfaceFileName(unitId: string, product: ExchangeProduct): string {
   return `${FILE_PREFIX[product]}${unitId.toUpperCase()}.${EXTENSION[product]}`;
 }
 
-/** An S-101 cell or S-102 surface as the index lists it. */
+/** An S-101 cell, S-102 surface or S-122 dataset as the index lists it. */
 export interface ExchangeCell {
   dataset: string;
   bbox: [number, number, number, number];
@@ -237,7 +248,7 @@ async function stageCells(
   return staged;
 }
 
-const DATASET_TILE = /^10[12]ODCXZ(\d+)-(\d+)-(\d+)\.(?:000|h5)$/;
+const DATASET_TILE = /^1(?:01|02|22)ODCXZ(\d+)-(\d+)-(\d+)\.(?:000|h5|gml)$/;
 
 interface PublishedDataset {
   file: string;
@@ -263,8 +274,12 @@ async function publishedDatasets(
     ...(products?.s101?.cells ?? []).map(
       (cell) => ['S-101', { ...cell, file: cell.files[0] }] as [ExchangeProduct, PublishedDataset]
     ),
-    ...(products?.hdf5.find((set) => set.product === 'S-102')?.datasets ?? []).map(
-      (dataset) => ['S-102', dataset] as [ExchangeProduct, PublishedDataset]
+    ...(products?.datasets ?? []).flatMap((set) =>
+      set.product === 'S-102' || set.product === 'S-122'
+        ? set.datasets.map(
+            (dataset) => [set.product, dataset] as [ExchangeProduct, PublishedDataset]
+          )
+        : []
     )
   ];
   const byUnit = new Map<string, ExchangeCell[]>();

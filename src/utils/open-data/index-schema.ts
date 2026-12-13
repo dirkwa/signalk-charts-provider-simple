@@ -103,6 +103,25 @@ const S102Schema = Type.Object({
   surfaces: Type.Array(S102SurfaceSchema, { minItems: 1 })
 });
 
+// The unit's ProtectedSeas Navigator sites as an S-122 marine protected areas dataset (GML).
+const S122DatasetSchema = Type.Object({
+  dataset: Type.String({ pattern: '^122ODCXZ[0-9]{1,2}-[0-9]{1,7}-[0-9]{1,7}\\.gml$' }),
+  bbox: Bbox,
+  minimumDisplayScale: DisplayScale,
+  optimumDisplayScale: DisplayScale,
+  maximumDisplayScale: DisplayScale,
+  size: Type.Integer({ minimum: 1 }),
+  sha256: Sha256
+});
+
+// The zip holding it.
+const S122Schema = Type.Object({
+  url: HttpUrl,
+  sha256: Sha256,
+  size: Type.Integer({ minimum: 1 }),
+  datasets: Type.Array(S122DatasetSchema, { minItems: 1 })
+});
+
 const UnitSchema = Type.Object({
   id: Type.String(),
   region: SafeToken,
@@ -127,7 +146,8 @@ const UnitSchema = Type.Object({
   changes: Type.Optional(Type.String()),
   hillshade: Type.Optional(HillshadeSchema),
   s101Cells: Type.Optional(S101Schema),
-  s102Tiles: Type.Optional(S102Schema)
+  s102Tiles: Type.Optional(S102Schema),
+  s122: Type.Optional(S122Schema)
 });
 
 export type OpenDataOverview = Static<typeof OverviewSchema>;
@@ -137,6 +157,7 @@ export type OpenDataHillshade = Static<typeof HillshadeSchema>;
 export type OpenDataS101 = Static<typeof S101Schema>;
 export type OpenDataS101Cell = Static<typeof S101CellSchema>;
 export type OpenDataS102 = Static<typeof S102Schema>;
+export type OpenDataS122 = Static<typeof S122Schema>;
 
 export interface OpenDataIndex {
   generated: string | null;
@@ -156,12 +177,12 @@ function optionalString(value: unknown): string | null {
   return typeof value === 'string' && value !== '' ? value : null;
 }
 
-/** The unit without a shading, S-101 cells or S-102 surfaces this version cannot read: the unit's chart still is. */
+/** The unit without a shading, S-101 cells, S-102 surfaces or S-122 dataset this version cannot read: the unit's chart still is. */
 function withoutUnreadableExtras(item: unknown): unknown {
   if (item === null || typeof item !== 'object') {
     return item;
   }
-  const { hillshade, s101Cells, s102Tiles, ...unit } = item as Record<string, unknown>;
+  const { hillshade, s101Cells, s102Tiles, s122, ...unit } = item as Record<string, unknown>;
   return {
     ...unit,
     ...(Value.Check(HillshadeSchema, hillshade) &&
@@ -170,11 +191,12 @@ function withoutUnreadableExtras(item: unknown): unknown {
       ? { hillshade }
       : {}),
     ...(Value.Check(S101Schema, s101Cells) ? { s101Cells } : {}),
-    ...(Value.Check(S102Schema, s102Tiles) ? { s102Tiles } : {})
+    ...(Value.Check(S102Schema, s102Tiles) ? { s102Tiles } : {}),
+    ...(Value.Check(S122Schema, s122) ? { s122 } : {})
   };
 }
 
-const DATASET_TILE = /^10[12]ODCXZ(\d+)-(\d+)-(\d+)\.(?:000|h5)$/;
+const DATASET_TILE = /^1(?:01|02|22)ODCXZ(\d+)-(\d+)-(\d+)\.(?:000|h5|gml)$/;
 // Tile x and y at this zoom still fit the 32 bits JavaScript shifts in.
 const MAX_CELL_ZOOM = 24;
 
@@ -248,11 +270,12 @@ export function interpretOpenDataIndex(raw: unknown): InterpretedOpenDataIndex {
     const item = withoutUnreadableExtras(raw);
     if (Value.Check(UnitSchema, item) && isUsableUnit(item) && !unitIds.has(item.id)) {
       unitIds.add(item.id);
-      const { s101Cells, s102Tiles, ...rest } = item;
+      const { s101Cells, s102Tiles, s122, ...rest } = item;
       units.push({
         ...rest,
         ...(s101Cells && datasetsInUnit(s101Cells.cells, item) ? { s101Cells } : {}),
-        ...(s102Tiles && datasetsInUnit(s102Tiles.surfaces, item) ? { s102Tiles } : {})
+        ...(s102Tiles && datasetsInUnit(s102Tiles.surfaces, item) ? { s102Tiles } : {}),
+        ...(s122 && datasetsInUnit(s122.datasets, item) ? { s122 } : {})
       });
     } else {
       skipped++;
