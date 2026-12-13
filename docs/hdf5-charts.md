@@ -117,7 +117,8 @@ to this answer, never renamed or removed.
 portrayal catalogue, packed like S-101's ([S-101 charts](s101-charts.md)):
 the S-102 catalogue's Lua rules shade the depths, the S-104 and S-111
 catalogues' XSLT rules label the water levels and draw the current arrows,
-and the S-122 catalogue's XSLT rules outline and mark the protected areas.
-It is downloaded from OpenS100 once the server has a chart of the product
+and the S-122 catalogue's Lua rules outline and mark the protected areas.
+It is downloaded from OpenS100 (S-122 Edition 2.0 from the IHO's S-122
+repository, as OpenS100 has only Edition 1.0) once the server has a chart of the product
 (a few files each), kept in the data dir (`s102-catalogue/`, `s104-catalogue/`,
 `s111-catalogue/`, `s122-catalogue/`), and answers 503 with `Retry-After` until it is there.

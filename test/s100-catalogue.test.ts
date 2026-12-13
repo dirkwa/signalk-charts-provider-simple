@@ -187,6 +187,38 @@ describe('S-101 portrayal catalogue', () => {
     assert.strictEqual(asked.length, 3);
   });
 
+  it('fetches the S-122 2.0 catalogue from its edition folder, and packs again what came from elsewhere', async () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's100-catalogue-'));
+    const asked: string[] = [];
+    const s122 = (source: string) =>
+      new S100Catalogue({
+        product: 'S-122',
+        dataDir,
+        userAgent: 'test',
+        source,
+        fetchText: fetchFrom(
+          {
+            'PC/2.0.0/portrayal_catalogue.xml': `<portrayalCatalogue>
+              <rules><ruleFile><fileName>main.lua</fileName><fileType>Rule</fileType></ruleFile></rules>
+            </portrayalCatalogue>`,
+            'PC/2.0.0/Rules/main.lua': 'return 2',
+            'FC/122_FC_2.0.0.20260901.xml': '<S100_FC_FeatureCatalogue/>'
+          },
+          asked
+        )
+      });
+    const catalogue = s122(SOURCE);
+    await catalogue.ensure();
+    assert.strictEqual(catalogue.file, path.join(dataDir, 's122-catalogue', 'catalogue.json'));
+    assert.strictEqual(asked.length, 3);
+    assert.strictEqual(catalogue.current(), true);
+    assert.strictEqual(
+      s122('https://example.org/other/').current(),
+      false,
+      'another location packs again'
+    );
+  });
+
   it('keeps nothing and says why when a file is missing', async () => {
     dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
     const catalogue = new S100Catalogue({
