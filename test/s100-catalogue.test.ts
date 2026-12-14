@@ -13,14 +13,18 @@ import { S100Catalogue } from '../dist/utils/s100-catalogue.js';
 
 const SOURCE = 'https://example.org/ProgramData/';
 
+const PC = 'S-101_Portrayal-Catalogue/05063500e898544c90078ab78a61efc72b7e62f3/PortrayalCatalog/';
+const FC =
+  'S-101-Documentation-and-FC/d0dcb87064bd3fefaaa13f93eb994bb5c93e8a8c/S-101FC/version%202.1.0/101_Feature_Catalogue_2.1.0.20260612_Unsigned.xml';
+
 const FILES: Partial<Record<string, string>> = {
-  'PC/S101_Portrayal/portrayal_catalogue.xml': `<portrayalCatalogue>
+  [`${PC}portrayal_catalogue.xml`]: `<portrayalCatalogue>
     <rules><ruleFile><fileName>main.lua</fileName><fileType>Rule</fileType></ruleFile></rules>
     <symbols><symbol><fileName>BOYCAN01.svg</fileName><fileType>Symbol</fileType></symbol></symbols>
   </portrayalCatalogue>`,
-  'PC/S101_Portrayal/Rules/main.lua': 'return 1',
-  'PC/S101_Portrayal/Symbols/BOYCAN01.svg': '<svg/>',
-  'FC/S-101_FC.xml': '<S100_FC_FeatureCatalogue/>'
+  [`${PC}Rules/main.lua`]: 'return 1',
+  [`${PC}Symbols/BOYCAN01.svg`]: '<svg/>',
+  [FC]: '<S100_FC_FeatureCatalogue/>'
 };
 
 describe('S-101 portrayal catalogue', () => {
@@ -226,7 +230,7 @@ describe('S-101 portrayal catalogue', () => {
       dataDir,
       userAgent: 'test',
       source: SOURCE,
-      fetchText: fetchFrom({ ...FILES, 'PC/S101_Portrayal/Rules/main.lua': undefined }, [])
+      fetchText: fetchFrom({ ...FILES, [`${PC}Rules/main.lua`]: undefined }, [])
     });
     await assert.rejects(catalogue.ensure());
     assert.strictEqual(catalogue.ready(), false);

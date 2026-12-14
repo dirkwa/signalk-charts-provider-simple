@@ -95,16 +95,18 @@ area fills, context parameters, the feature catalogue as Lua, and from
 the cells with it.
 
 The plugin does not ship the IHO catalogues. Once the server has an S-101
-chart, it downloads them from
-[OpenS100](https://github.com/S-100ExpertTeam/OpenS100) (about 1,000 files,
-5 MB), packs them and keeps the result in its data dir
+chart, it downloads Edition 2.1.0 of them from the IHO's own repositories,
+[S-101_Portrayal-Catalogue](https://github.com/iho-ohi/S-101_Portrayal-Catalogue)
+and [S-101-Documentation-and-FC](https://github.com/iho-ohi/S-101-Documentation-and-FC),
+at fixed commits (about 1,000 files, 5 MB), packs them and keeps the result in its data dir
 (`s101-catalogue/catalogue.json`). It waits for a usable internet link like
 the other background downloads. Until the catalogue is there, its URL
 answers 503 with `Retry-After` and `{ "status": "downloading", "error" }`,
 where `error` is why the last download failed, or `null`.
 
-An update of the plugin that brings a new release of the library downloads
-and packs the catalogue again, as the new release may pack more. The
+An update of the plugin that brings a new release of the library, or another
+edition of the catalogues, downloads and packs the catalogue again, as the
+new release may pack more. The
 catalogue packed before is served until then.
 
 The IHO allows its catalogues to be passed on unmodified with this notice,

@@ -8,11 +8,18 @@ const require = createRequire(import.meta.url);
 
 /**
  * OpenS100 (the S-100 expert team's reference viewer) carries the IHO
- * portrayal and feature catalogues of each product. They cannot ship with
- * the plugin, so each server fetches the ones it needs once, from here.
+ * portrayal and feature catalogues of S-102, S-104 and S-111. The plugin
+ * does not ship them, so each server fetches the ones it needs once.
  */
 export const S100_CATALOGUE_SOURCE =
   'https://raw.githubusercontent.com/S-100ExpertTeam/OpenS100/main/ProgramData/';
+
+/**
+ * S-101 Edition 2.1.0, the edition the IHO's permission to pass the
+ * catalogues on names, from the IHO's own repositories at fixed commits:
+ * OpenS100 still carries 2.0.0.
+ */
+export const S101_CATALOGUE_SOURCE = 'https://raw.githubusercontent.com/iho-ohi/';
 
 /**
  * OpenS100 carries S-122 Edition 1.0 only; Edition 2.0, the one ECDIS take
@@ -34,6 +41,15 @@ interface CatalogueLocation {
 }
 
 function location(product: CatalogueProduct, source?: string): CatalogueLocation {
+  if (product === 'S-101') {
+    return {
+      source: source ?? S101_CATALOGUE_SOURCE,
+      portrayal:
+        'S-101_Portrayal-Catalogue/05063500e898544c90078ab78a61efc72b7e62f3/PortrayalCatalog/',
+      featureCatalogue:
+        'S-101-Documentation-and-FC/d0dcb87064bd3fefaaa13f93eb994bb5c93e8a8c/S-101FC/version%202.1.0/101_Feature_Catalogue_2.1.0.20260612_Unsigned.xml'
+    };
+  }
   if (product === 'S-122') {
     return {
       source: source ?? S122_CATALOGUE_SOURCE,
@@ -70,8 +86,9 @@ export interface S100CatalogueOptions {
   dataDir: string;
   userAgent: string;
   /**
-   * Base URL holding `PC/S101_Portrayal/`, `FC/S-101_FC.xml` and the same for
-   * the other products; for S-122, `PC/2.0.0/` and its 2.0.0 feature catalogue.
+   * Base URL holding `PC/S102_Portrayal/`, `FC/S-102_FC.xml` and the same for
+   * S-104 and S-111; for S-101, the IHO's two S-101 repositories at their
+   * commits; for S-122, `PC/2.0.0/` and its 2.0.0 feature catalogue.
    */
   source?: string;
   fetchText?: FetchText;
