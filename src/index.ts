@@ -7033,6 +7033,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       closeProviderHandles(Object.values(previous));
       syncOnlineTime();
       syncCatalogues();
+      pruneStaleInstalls(Object.keys(charts));
 
       app.debug(`Chart providers refreshed: ${Object.keys(chartProviders).length} enabled charts`);
       multihelm?.changed();
