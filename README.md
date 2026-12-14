@@ -14,6 +14,8 @@ Nautical charts for your Signal K server. Pick the charts for your cruising area
    - **My Charts → Upload**: charts you already have, as `.mbtiles` or `.pmtiles` files, or a ZIP of S-57 ENC or BSB raster charts from your hydrographic office, which is converted for you.
 4. Open your chart plotter: the new charts are in its chart list.
 
+New to S-100, the IHO's new chart standards? See [S-100 charts in plain words](docs/s100.md) for what they are and which plugins you need.
+
 ![Picking ENC chart areas along the Danube](docs/images/enc-charts.webp)
 
 ## What's in the tabs
