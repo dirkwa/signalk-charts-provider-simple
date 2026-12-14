@@ -6,6 +6,7 @@ import { describe, it, before, after, afterEach, mock } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -817,6 +818,18 @@ describe('CatalogManager', () => {
       assert.strictEqual(rec.zipfile_datetime_iso8601, '2024-01-01T00:00:00Z');
       assert.strictEqual(rec.installedFilename, 'old-prn.mbtiles');
       removeInstall('prn');
+    });
+
+    it('keeps a record whose file the scan could not open, and drops it once the file is gone', () => {
+      trackInstall('lck', CATALOG, '2024-01-01T00:00:00Z', 'https://example.com/lck.mbtiles');
+      setInstallFilename('lck', 'lck.mbtiles');
+      const charts = fs.mkdtempSync(path.join(os.tmpdir(), 'prune-'));
+      fs.writeFileSync(path.join(charts, 'lck.mbtiles'), 'locked');
+      pruneStaleInstalls([], charts);
+      assert.ok(getInstalledCatalogCharts()['lck'], 'a file on disk keeps its record');
+      fs.rmSync(charts, { recursive: true });
+      pruneStaleInstalls([], charts);
+      assert.strictEqual(getInstalledCatalogCharts()['lck'], undefined);
     });
 
     it('survives a restart mid-fresh-install: pending record dropped on load', async () => {

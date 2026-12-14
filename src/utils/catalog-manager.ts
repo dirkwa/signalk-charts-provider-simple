@@ -932,7 +932,7 @@ export function getCatalogsWithInstalledCharts(): string[] {
   return Array.from(catalogs);
 }
 
-export function pruneStaleInstalls(chartIdentifiers: string[]): void {
+export function pruneStaleInstalls(chartIdentifiers: string[], chartPath?: string): void {
   const ids = new Set(chartIdentifiers.map((id) => id.toLowerCase()));
   let pruned = false;
 
@@ -956,7 +956,10 @@ export function pruneStaleInstalls(chartIdentifiers: string[]): void {
         .basename(install.installedFilename)
         .replace(/\.mbtiles$/i, '')
         .toLowerCase();
-      if (!ids.has(expectedId)) {
+      // A chart the scan could not open is still installed while its file is there.
+      const onDisk =
+        chartPath !== undefined && fs.existsSync(path.join(chartPath, install.installedFilename));
+      if (!ids.has(expectedId) && !onDisk) {
         console.log(
           `[charts-provider] Pruning catalog install ${key}: file not found (${install.installedFilename})`
         );

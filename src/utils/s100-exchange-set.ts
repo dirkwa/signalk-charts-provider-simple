@@ -93,6 +93,8 @@ export interface DatasetExchangeSet {
   datasets: S100Dataset[];
   /** File name to its absolute path, for every file the datasets list. */
   paths: Map<string, string>;
+  /** Forecasts (S-104, S-111): every instant the dataset files hold, oldest first. */
+  instants?: string[];
 }
 
 /** What a dataset product's chart URL answers: its datasets, `file` as a URL relative to it. */

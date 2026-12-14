@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import { closeChartHandle, findCharts, findRepairableCharts } from './charts-loader.js';
 import { S101_PRODUCT } from './utils/s100-exchange-set.js';
+import { watchExchangeCatalogs } from './utils/catalog-watch.js';
 import { S100Catalogue, type CatalogueProduct } from './utils/s100-catalogue.js';
 import type {
   S101CellList,
@@ -348,6 +349,8 @@ for (const event of ['job-completed', 'job-failed', 'job-cancelled'] as const) {
 
 const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   let chartProviders: Record<string, ChartProvider> = {};
+  let refreshesStarted = 0;
+  let refreshInstalled = 0;
   // Bumped by stop(), so a chart scan still running then closes what it
   // opened instead of installing handles nothing will close.
   let lifecycle = 0;
@@ -427,6 +430,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // download, say) can't restart polling for a stopped plugin.
   let onlineTimeActive = false;
   let sweepTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopCatalogWatch: (() => void) | null = null;
+  /** Each S-100 chart as plotters last heard of it, to tell them what changed since. */
+  let announcedSets = new Map<string, string>();
 
   /** A client read these charts: keep their timelines fresh while it does. */
   const touchOnlineTime = (providers: Iterable<ChartProvider>): void => {
@@ -774,6 +780,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         sweepTimer = null;
       }
       setCatalogChangedListener(null);
+      stopCatalogWatch?.();
+      stopCatalogWatch = null;
       stopMultihelm();
       internet?.stop();
       internet = null;
@@ -1403,6 +1411,24 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     // registration) first, so Freeboard-SK's GET
     // /signalk/v2/api/resources/charts answers as soon as possible.
     app.debug(`Start chart provider. Chart path: ${chartPath}`);
+    // Plugins that write S-100 sets (forecasts) replace their datasets on their own schedule.
+    // Watched from before the first scan, so a catalog written during it is read again after.
+    let catalogsLoaded = false;
+    let catalogChangedEarly = false;
+    stopCatalogWatch?.();
+    stopCatalogWatch = watchExchangeCatalogs(
+      chartPath,
+      () => {
+        if (catalogsLoaded) {
+          reannounceExchangeSets();
+        } else {
+          catalogChangedEarly = true;
+        }
+      },
+      (message) => {
+        app.error(message);
+      }
+    );
     onlineTimeActive = true;
     const loadOk = await loadChartProviders(chartPath);
     if (lifecycle !== started) {
@@ -1428,11 +1454,17 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       startMasterCharts();
     }
 
+    announcedSets = exchangeSetStates();
+    catalogsLoaded = true;
+    if (catalogChangedEarly) {
+      reannounceExchangeSets();
+    }
+
     // Publish the in-process refresh hook for peer plugins (same pattern
     // as other plugins' globalThis hand-offs): chart
     // PRODUCERS that drop .mbtiles into the charts directory while the
     // server runs (e.g. signalk-corridor-tile-downloader) need a rescan
-    // to get their files registered — findCharts has no file watcher.
+    // to get their files registered: only S-100 catalogs are watched.
     // The global is an in-process hand-off: no HTTP round-trip, so it
     // also works on servers with security enabled. Published as soon as
     // the display path is live and
@@ -1644,6 +1676,60 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     });
   };
 
+  // An exchange set's catalog changed on disk: serve its datasets as they are now, and tell
+  // plotters about every S-100 chart that came, changed or went.
+  const reannounceExchangeSets = (): void => {
+    void refreshChartProviders().then((ok) => {
+      if (!ok) {
+        return;
+      }
+      const now = exchangeSetStates();
+      for (const [id, state] of now) {
+        if (announcedSets.get(id) !== state) {
+          emitChartDelta(id, sanitizeProvider(chartProviders[id], 2));
+        }
+      }
+      for (const id of [...announcedSets.keys()]) {
+        if (!now.has(id)) {
+          emitChartDelta(id, null);
+        }
+      }
+    });
+  };
+
+  // An S-100 chart as served, with the list its URL answers: a dataset replaced by another
+  // file, or moved within the set's extent, changes nothing else, and a plotter holding the
+  // old list must still hear of it.
+  const exchangeSetState = (provider: ChartProvider): string | undefined => {
+    const listed = provider._datasets?.datasets ?? provider._s101?.cells;
+    if (!listed) {
+      return undefined;
+    }
+    return JSON.stringify([sanitizeProvider(provider, 2), listed]);
+  };
+
+  const exchangeSetStates = (): Map<string, string> => {
+    const states = new Map<string, string>();
+    for (const [id, provider] of Object.entries(chartProviders)) {
+      const state = exchangeSetState(provider);
+      if (state) {
+        states.set(id, state);
+      }
+    }
+    return states;
+  };
+
+  // Every delta about a chart is what plotters now hold of it.
+  const recordAnnounced = (chartId: string): void => {
+    const provider = Object.hasOwn(chartProviders, chartId) ? chartProviders[chartId] : undefined;
+    const state = provider && exchangeSetState(provider);
+    if (state) {
+      announcedSets.set(chartId, state);
+    } else {
+      announcedSets.delete(chartId);
+    }
+  };
+
   const partitionVisibleCharts = (
     chartPath: string,
     charts: Record<string, ChartProvider>
@@ -1667,27 +1753,31 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // true on success, false if the chart directory could not be read.
   const loadChartProviders = async (chartPath: string): Promise<boolean> => {
     const started = lifecycle;
+    const scanNumber = ++refreshesStarted;
     try {
       const charts = await findCharts(chartPath, resolveOnlineChart, getLandIndex() !== null);
       if (lifecycle !== started) {
         closeProviderHandles(Object.values(charts));
         return false;
       }
+      if (scanNumber < refreshInstalled) {
+        closeProviderHandles(Object.values(charts));
+        return true;
+      }
+      refreshInstalled = scanNumber;
       pruneRasterTileCacheFor(charts);
       const enabledCharts = partitionVisibleCharts(chartPath, charts);
 
       app.debug(
         `Chart provider: Found ${Object.keys(charts).length} charts (${Object.keys(enabledCharts).length} enabled) from ${chartPath}.`
       );
-      // A catalog download can trigger a refresh while this initial load
-      // runs; close whatever map it installed so its handles don't leak.
       const previous = chartProviders;
       chartProviders = enabledCharts;
       closeProviderHandles(Object.values(previous));
       syncOnlineTime();
       syncCatalogues();
 
-      pruneStaleInstalls(Object.keys(charts));
+      pruneStaleInstalls(Object.keys(charts), chartPath);
       return true;
     } catch (e: unknown) {
       console.error(`Error loading chart providers`, e instanceof Error ? e.message : String(e));
@@ -6906,6 +6996,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   const refreshChartProviders = async (): Promise<boolean> => {
     onlineAddedCache = null;
     onlineAddedGeneration++;
+    const scanNumber = ++refreshesStarted;
     try {
       // getDefaultChartsPath() (not the raw field) so a refresh requested
       // before start() has run still resolves the computed default path.
@@ -6924,6 +7015,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         closeProviderHandles(Object.values(charts));
         return false;
       }
+      // Scans overlap (a catalog change, a route, a save); one started earlier must not replace
+      // what a later one installed. The charts served are at least as new as this scan's.
+      if (scanNumber < refreshInstalled) {
+        deletedCharts.release(scan);
+        closeProviderHandles(Object.values(charts));
+        return true;
+      }
+      refreshInstalled = scanNumber;
       closeProviderHandles(deletedCharts.finish(scan, charts));
       pruneRasterTileCacheFor(charts);
 
@@ -6934,6 +7033,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       closeProviderHandles(Object.values(previous));
       syncOnlineTime();
       syncCatalogues();
+      pruneStaleInstalls(Object.keys(charts), chartPath);
 
       app.debug(`Chart providers refreshed: ${Object.keys(chartProviders).length} enabled charts`);
       multihelm?.changed();
@@ -7063,6 +7163,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         },
         SKVersion.v2
       );
+      recordAnnounced(chartId);
       app.debug(`Delta emitted for chart: ${chartId}, value: ${chartValue ? 'data' : 'null'}`);
     } catch (error) {
       app.error(

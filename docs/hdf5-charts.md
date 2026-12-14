@@ -63,23 +63,23 @@ template:
 `bounds` surround every dataset. It is not offered to other plugins as
 tiles (`chartTiles`).
 
-An S-104 or S-111 chart whose catalog gives the datasets' temporal extents
-also carries a `time` block (the Plotter Extensions `charts.time`
-convention), so a plotter can offer its time control:
+An S-104 or S-111 chart also carries a `time` block (the Plotter
+Extensions `charts.time` convention), so a plotter can offer its time
+control. Its instants come from the dataset files themselves, since the
+catalog gives no time step: evenly spaced ones as `from`, `to` and `step`
+(milliseconds), others (a single one too) as `values`.
 
-```json
-"time": {
-  "current": true,
-  "forecast": true,
-  "from": "2025-11-17T00:15:00.000Z",
-  "to": "2025-11-19T06:00:00.000Z"
-}
-```
+"Live" (no instant) is now, and every instant listed exists already. A
+file that cannot be read leaves the timeline to the catalog's temporal
+extents: `from` and `to` around every dataset's, no step, and the plotter
+draws the time step of each dataset nearest the instant it shows.
 
-`from` and `to` surround every dataset's extent; "live" (no instant) is
-now, and every instant between them exists already. The catalog gives no
-time step: the plotter draws the time step of each dataset nearest the
-instant it shows.
+The plugin watches the chart folder for exchange set catalogs
+(`CATALOG.XML`) that are written, replaced or removed. A plugin that
+rewrites its set on its own schedule (signalk-tidal-currents' forecasts)
+writes its datasets first and its catalog last; about two seconds after
+the catalog the charts are read again, and plotters get a delta for every
+S-100 chart that came, changed or went. No manual refresh is needed.
 
 ## The dataset list
 

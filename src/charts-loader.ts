@@ -14,6 +14,7 @@ import {
 } from './utils/s100-exchange-set.js';
 import type { DatasetExchangeSet, S101ExchangeSet } from './utils/s100-exchange-set.js';
 import type { ChartTimeBlock } from './utils/time-dimension.js';
+import { forecastInstants } from './utils/s100-forecast-times.js';
 import {
   isOnlineChartFile,
   onlineChartProvider,
@@ -369,6 +370,12 @@ const DEFAULT_SCALE = 250000;
  */
 async function exchangeSetProviders(dir: string, identifier: string): Promise<ChartProvider[]> {
   const products = await readExchangeSets(dir);
+  for (const set of products?.datasets ?? []) {
+    const instants = await forecastInstants(set);
+    if (instants.length) {
+      set.instants = instants;
+    }
+  }
   return [
     ...(products?.s101 ? [s101Provider(dir, identifier, products.s101)] : []),
     ...(products?.datasets ?? []).map((set) =>
@@ -439,11 +446,27 @@ function datasetProvider(dir: string, identifier: string, set: DatasetExchangeSe
 }
 
 /**
- * The timeline of a set's forecasts (water levels, currents), from the catalog's temporal
- * extents: "live" is now, and every instant from the first to the last exists already. The
- * catalog gives no time step; the plotter takes the frame nearest the instant it asks for.
+ * The timeline of a set's forecasts (water levels, currents): "live" is now, and every
+ * instant from the first to the last exists already. From the instants the dataset files
+ * hold: a regular step where they are evenly spaced, else the instants themselves. Where
+ * a file could not be read, from the catalog's temporal extents, with no step; the plotter
+ * then takes the frame nearest the instant it asks for.
  */
 function forecastTime(set: DatasetExchangeSet): { time?: ChartTimeBlock } {
+  const instants = set.instants ?? [];
+  if (instants.length === 1) {
+    const [only] = instants;
+    return { time: { current: true, forecast: true, from: only, to: only, values: instants } };
+  }
+  if (instants.length > 1) {
+    const ms = instants.map((t) => Date.parse(t));
+    const step = ms[1] - ms[0];
+    const from = instants[0];
+    const to = instants[instants.length - 1];
+    return ms.every((t, i) => i === 0 || t - ms[i - 1] === step)
+      ? { time: { current: true, forecast: true, from, to, step } }
+      : { time: { current: true, forecast: true, from, to, values: instants } };
+  }
   const extents = set.datasets.flatMap((d) => (d.temporalExtent ? [d.temporalExtent] : []));
   if (set.product === 'S-102' || extents.length === 0) {
     return {};
