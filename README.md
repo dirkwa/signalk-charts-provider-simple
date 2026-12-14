@@ -61,6 +61,8 @@ Inspired by [Signal K Charts Plugin](https://github.com/SignalK/charts-plugin) b
 
 Masked chart versions use land polygons © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors, available under the Open Database License, from [osmdata.openstreetmap.de](https://osmdata.openstreetmap.de/data/land-polygons.html). The land-masking approach comes from [signalk-noaa-sonar-charts](https://github.com/joelkoz/signalk-noaa-sonar-charts) (Apache License 2.0).
 
+S-101 charts are served with the IHO's S-101 portrayal and feature catalogues, unmodified. Material from IHO S-101 ENC Product Specification Edition 2.1.0. – November 2026 (Portrayal Catalogue & Feature Catalogue) is reproduced with the permission of the IHO Secretariat (Permission No 17/2026) acting for the International Hydrographic Organization (IHO), which does not accept responsibility for the correctness of the material as reproduced: in case of doubt, the IHO's authentic text shall prevail. The incorporation of material sourced from IHO shall not be construed as constituting an endorsement by IHO of this product. The official version of the S-101 catalogues is the one in the [IHO GI Registry](https://registry.iho.int).
+
 ## Contributing
 
 Contributions are welcome! Please feel free to submit a Pull Request.

@@ -94,7 +94,7 @@ area fills, context parameters, the feature catalogue as Lua, and from
 0.3.0 the feature catalogue's names for showing a feature). A plotter draws
 the cells with it.
 
-The IHO catalogues cannot ship with the plugin. Once the server has an S-101
+The plugin does not ship the IHO catalogues. Once the server has an S-101
 chart, it downloads them from
 [OpenS100](https://github.com/S-100ExpertTeam/OpenS100) (about 1,000 files,
 5 MB), packs them and keeps the result in its data dir
@@ -106,3 +106,11 @@ where `error` is why the last download failed, or `null`.
 An update of the plugin that brings a new release of the library downloads
 and packs the catalogue again, as the new release may pack more. The
 catalogue packed before is served until then.
+
+The IHO allows its catalogues to be passed on unmodified with this notice,
+which goes with the packed catalogue this plugin serves:
+
+> Material from IHO S-101 ENC Product Specification Edition 2.1.0. – November 2026 (Portrayal Catalogue & Feature Catalogue) is reproduced with the permission of the IHO Secretariat (Permission No 17/2026) acting for the International Hydrographic Organization (IHO), which does not accept responsibility for the correctness of the material as reproduced: in case of doubt, the IHO's authentic text shall prevail. The incorporation of material sourced from IHO shall not be construed as constituting an endorsement by IHO of this product.
+
+The official version of the S-101 catalogues is the one in the
+[IHO GI Registry](https://registry.iho.int).
