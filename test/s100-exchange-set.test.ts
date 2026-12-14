@@ -318,6 +318,68 @@ describe('S-100 exchange sets', () => {
     });
   });
 
+  it('gives a single forecast instant as its only value, and the catalog’s extents when a file cannot be read', async () => {
+    const write = async (file: string, times: string[]): Promise<void> => {
+      const bytes = await writeS111({
+        grid: { origin: [166, -23], spacing: [1, 1], columns: 2, rows: 2 },
+        times,
+        dataDynamicity: DataDynamicity.HydrodynamicForecast,
+        issued: times[0],
+        depth: { kind: 'layerAverage', thickness: 10 },
+        speeds: times.map(() => new Float32Array(4).fill(1)),
+        directions: times.map(() => new Float32Array(4).fill(90))
+      });
+      fs.writeFileSync(file, bytes);
+    };
+    const one = path.join(tmp, 'charts-forecast-one');
+    writeSet(path.join(one, 'currents'), [
+      {
+        file: 'file:/S-111/111TCSK_1_ONE.h5',
+        product: 'S-111',
+        bounds: [166, -23, 167, -22],
+        temporal: ['2026-12-14T00:00:00Z', '2026-12-14T00:00:00Z']
+      }
+    ]);
+    await write(path.join(one, 'currents', 'S100_ROOT', 'S-111', '111TCSK_1_ONE.h5'), [
+      '2026-12-14T00:00:00Z'
+    ]);
+    assert.deepStrictEqual((await findCharts(one))['currents-s111'].time, {
+      current: true,
+      forecast: true,
+      from: '2026-12-14T00:00:00.000Z',
+      to: '2026-12-14T00:00:00.000Z',
+      values: ['2026-12-14T00:00:00.000Z']
+    });
+
+    const broken = path.join(tmp, 'charts-forecast-broken');
+    writeSet(path.join(broken, 'currents'), [
+      {
+        file: 'file:/S-111/111TCSK_1_GOOD.h5',
+        product: 'S-111',
+        bounds: [166, -23, 167, -22],
+        temporal: ['2026-12-14T00:00:00Z', '2026-12-14T01:00:00Z']
+      },
+      {
+        file: 'file:/S-111/111TCSK_2_BAD.h5',
+        product: 'S-111',
+        bounds: [166, -23, 167, -22],
+        temporal: ['2026-12-14T02:00:00Z', '2026-12-14T05:00:00Z']
+      }
+    ]);
+    const folder = path.join(broken, 'currents', 'S100_ROOT', 'S-111');
+    await write(path.join(folder, '111TCSK_1_GOOD.h5'), [
+      '2026-12-14T00:00:00Z',
+      '2026-12-14T01:00:00Z'
+    ]);
+    fs.writeFileSync(path.join(folder, '111TCSK_2_BAD.h5'), 'not HDF5');
+    assert.deepStrictEqual((await findCharts(broken))['currents-s111'].time, {
+      current: true,
+      forecast: true,
+      from: '2026-12-14T00:00:00.000Z',
+      to: '2026-12-14T05:00:00.000Z'
+    });
+  });
+
   it('serves an S-102-only set as one chart and lists it in My Charts', async () => {
     const base = path.join(tmp, 'charts-s102');
     writeSet(path.join(base, 'bathymetry'), [

@@ -449,11 +449,15 @@ function datasetProvider(dir: string, identifier: string, set: DatasetExchangeSe
  * The timeline of a set's forecasts (water levels, currents): "live" is now, and every
  * instant from the first to the last exists already. From the instants the dataset files
  * hold: a regular step where they are evenly spaced, else the instants themselves. Where
- * no file could be read, from the catalog's temporal extents, with no step; the plotter
+ * a file could not be read, from the catalog's temporal extents, with no step; the plotter
  * then takes the frame nearest the instant it asks for.
  */
 function forecastTime(set: DatasetExchangeSet): { time?: ChartTimeBlock } {
   const instants = set.instants ?? [];
+  if (instants.length === 1) {
+    const [only] = instants;
+    return { time: { current: true, forecast: true, from: only, to: only, values: instants } };
+  }
   if (instants.length > 1) {
     const ms = instants.map((t) => Date.parse(t));
     const step = ms[1] - ms[0];

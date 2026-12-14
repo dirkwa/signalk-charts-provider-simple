@@ -67,17 +67,7 @@ An S-104 or S-111 chart also carries a `time` block (the Plotter
 Extensions `charts.time` convention), so a plotter can offer its time
 control. Its instants come from the dataset files themselves, since the
 catalog gives no time step: evenly spaced ones as `from`, `to` and `step`
-(milliseconds), others as `values`.
-
-```json
-"time": {
-  "current": true,
-  "forecast": true,
-  "from": "2026-12-14T03:00:00.000Z",
-  "to": "2026-12-17T03:00:00.000Z",
-  "step": 3600000
-}
-```
+(milliseconds), others (a single one too) as `values`.
 
 "Live" (no instant) is now, and every instant listed exists already. A
 file that cannot be read leaves the timeline to the catalog's temporal

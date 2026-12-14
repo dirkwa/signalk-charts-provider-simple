@@ -429,6 +429,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   let onlineTimeActive = false;
   let sweepTimer: ReturnType<typeof setTimeout> | null = null;
   let stopCatalogWatch: (() => void) | null = null;
+  /** Each S-100 chart as plotters last heard of it, to tell them what changed since. */
+  let announcedSets = new Map<string, string>();
 
   /** A client read these charts: keep their timelines fresh while it does. */
   const touchOnlineTime = (providers: Iterable<ChartProvider>): void => {
@@ -1433,6 +1435,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }
 
     // Plugins that write S-100 sets (forecasts) replace their datasets on their own schedule.
+    announcedSets = exchangeSetStates();
     stopCatalogWatch?.();
     stopCatalogWatch = watchExchangeCatalogs(
       chartPath,
@@ -1663,31 +1666,38 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // An exchange set's catalog changed on disk: serve its datasets as they are now, and tell
   // plotters about every S-100 chart that came, changed or went.
   const reannounceExchangeSets = (): void => {
-    const isSet = (p: ChartProvider): boolean => Boolean(p._datasets ?? p._s101);
-    const before = new Map(
-      Object.entries(chartProviders)
-        .filter(([, p]) => isSet(p))
-        .map(([id, p]) => [id, JSON.stringify(sanitizeProvider(p, 2))])
-    );
     void refreshChartProviders().then((ok) => {
       if (!ok) {
         return;
       }
-      for (const [id, provider] of Object.entries(chartProviders)) {
-        if (!isSet(provider)) {
-          continue;
-        }
-        const now = sanitizeProvider(provider, 2);
-        if (before.get(id) !== JSON.stringify(now)) {
-          emitChartDelta(id, now);
+      const before = announcedSets;
+      announcedSets = exchangeSetStates();
+      for (const [id, state] of announcedSets) {
+        const provider = chartProviders[id];
+        if (provider && before.get(id) !== state) {
+          emitChartDelta(id, sanitizeProvider(provider, 2));
         }
       }
       for (const id of before.keys()) {
-        if (!chartProviders[id]) {
+        if (!Object.hasOwn(chartProviders, id)) {
           emitChartDelta(id, null);
         }
       }
     });
+  };
+
+  // An S-100 chart as served, with its file names: a dataset replaced by another file of the
+  // same extent changes nothing else, and a plotter holding the old list must still hear of it.
+  const exchangeSetStates = (): Map<string, string> => {
+    const states = new Map<string, string>();
+    for (const [id, provider] of Object.entries(chartProviders)) {
+      const set = provider._datasets ?? provider._s101;
+      if (set) {
+        const files = [...set.paths.keys()].sort();
+        states.set(id, JSON.stringify([sanitizeProvider(provider, 2), files]));
+      }
+    }
+    return states;
   };
 
   const partitionVisibleCharts = (

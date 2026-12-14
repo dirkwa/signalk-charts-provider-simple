@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 
 import type { DatasetExchangeSet } from './s100-exchange-set.js';
 
@@ -8,7 +9,7 @@ import type { DatasetExchangeSet } from './s100-exchange-set.js';
  * and last instant, not its time step. Kept per file by size and modification
  * time, so a set rewritten every hour reads only its new files.
  */
-const known = new Map<string, { stamp: string; times: string[] }>();
+const known = new Map<string, { product: string; stamp: string; times: string[] }>();
 
 /** HDF5 files start with it (S-100 HDF5 datasets carry no user block). */
 const HDF5_SIGNATURE = [0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a];
@@ -26,7 +27,7 @@ async function opener(product: string): Promise<Opener | null> {
   }
 }
 
-async function fileTimes(file: string, open: Opener): Promise<string[]> {
+async function fileTimes(file: string, product: string, open: Opener): Promise<string[]> {
   const stat = await fs.stat(file);
   const stamp = `${String(stat.size)}:${String(stat.mtimeMs)}`;
   const hit = known.get(file);
@@ -40,7 +41,7 @@ async function fileTimes(file: string, open: Opener): Promise<string[]> {
   const dataset = await open(bytes);
   try {
     const times = [...new Set(dataset.series.flatMap((s) => s.times))];
-    known.set(file, { stamp, times });
+    known.set(file, { product, stamp, times });
     return times;
   } finally {
     dataset.close();
@@ -49,8 +50,8 @@ async function fileTimes(file: string, open: Opener): Promise<string[]> {
 
 /**
  * Every instant the set's datasets hold, oldest first, as ISO 8601; empty
- * for a product without times or when no file can be read. A file that
- * cannot be read is left out.
+ * for a product without times or when any of its files cannot be read, since
+ * the instants of the others would give a shorter timeline than the set's.
  */
 export async function forecastInstants(set: DatasetExchangeSet): Promise<string[]> {
   const open = await opener(set.product);
@@ -58,8 +59,9 @@ export async function forecastInstants(set: DatasetExchangeSet): Promise<string[
     return [];
   }
   const listed = new Set(set.paths.values());
-  for (const file of known.keys()) {
-    if (file.startsWith(set.root) && !listed.has(file)) {
+  const inRoot = set.root.endsWith(path.sep) ? set.root : set.root + path.sep;
+  for (const [file, entry] of known) {
+    if (entry.product === set.product && file.startsWith(inRoot) && !listed.has(file)) {
       known.delete(file);
     }
   }
@@ -67,14 +69,15 @@ export async function forecastInstants(set: DatasetExchangeSet): Promise<string[
   for (const dataset of set.datasets) {
     const file = set.paths.get(dataset.file);
     if (!file) {
-      continue;
+      return [];
     }
     try {
-      for (const t of await fileTimes(file, open)) {
+      for (const t of await fileTimes(file, set.product, open)) {
         instants.add(Date.parse(t));
       }
     } catch {
       known.delete(file);
+      return [];
     }
   }
   return [...instants]
