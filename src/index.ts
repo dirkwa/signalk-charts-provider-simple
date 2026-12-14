@@ -349,6 +349,8 @@ for (const event of ['job-completed', 'job-failed', 'job-cancelled'] as const) {
 
 const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   let chartProviders: Record<string, ChartProvider> = {};
+  let refreshesStarted = 0;
+  let refreshInstalled = 0;
   // Bumped by stop(), so a chart scan still running then closes what it
   // opened instead of installing handles nothing will close.
   let lifecycle = 0;
@@ -6990,6 +6992,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   const refreshChartProviders = async (): Promise<boolean> => {
     onlineAddedCache = null;
     onlineAddedGeneration++;
+    const scanNumber = ++refreshesStarted;
     try {
       // getDefaultChartsPath() (not the raw field) so a refresh requested
       // before start() has run still resolves the computed default path.
@@ -7008,6 +7011,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         closeProviderHandles(Object.values(charts));
         return false;
       }
+      // Scans overlap (a catalog change, a route, a save); one started earlier must not replace
+      // what a later one installed. The charts served are at least as new as this scan's.
+      if (scanNumber < refreshInstalled) {
+        deletedCharts.release(scan);
+        closeProviderHandles(Object.values(charts));
+        return true;
+      }
+      refreshInstalled = scanNumber;
       closeProviderHandles(deletedCharts.finish(scan, charts));
       pruneRasterTileCacheFor(charts);
 
