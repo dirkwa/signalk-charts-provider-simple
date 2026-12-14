@@ -1439,7 +1439,11 @@ describe('building a set from a local index', () => {
       ]
     };
     const areaDataset = Buffer.from('<S122:Dataset>not really S-122</S122:Dataset>');
-    const areaBody = storedZip([{ name: '122ODCXZ9-493-288.gml', data: areaDataset }]);
+    const detailArea = Buffer.from('<S122:Dataset>a detail dataset</S122:Dataset>');
+    const areaBody = storedZip([
+      { name: '122ODCXZ9-493-288.gml', data: areaDataset },
+      { name: '122ODCXZ12-3945-2307.gml', data: detailArea }
+    ]);
     server.files.set(`/${prefix}/z9-493-288.v1.s122.zip`, areaBody);
     const areas = {
       url: `${server.url}/${prefix}/z9-493-288.v1.s122.zip`,
@@ -1454,6 +1458,20 @@ describe('building a set from a local index', () => {
           maximumDisplayScale: 4_000,
           size: areaDataset.length,
           sha256: sha256(areaDataset)
+        },
+        {
+          dataset: '122ODCXZ12-3945-2307.gml',
+          bbox: [166.728516, -22.268764, 166.816406, -22.187405] as [
+            number,
+            number,
+            number,
+            number
+          ],
+          minimumDisplayScale: 90_000,
+          optimumDisplayScale: 22_000,
+          maximumDisplayScale: 4_000,
+          size: detailArea.length,
+          sha256: sha256(detailArea)
         }
       ]
     };
@@ -1561,7 +1579,10 @@ describe('building a set from a local index', () => {
         d.minimumDisplayScale,
         d.maximumDisplayScale
       ]),
-      [['122ODCXZ9-493-288.gml', true, 1_500_000, 4_000]]
+      [
+        ['122ODCXZ12-3945-2307.gml', true, 90_000, 4_000],
+        ['122ODCXZ9-493-288.gml', true, 1_500_000, 4_000]
+      ]
     );
     assert.deepStrictEqual(
       fs.readFileSync(areas?.paths.get('122ODCXZ9-493-288.gml') ?? ''),
@@ -1569,10 +1590,18 @@ describe('building a set from a local index', () => {
     );
     assert.deepStrictEqual((odc.sets.get(set.id) as OpenDataSet).areas, { [units[1].id]: 'v1' });
 
+    // A build for another unit keeps the unchanged unit's datasets, read back from the saved set.
+    const grown = odc.sets.get(set.id) as OpenDataSet;
+    odc.sets.save({ ...grown, unitIds: [units[0].id, ...grown.unitIds] });
+    await build(set.id);
+    assert.ok(fs.existsSync(path.join(folder, '122ODCXZ9-493-288.gml')));
+    assert.ok(fs.existsSync(path.join(folder, '122ODCXZ12-3945-2307.gml')));
+
     odc.sets.save({ ...(odc.sets.get(set.id) as OpenDataSet), protectedAreas: false });
     assert.strictEqual(odc.decorate(odc.sets.get(set.id) as OpenDataSet).status, 'changed');
     await build(set.id);
     assert.ok(!fs.existsSync(path.join(folder, '122ODCXZ9-493-288.gml')));
+    assert.ok(!fs.existsSync(path.join(folder, '122ODCXZ12-3945-2307.gml')));
     assert.ok(fs.existsSync(path.join(folder, '102ODCXZ9-493-288.h5')));
     assert.deepStrictEqual(
       (await readExchangeSets(folder))?.datasets.map((d) => d.product),
