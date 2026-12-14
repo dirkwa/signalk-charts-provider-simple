@@ -100,8 +100,8 @@ feature catalogue and the IHO's notice. They are taken from the IHO's own
 repositories,
 [S-101_Portrayal-Catalogue](https://github.com/iho-ohi/S-101_Portrayal-Catalogue)
 and [S-101-Documentation-and-FC](https://github.com/iho-ohi/S-101-Documentation-and-FC),
-at fixed commits when the package is published (`npm run catalogue:s101`,
-run by `prepublishOnly`; the folder is not in the repository). Once the
+at fixed commits whenever the package is published; the folder is in the
+published package, not in the repository. Once the
 server has an S-101 chart, it packs them and keeps the result in its data
 dir (`s101-catalogue/catalogue.json`), with no internet needed. A checkout
 without the folder downloads the same files instead, waiting for a usable
@@ -114,8 +114,13 @@ An update of the plugin that brings a new release of the library, or another
 edition of the catalogues, packs the catalogue again, as the new release may
 pack more. The catalogue packed before is served until then.
 
-The IHO allows its catalogues to be passed on unmodified with this notice,
-which goes with the catalogues this plugin ships and serves:
+The IHO allows its catalogues to be passed on unmodified with this notice.
+It is in the plugin's README and beside the shipped catalogues
+(`assets/s101-catalogue/NOTICE`). The packed catalogue the `catalogue` URL
+serves holds no notice of its own: a plotter that draws with it shows the
+notice itself, as Freeboard does in its help.
+
+
 
 > Material from IHO S-101 ENC Product Specification Edition 2.1.0. – November 2026 (Portrayal Catalogue & Feature Catalogue) is reproduced with the permission of the IHO Secretariat (Permission No 17/2026) acting for the International Hydrographic Organization (IHO), which does not accept responsibility for the correctness of the material as reproduced: in case of doubt, the IHO's authentic text shall prevail. The incorporation of material sourced from IHO shall not be construed as constituting an endorsement by IHO of this product.
 
