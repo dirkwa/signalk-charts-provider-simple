@@ -1590,12 +1590,15 @@ describe('building a set from a local index', () => {
     );
     assert.deepStrictEqual((odc.sets.get(set.id) as OpenDataSet).areas, { [units[1].id]: 'v1' });
 
-    // A build for another unit keeps the unchanged unit's datasets, read back from the saved set.
-    const grown = odc.sets.get(set.id) as OpenDataSet;
-    odc.sets.save({ ...grown, unitIds: [units[0].id, ...grown.unitIds] });
-    await build(set.id);
-    assert.ok(fs.existsSync(path.join(folder, '122ODCXZ9-493-288.gml')));
-    assert.ok(fs.existsSync(path.join(folder, '122ODCXZ12-3945-2307.gml')));
+    // Rewriting the exchange set for another product keeps the unit's S-122 datasets, which
+    // only the saved set lists.
+    for (const depths of [false, true]) {
+      odc.sets.save({ ...(odc.sets.get(set.id) as OpenDataSet), depths });
+      await build(set.id);
+      assert.strictEqual(fs.existsSync(path.join(folder, '102ODCXZ9-493-288.h5')), depths);
+      assert.ok(fs.existsSync(path.join(folder, '122ODCXZ9-493-288.gml')));
+      assert.ok(fs.existsSync(path.join(folder, '122ODCXZ12-3945-2307.gml')));
+    }
 
     odc.sets.save({ ...(odc.sets.get(set.id) as OpenDataSet), protectedAreas: false });
     assert.strictEqual(odc.decorate(odc.sets.get(set.id) as OpenDataSet).status, 'changed');
