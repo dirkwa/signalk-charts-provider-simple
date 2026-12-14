@@ -1777,7 +1777,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       syncOnlineTime();
       syncCatalogues();
 
-      pruneStaleInstalls(Object.keys(charts));
+      pruneStaleInstalls(Object.keys(charts), chartPath);
       return true;
     } catch (e: unknown) {
       console.error(`Error loading chart providers`, e instanceof Error ? e.message : String(e));
@@ -7033,7 +7033,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       closeProviderHandles(Object.values(previous));
       syncOnlineTime();
       syncCatalogues();
-      pruneStaleInstalls(Object.keys(charts));
+      pruneStaleInstalls(Object.keys(charts), chartPath);
 
       app.debug(`Chart providers refreshed: ${Object.keys(chartProviders).length} enabled charts`);
       multihelm?.changed();
