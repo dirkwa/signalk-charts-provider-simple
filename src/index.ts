@@ -1409,6 +1409,24 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     // registration) first, so Freeboard-SK's GET
     // /signalk/v2/api/resources/charts answers as soon as possible.
     app.debug(`Start chart provider. Chart path: ${chartPath}`);
+    // Plugins that write S-100 sets (forecasts) replace their datasets on their own schedule.
+    // Watched from before the first scan, so a catalog written during it is read again after.
+    let catalogsLoaded = false;
+    let catalogChangedEarly = false;
+    stopCatalogWatch?.();
+    stopCatalogWatch = watchExchangeCatalogs(
+      chartPath,
+      () => {
+        if (catalogsLoaded) {
+          reannounceExchangeSets();
+        } else {
+          catalogChangedEarly = true;
+        }
+      },
+      (message) => {
+        app.error(message);
+      }
+    );
     onlineTimeActive = true;
     const loadOk = await loadChartProviders(chartPath);
     if (lifecycle !== started) {
@@ -1434,18 +1452,11 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       startMasterCharts();
     }
 
-    // Plugins that write S-100 sets (forecasts) replace their datasets on their own schedule.
     announcedSets = exchangeSetStates();
-    stopCatalogWatch?.();
-    stopCatalogWatch = watchExchangeCatalogs(
-      chartPath,
-      () => {
-        reannounceExchangeSets();
-      },
-      (message) => {
-        app.error(message);
-      }
-    );
+    catalogsLoaded = true;
+    if (catalogChangedEarly) {
+      reannounceExchangeSets();
+    }
 
     // Publish the in-process refresh hook for peer plugins (same pattern
     // as other plugins' globalThis hand-offs): chart
@@ -1670,16 +1681,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       if (!ok) {
         return;
       }
-      const before = announcedSets;
-      announcedSets = exchangeSetStates();
-      for (const [id, state] of announcedSets) {
-        const provider = chartProviders[id];
-        if (provider && before.get(id) !== state) {
-          emitChartDelta(id, sanitizeProvider(provider, 2));
+      const now = exchangeSetStates();
+      for (const [id, state] of now) {
+        if (announcedSets.get(id) !== state) {
+          emitChartDelta(id, sanitizeProvider(chartProviders[id], 2));
         }
       }
-      for (const id of before.keys()) {
-        if (!Object.hasOwn(chartProviders, id)) {
+      for (const id of [...announcedSets.keys()]) {
+        if (!now.has(id)) {
           emitChartDelta(id, null);
         }
       }
@@ -1688,16 +1697,35 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
   // An S-100 chart as served, with its file names: a dataset replaced by another file of the
   // same extent changes nothing else, and a plotter holding the old list must still hear of it.
+  const exchangeSetState = (provider: ChartProvider): string | undefined => {
+    const set = provider._datasets ?? provider._s101;
+    if (!set) {
+      return undefined;
+    }
+    const files = [...set.paths.keys()].sort();
+    return JSON.stringify([sanitizeProvider(provider, 2), files]);
+  };
+
   const exchangeSetStates = (): Map<string, string> => {
     const states = new Map<string, string>();
     for (const [id, provider] of Object.entries(chartProviders)) {
-      const set = provider._datasets ?? provider._s101;
-      if (set) {
-        const files = [...set.paths.keys()].sort();
-        states.set(id, JSON.stringify([sanitizeProvider(provider, 2), files]));
+      const state = exchangeSetState(provider);
+      if (state) {
+        states.set(id, state);
       }
     }
     return states;
+  };
+
+  // Every delta about a chart is what plotters now hold of it.
+  const recordAnnounced = (chartId: string): void => {
+    const provider = Object.hasOwn(chartProviders, chartId) ? chartProviders[chartId] : undefined;
+    const state = provider && exchangeSetState(provider);
+    if (state) {
+      announcedSets.set(chartId, state);
+    } else {
+      announcedSets.delete(chartId);
+    }
   };
 
   const partitionVisibleCharts = (
@@ -7119,6 +7147,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         },
         SKVersion.v2
       );
+      recordAnnounced(chartId);
       app.debug(`Delta emitted for chart: ${chartId}, value: ${chartValue ? 'data' : 'null'}`);
     } catch (error) {
       app.error(
