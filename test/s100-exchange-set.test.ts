@@ -174,7 +174,7 @@ describe('S-100 exchange sets', () => {
     ]);
     assert.strictEqual(await readExchangeSet(s102), null);
     assert.deepStrictEqual(
-      (await readExchangeSets(s102))?.hdf5.map((set) => set.product),
+      (await readExchangeSets(s102))?.datasets.map((set) => set.product),
       ['S-102']
     );
     const other = path.join(tmp, 's128-only');
@@ -217,7 +217,7 @@ describe('S-100 exchange sets', () => {
       { file: cellFile(A, 1, '000'), bounds: [0, 0, 1, 1] }
     ]);
     const products = await readExchangeSets(dir);
-    const s102 = products?.hdf5.find((set) => set.product === 'S-102');
+    const s102 = products?.datasets.find((set) => set.product === 'S-102');
     assert.ok(products?.s101 && s102);
     assert.deepStrictEqual(
       s102.datasets.map((d) => [d.name, d.edition, d.file, d.bounds]),
@@ -262,7 +262,7 @@ describe('S-100 exchange sets', () => {
         charts[id].type,
         charts[id].bounds,
         charts[id].v2.url,
-        charts[id]._hdf5?.datasets.map((d) => d.file)
+        charts[id]._datasets?.datasets.map((d) => d.file)
       ]),
       [
         ['S-104', [0, 0, 0.5, 0.5], '~tilePath~/harbour-s104/datasets', [`${level}.h5`]],
@@ -276,7 +276,7 @@ describe('S-100 exchange sets', () => {
       from: '2025-11-17T06:15:00.000Z',
       to: '2025-11-19T06:00:00.000Z'
     });
-    assert.deepStrictEqual(charts['harbour-s104']._hdf5?.datasets[0]?.temporalExtent, {
+    assert.deepStrictEqual(charts['harbour-s104']._datasets?.datasets[0]?.temporalExtent, {
       begin: '2025-11-17T06:15:00.000Z',
       end: '2025-11-19T06:00:00.000Z'
     });
@@ -300,6 +300,27 @@ describe('S-100 exchange sets', () => {
     assert.deepStrictEqual(
       scanned.map((c) => [c.name, c.type]),
       [['bathymetry', 'S-102']]
+    );
+  });
+
+  it('serves a set’s S-122 marine protected areas as a GML chart of their own', async () => {
+    const base = path.join(tmp, 'charts-s122');
+    writeSet(path.join(base, 'lagoon'), [
+      { file: cellFile(A, 1, '000'), bounds: [166, -23, 167, -22] },
+      { file: 'file:/S-122/122ODCXZ9-492-288.gml', product: 'S-122', bounds: [166, -23, 167, -22] },
+      { file: 'file:/S-122/122ODCXZ9-492-289.h5', product: 'S-122', bounds: [166, -24, 167, -23] }
+    ]);
+    const charts = await findCharts(base);
+    assert.deepStrictEqual(Object.keys(charts).sort(), ['lagoon', 'lagoon-s122']);
+    const chart = charts['lagoon-s122'];
+    assert.deepStrictEqual(
+      [chart._fileFormat, chart.format, chart.type, chart.v2.url],
+      ['gml', 'gml', 'S-122', '~tilePath~/lagoon-s122/datasets']
+    );
+    assert.deepStrictEqual(
+      chart._datasets?.datasets.map((d) => d.file),
+      ['122ODCXZ9-492-288.gml'],
+      'a file that is not GML is left out'
     );
   });
 

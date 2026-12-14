@@ -92,7 +92,7 @@ export interface DecoratedUnit {
   quality: string | null;
   changes: string | null;
   diskBytes: number;
-  /** Whether the index lists the unit's S-101 cell or S-102 surface. */
+  /** Whether the index lists the unit's S-101 cells, S-102 surfaces or S-122 dataset. */
   s100: boolean;
 }
 
@@ -106,6 +106,8 @@ export type DecoratedSet = OpenDataSet &
     shadingBytes: number;
     /** What the selected units' S-102 depth surfaces add, whether or not the set wants them. */
     surfaceBytes: number;
+    /** What the selected units' S-122 protected areas add, whether or not the set wants them. */
+    areaBytes: number;
     downloadBytes: number;
     freeBytes: number | null;
     units: DecoratedUnit[];
@@ -295,7 +297,7 @@ export class OpenDataCharts {
     const surfacesExist = this.surfacesExist(set);
     const units = new Map((index?.units ?? []).map((u) => [u.id, u]));
     const s100 = set.kind === 's100';
-    const held = s100 ? { ...set.surfaces, ...set.cells } : set.built;
+    const held = s100 ? { ...set.areas, ...set.surfaces, ...set.cells } : set.built;
     const ids = [...new Set([...set.unitIds, ...Object.keys(held)])];
     const decorated: DecoratedUnit[] = ids.map((id) => {
       const unit = units.get(id);
@@ -310,7 +312,8 @@ export class OpenDataCharts {
         quality: unit?.quality?.best ?? null,
         changes: unit?.changes ?? null,
         diskBytes: cachedVersion ? this.cache.bytes(s100 ? 's101' : 'units', id, cachedVersion) : 0,
-        s100: unit?.s101Cells !== undefined || unit?.s102Tiles !== undefined
+        s100:
+          unit?.s101Cells !== undefined || unit?.s102Tiles !== undefined || unit?.s122 !== undefined
       };
     });
     const selected = set.unitIds.map((id) => units.get(id)).filter((u) => u !== undefined);
@@ -332,6 +335,7 @@ export class OpenDataCharts {
       ),
       shadingBytes: selected.reduce((sum, u) => sum + (u.hillshade?.size ?? 0), 0),
       surfaceBytes: selected.reduce((sum, u) => sum + (u.s102Tiles?.size ?? 0), 0),
+      areaBytes: selected.reduce((sum, u) => sum + (u.s122?.size ?? 0), 0),
       downloadBytes:
         (plan?.add ?? [])
           .filter((u) => !this.cache.has('units', u.id, u.version))
@@ -375,7 +379,8 @@ export class OpenDataCharts {
         surveys: u.surveys ?? null,
         changes: u.changes ?? null,
         s101: u.s101Cells !== undefined,
-        s102: u.s102Tiles !== undefined
+        s102: u.s102Tiles !== undefined,
+        s122: u.s122 !== undefined
       }))
     };
   }
@@ -733,6 +738,11 @@ export class OpenDataCharts {
         product: 'S-102' as const,
         id,
         ...(id in held.surfaceLists ? { cells: held.surfaceLists[id] } : {})
+      })),
+      ...Object.keys(held.areas).map((id) => ({
+        product: 'S-122' as const,
+        id,
+        ...(id in held.areaLists ? { cells: held.areaLists[id] } : {})
       }))
     ].map((e) => ({ ...e, built: built.get(e.id) }));
     await writeSurfaces(
@@ -790,6 +800,8 @@ export class OpenDataCharts {
       cells: {},
       surfaces: {},
       surfaceLists: {},
+      areas: {},
+      areaLists: {},
       surfaceFolder: null
     });
     return set.kind === 's100'
@@ -1181,6 +1193,9 @@ export class OpenDataCharts {
       for (const [id, version] of Object.entries(set.surfaces)) {
         keepFile('s102', id, version);
       }
+      for (const [id, version] of Object.entries(set.areas)) {
+        keepFile('s122', id, version);
+      }
       for (const id of set.unitIds) {
         const unit = units.get(id);
         if (unit && set.kind === 's100') {
@@ -1189,6 +1204,9 @@ export class OpenDataCharts {
           }
           if (unit.s102Tiles && set.depths) {
             keepFile('s102', id, unit.version);
+          }
+          if (unit.s122 && set.protectedAreas) {
+            keepFile('s122', id, unit.version);
           }
         } else if (unit) {
           keepFile('units', id, unit.version);
@@ -1208,8 +1226,8 @@ export class OpenDataCharts {
   }
 }
 
-function cacheKind(product: ExchangeProduct): 's101' | 's102' {
-  return product === 'S-101' ? 's101' : 's102';
+function cacheKind(product: ExchangeProduct): 's101' | 's102' | 's122' {
+  return ({ 'S-101': 's101', 'S-102': 's102', 'S-122': 's122' } as const)[product];
 }
 
 function unitTile(id: string): UnitTile {
@@ -1243,6 +1261,7 @@ const UpdateBody = Type.Object({
   name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
   terrain: Type.Optional(Type.Boolean()),
   depths: Type.Optional(Type.Boolean()),
+  protectedAreas: Type.Optional(Type.Boolean()),
   unitIds: Type.Optional(
     Type.Array(Type.String({ pattern: '^z9-[0-9]{1,3}-[0-9]{1,3}$' }), { maxItems: 20000 })
   )
@@ -1366,6 +1385,14 @@ export function registerOpenDataRoutes(
       }
       if (body.depths !== undefined && body.depths !== next.depths) {
         next = { ...next, depths: body.depths, updatedAt: new Date().toISOString() };
+        odc.sets.save(next);
+      }
+      if (body.protectedAreas !== undefined && body.protectedAreas !== next.protectedAreas) {
+        next = {
+          ...next,
+          protectedAreas: body.protectedAreas,
+          updatedAt: new Date().toISOString()
+        };
         odc.sets.save(next);
       }
       if (body.unitIds !== undefined) {

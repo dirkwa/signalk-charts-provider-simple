@@ -10,7 +10,7 @@ import type { ChartMask, CustomOnlineChart } from './utils/online-charts.js';
 import type { PluginListEntry } from './utils/internet-state.js';
 import type { ConversionBackend } from './utils/conversion-backend.js';
 import type { EncAreaCell } from './utils/enc-area.js';
-import type { Hdf5ExchangeSet, S101ExchangeSet } from './utils/s100-exchange-set.js';
+import type { DatasetExchangeSet, S101ExchangeSet } from './utils/s100-exchange-set.js';
 import type { EncAreaRequestResult } from './utils/enc-area-request.js';
 import type { EncCollection, EncCollectionSummary } from './utils/enc-store.js';
 
@@ -58,7 +58,8 @@ export interface ChartV2Data {
   tileSize?: number;
 }
 
-export type ChartFileFormat = 'mbtiles' | 'pmtiles' | 'directory' | 'online' | 's101' | 'hdf5';
+export type ChartFileFormat =
+  'mbtiles' | 'pmtiles' | 'directory' | 'online' | 's101' | 'hdf5' | 'gml';
 export type ChartType = 'tilelayer' | string;
 
 export interface ChartProvider {
@@ -109,8 +110,8 @@ export interface ChartProvider {
   _attribution?: string;
   /** An S-100 exchange set's S-101 cells, served as delivered (`_fileFormat` 's101'). */
   _s101?: S101ExchangeSet;
-  /** An S-100 exchange set's datasets of one HDF5 product, served as delivered (`_fileFormat` 'hdf5'). */
-  _hdf5?: Hdf5ExchangeSet;
+  /** An S-100 exchange set's datasets of one product, served as delivered (`_fileFormat` 'hdf5' or 'gml'). */
+  _datasets?: DatasetExchangeSet;
 
   v1: ChartV1Data;
   v2: ChartV2Data;

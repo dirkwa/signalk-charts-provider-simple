@@ -12,8 +12,8 @@ import { S100Catalogue, type CatalogueProduct } from './utils/s100-catalogue.js'
 import type {
   S101CellList,
   S101ExchangeSet,
-  Hdf5DatasetList,
-  Hdf5ExchangeSet
+  DatasetList,
+  DatasetExchangeSet
 } from './utils/s100-exchange-set.js';
 import {
   checkForUpdates,
@@ -875,6 +875,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
               return;
             case 's101':
             case 'hdf5':
+            case 'gml':
               res.sendStatus(404);
               return;
             default:
@@ -997,14 +998,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         }
       );
 
-      // An HDF5 product's chart URL: its datasets, one file each.
+      // A dataset product's chart URL (S-102, S-122, …): its datasets, one file each.
       router.get('/resources/charts/:identifier/datasets', (req: Request, res: Response) => {
         const { identifier } = req.params as Record<string, string>;
         const set = Object.hasOwn(chartProviders, identifier)
-          ? chartProviders[identifier]._hdf5
+          ? chartProviders[identifier]._datasets
           : undefined;
         if (set) {
-          res.json(hdf5DatasetList(set));
+          res.json(datasetList(set));
         } else {
           res.status(404).send('Not found');
         }
@@ -1017,7 +1018,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           await serveListedFile(
             res,
             Object.hasOwn(chartProviders, identifier)
-              ? chartProviders[identifier]._hdf5
+              ? chartProviders[identifier]._datasets
               : undefined,
             file
           );
@@ -7087,7 +7088,8 @@ const responseHttpOptions = {
 const hasTiles = (provider: ChartProvider): boolean =>
   provider._fileFormat !== 'online' &&
   provider._fileFormat !== 's101' &&
-  provider._fileFormat !== 'hdf5';
+  provider._fileFormat !== 'hdf5' &&
+  provider._fileFormat !== 'gml';
 
 const servedOnV1 = hasTiles;
 
@@ -7107,10 +7109,10 @@ const s101CellList = (set: S101ExchangeSet): S101CellList => ({
 
 /** The product whose portrayal catalogue draws a chart, if one does. */
 const catalogueProduct = (provider: ChartProvider): CatalogueProduct | undefined =>
-  provider._s101 ? S101_PRODUCT : provider._hdf5?.product;
+  provider._s101 ? S101_PRODUCT : provider._datasets?.product;
 
-/** An HDF5 product's dataset list, each file's URL relative to the list's. */
-const hdf5DatasetList = (set: Hdf5ExchangeSet): Hdf5DatasetList => ({
+/** A dataset product's list, each file's URL relative to the list's. */
+const datasetList = (set: DatasetExchangeSet): DatasetList => ({
   product: set.product,
   catalogue: 'catalogue',
   datasets: set.datasets.map((dataset) => ({
@@ -7152,7 +7154,7 @@ const sanitizeProvider = (provider: ChartProvider, version: 1 | 2 = 1): Sanitize
     _openDataSet,
     _revision,
     _s101,
-    _hdf5,
+    _datasets,
     v1: _v1,
     v2: _v2,
     ...rest

@@ -7,11 +7,12 @@ import { COVERAGE_METADATA_KEY, parseCoverage } from './utils/chart-coverage.js'
 import { OPEN_DATA_SET_METADATA_KEY } from './utils/open-data/tiles.js';
 import {
   isSetRootFolder,
+  encodingOf,
   readExchangeSets,
   S101_PRODUCT,
   setBounds
 } from './utils/s100-exchange-set.js';
-import type { Hdf5ExchangeSet, S101ExchangeSet } from './utils/s100-exchange-set.js';
+import type { DatasetExchangeSet, S101ExchangeSet } from './utils/s100-exchange-set.js';
 import type { ChartTimeBlock } from './utils/time-dimension.js';
 import {
   isOnlineChartFile,
@@ -109,11 +110,11 @@ export async function findCharts(
         readable?.add(chart._filePath);
       }
     }
-    // A set's HDF5 charts take identifiers made from the set's, so they give way to every
+    // A set's dataset charts (S-102, S-122, …) take identifiers made from the set's, so they give way to every
     // chart named by its own file or folder: they must never displace one (the startup sweep
     // would take a displaced .mbtiles for an invalid file).
-    const named = filtered.filter((c) => c._fileFormat !== 'hdf5');
-    const derived = filtered.filter((c) => c._fileFormat === 'hdf5');
+    const named = filtered.filter((c) => !c._datasets);
+    const derived = filtered.filter((c) => c._datasets);
     const charts = named.reduce<Record<string, ChartProvider>>((result, chart) => {
       // Two folders can hold the same .mbtiles basename, which yields the same
       // identifier (zip extraction disambiguates on import, but a directory
@@ -184,8 +185,8 @@ async function findChartsRecursive(
       const tileFolder = await directoryToMapInfo(filePath, file.name);
       const charts = tileFolder ? [tileFolder] : await exchangeSetProviders(filePath, file.name);
       results.push(charts);
-      // A set of HDF5 products alone is no chart folder: charts beside its catalog are still read.
-      if (!charts.some((c) => c._fileFormat !== 'hdf5')) {
+      // A set of dataset products alone (no S-101) is no chart folder: charts beside its catalog are still read.
+      if (!charts.some((c) => !c._datasets)) {
         results.push(
           await findChartsRecursive(filePath, opened, resolveOnline, masksReady, charts.length > 0)
         );
@@ -361,7 +362,8 @@ const DEFAULT_SCALE = 250000;
 
 /**
  * An S-100 exchange set's charts: its S-101 cells as one, the datasets of
- * each HDF5 product as another (`<identifier>-s102`, `-s104`, `-s111`),
+ * each other product as another (`<identifier>-s102`, `-s104`, `-s111`,
+ * `-s122`),
  * each listing its files at its URL; a plotter fetches them as delivered
  * and draws them itself.
  */
@@ -369,8 +371,8 @@ async function exchangeSetProviders(dir: string, identifier: string): Promise<Ch
   const products = await readExchangeSets(dir);
   return [
     ...(products?.s101 ? [s101Provider(dir, identifier, products.s101)] : []),
-    ...(products?.hdf5 ?? []).map((set) =>
-      hdf5Provider(dir, `${identifier}-${set.product.replace('-', '').toLowerCase()}`, set)
+    ...(products?.datasets ?? []).map((set) =>
+      datasetProvider(dir, `${identifier}-${set.product.replace('-', '').toLowerCase()}`, set)
     )
   ];
 }
@@ -385,7 +387,7 @@ export function freeIdentifier(identifier: string, taken: Record<string, unknown
 }
 
 function withIdentifier(chart: ChartProvider, identifier: string): ChartProvider {
-  return chart._hdf5 ? hdf5Provider(chart._filePath, identifier, chart._hdf5) : chart;
+  return chart._datasets ? datasetProvider(chart._filePath, identifier, chart._datasets) : chart;
 }
 
 const counted = (n: number, product: string, one: string, many: string): string =>
@@ -414,20 +416,20 @@ function s101Provider(dir: string, identifier: string, set: S101ExchangeSet): Ch
   };
 }
 
-function hdf5Provider(dir: string, identifier: string, set: Hdf5ExchangeSet): ChartProvider {
+function datasetProvider(dir: string, identifier: string, set: DatasetExchangeSet): ChartProvider {
   const url = `~tilePath~/${encodeURIComponent(identifier)}/datasets`;
   return {
-    _fileFormat: 'hdf5',
+    _fileFormat: encodingOf(set.product),
     _filePath: dir,
     _flipY: false,
-    _hdf5: set,
+    _datasets: set,
     identifier,
     name: identifier,
     description: counted(set.datasets.length, set.product, 'dataset', 'datasets'),
     bounds: setBounds(set.datasets),
     minzoom: undefined,
     maxzoom: undefined,
-    format: 'hdf5',
+    format: encodingOf(set.product),
     type: set.product,
     scale: DEFAULT_SCALE,
     ...forecastTime(set),
@@ -441,7 +443,7 @@ function hdf5Provider(dir: string, identifier: string, set: Hdf5ExchangeSet): Ch
  * extents: "live" is now, and every instant from the first to the last exists already. The
  * catalog gives no time step; the plotter takes the frame nearest the instant it asks for.
  */
-function forecastTime(set: Hdf5ExchangeSet): { time?: ChartTimeBlock } {
+function forecastTime(set: DatasetExchangeSet): { time?: ChartTimeBlock } {
   const extents = set.datasets.flatMap((d) => (d.temporalExtent ? [d.temporalExtent] : []));
   if (set.product === 'S-102' || extents.length === 0) {
     return {};
