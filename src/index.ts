@@ -8,6 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import path from 'path';
 import { closeChartHandle, findCharts, findRepairableCharts } from './charts-loader.js';
 import { S101_PRODUCT } from './utils/s100-exchange-set.js';
+import { watchExchangeCatalogs } from './utils/catalog-watch.js';
 import { S100Catalogue, type CatalogueProduct } from './utils/s100-catalogue.js';
 import type {
   S101CellList,
@@ -427,6 +428,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // download, say) can't restart polling for a stopped plugin.
   let onlineTimeActive = false;
   let sweepTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopCatalogWatch: (() => void) | null = null;
 
   /** A client read these charts: keep their timelines fresh while it does. */
   const touchOnlineTime = (providers: Iterable<ChartProvider>): void => {
@@ -774,6 +776,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         sweepTimer = null;
       }
       setCatalogChangedListener(null);
+      stopCatalogWatch?.();
+      stopCatalogWatch = null;
       stopMultihelm();
       internet?.stop();
       internet = null;
@@ -1428,11 +1432,23 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       startMasterCharts();
     }
 
+    // Plugins that write S-100 sets (forecasts) replace their datasets on their own schedule.
+    stopCatalogWatch?.();
+    stopCatalogWatch = watchExchangeCatalogs(
+      chartPath,
+      () => {
+        reannounceExchangeSets();
+      },
+      (message) => {
+        app.error(message);
+      }
+    );
+
     // Publish the in-process refresh hook for peer plugins (same pattern
     // as other plugins' globalThis hand-offs): chart
     // PRODUCERS that drop .mbtiles into the charts directory while the
     // server runs (e.g. signalk-corridor-tile-downloader) need a rescan
-    // to get their files registered — findCharts has no file watcher.
+    // to get their files registered: only S-100 catalogs are watched.
     // The global is an in-process hand-off: no HTTP round-trip, so it
     // also works on servers with security enabled. Published as soon as
     // the display path is live and
@@ -1637,6 +1653,36 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // Charts no longer served (their entry left the catalog, or a masked
       // version lost its land index); retract them so plotters drop them too.
       for (const id of onlineBefore) {
+        if (!chartProviders[id]) {
+          emitChartDelta(id, null);
+        }
+      }
+    });
+  };
+
+  // An exchange set's catalog changed on disk: serve its datasets as they are now, and tell
+  // plotters about every S-100 chart that came, changed or went.
+  const reannounceExchangeSets = (): void => {
+    const isSet = (p: ChartProvider): boolean => Boolean(p._datasets ?? p._s101);
+    const before = new Map(
+      Object.entries(chartProviders)
+        .filter(([, p]) => isSet(p))
+        .map(([id, p]) => [id, JSON.stringify(sanitizeProvider(p, 2))])
+    );
+    void refreshChartProviders().then((ok) => {
+      if (!ok) {
+        return;
+      }
+      for (const [id, provider] of Object.entries(chartProviders)) {
+        if (!isSet(provider)) {
+          continue;
+        }
+        const now = sanitizeProvider(provider, 2);
+        if (before.get(id) !== JSON.stringify(now)) {
+          emitChartDelta(id, now);
+        }
+      }
+      for (const id of before.keys()) {
         if (!chartProviders[id]) {
           emitChartDelta(id, null);
         }
