@@ -6,6 +6,8 @@ import path from 'node:path';
 
 import { readExchangeSet, readExchangeSets, setBounds } from '../dist/utils/s100-exchange-set.js';
 import { closeChartHandle, findCharts } from '../dist/charts-loader.js';
+import { writeS111 } from '@dirkwa/s-100/s111';
+import { DataDynamicity } from '@dirkwa/s-100/time-series-write';
 
 const FIXTURE = path.join(import.meta.dirname, '..', 'test', 'fixtures', 'test-chart.mbtiles');
 import { scanAllFolders, scanChartsRecursively } from '../dist/utils/file-scanner.js';
@@ -281,6 +283,39 @@ describe('S-100 exchange sets', () => {
       end: '2025-11-19T06:00:00.000Z'
     });
     assert.strictEqual(charts['harbour-s111'].time, undefined, 'no timeline without extents');
+  });
+
+  it('takes a forecast timeline’s step from the instants its datasets hold', async () => {
+    const base = path.join(tmp, 'charts-forecast-step');
+    const name = '111TCSK_1_ABCDEF';
+    writeSet(path.join(base, 'currents'), [
+      {
+        file: `file:/S-111/${name}.h5`,
+        product: 'S-111',
+        bounds: [166, -23, 167, -22],
+        temporal: ['2026-12-14T00:00:00Z', '2026-12-14T03:00:00Z']
+      }
+    ]);
+    const times = ['00', '01', '02', '03'].map((h) => `2026-12-14T${h}:00:00Z`);
+    const nodes = 4;
+    const bytes = await writeS111({
+      grid: { origin: [166, -23], spacing: [1, 1], columns: 2, rows: 2 },
+      times,
+      dataDynamicity: DataDynamicity.HydrodynamicForecast,
+      issued: times[0],
+      depth: { kind: 'layerAverage', thickness: 10 },
+      speeds: times.map(() => new Float32Array(nodes).fill(1)),
+      directions: times.map(() => new Float32Array(nodes).fill(90))
+    });
+    fs.writeFileSync(path.join(base, 'currents', 'S100_ROOT', 'S-111', `${name}.h5`), bytes);
+    const charts = await findCharts(base);
+    assert.deepStrictEqual(charts['currents-s111'].time, {
+      current: true,
+      forecast: true,
+      from: '2026-12-14T00:00:00.000Z',
+      to: '2026-12-14T03:00:00.000Z',
+      step: 3600000
+    });
   });
 
   it('serves an S-102-only set as one chart and lists it in My Charts', async () => {
