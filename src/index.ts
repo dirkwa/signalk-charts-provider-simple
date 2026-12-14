@@ -1697,15 +1697,15 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     });
   };
 
-  // An S-100 chart as served, with its file names: a dataset replaced by another file of the
-  // same extent changes nothing else, and a plotter holding the old list must still hear of it.
+  // An S-100 chart as served, with the list its URL answers: a dataset replaced by another
+  // file, or moved within the set's extent, changes nothing else, and a plotter holding the
+  // old list must still hear of it.
   const exchangeSetState = (provider: ChartProvider): string | undefined => {
-    const set = provider._datasets ?? provider._s101;
-    if (!set) {
+    const listed = provider._datasets?.datasets ?? provider._s101?.cells;
+    if (!listed) {
       return undefined;
     }
-    const files = [...set.paths.keys()].sort();
-    return JSON.stringify([sanitizeProvider(provider, 2), files]);
+    return JSON.stringify([sanitizeProvider(provider, 2), listed]);
   };
 
   const exchangeSetStates = (): Map<string, string> => {
@@ -1753,20 +1753,24 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // true on success, false if the chart directory could not be read.
   const loadChartProviders = async (chartPath: string): Promise<boolean> => {
     const started = lifecycle;
+    const scanNumber = ++refreshesStarted;
     try {
       const charts = await findCharts(chartPath, resolveOnlineChart, getLandIndex() !== null);
       if (lifecycle !== started) {
         closeProviderHandles(Object.values(charts));
         return false;
       }
+      if (scanNumber < refreshInstalled) {
+        closeProviderHandles(Object.values(charts));
+        return true;
+      }
+      refreshInstalled = scanNumber;
       pruneRasterTileCacheFor(charts);
       const enabledCharts = partitionVisibleCharts(chartPath, charts);
 
       app.debug(
         `Chart provider: Found ${Object.keys(charts).length} charts (${Object.keys(enabledCharts).length} enabled) from ${chartPath}.`
       );
-      // A catalog download can trigger a refresh while this initial load
-      // runs; close whatever map it installed so its handles don't leak.
       const previous = chartProviders;
       chartProviders = enabledCharts;
       closeProviderHandles(Object.values(previous));
