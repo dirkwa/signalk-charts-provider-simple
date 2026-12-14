@@ -349,8 +349,8 @@ function exchangeSetState(
   folderExists: boolean
 ): SetState {
   const units = unitsById(index);
-  // A unit's version is the one either product holds; a unit may have a surface and no cell.
-  const held = folderExists ? { ...set.surfaces, ...set.cells } : {};
+  // A unit's version is the one any product holds; a unit may have areas or a surface and no cell.
+  const held = folderExists ? { ...set.areas, ...set.surfaces, ...set.cells } : {};
   const missing = index ? set.unitIds.filter((id) => !units.has(id) && !(id in held)) : [];
   const updates: UnitUpdate[] = [];
   for (const id of set.unitIds) {
@@ -619,7 +619,8 @@ function stringRecord(value: unknown): Record<string, string> {
   );
 }
 
-const DATASET_FILE = /^10[12]ODCXZ\d{1,2}-\d{1,7}-\d{1,7}\.(?:000|h5)$/;
+const DATASET_FILE =
+  /^(?:101ODCXZ\d{1,2}-\d{1,7}-\d{1,7}\.000|102ODCXZ\d{1,2}-\d{1,7}-\d{1,7}\.h5|122ODCXZ\d{1,2}-\d{1,7}-\d{1,7}\.gml)$/;
 const isBox = (v: unknown): v is [number, number, number, number] =>
   Array.isArray(v) && v.length === 4 && v.every((n) => typeof n === 'number' && Number.isFinite(n));
 

@@ -297,7 +297,7 @@ export class OpenDataCharts {
     const surfacesExist = this.surfacesExist(set);
     const units = new Map((index?.units ?? []).map((u) => [u.id, u]));
     const s100 = set.kind === 's100';
-    const held = s100 ? { ...set.surfaces, ...set.cells } : set.built;
+    const held = s100 ? { ...set.areas, ...set.surfaces, ...set.cells } : set.built;
     const ids = [...new Set([...set.unitIds, ...Object.keys(held)])];
     const decorated: DecoratedUnit[] = ids.map((id) => {
       const unit = units.get(id);

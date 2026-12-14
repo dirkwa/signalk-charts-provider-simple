@@ -733,6 +733,12 @@ describe('planning an S-100 set’s exchange set', () => {
     });
   });
 
+  it('keeps a unit that has only protected areas once the index drops it', () => {
+    const set = { ...s100Set([a1.id, 'z9-1-1']), areas: { 'z9-1-1': 'v0' } };
+    const state = setState(set, indexOf([a1]), false, false, true);
+    assert.deepStrictEqual(state.missing, []);
+  });
+
   it('drops protected areas that lie outside their unit', () => {
     const result = interpretOpenDataIndex({
       schemaVersion: 1,
@@ -1030,6 +1036,24 @@ describe('assembling a chart', () => {
 });
 
 describe('set store', () => {
+  it('keeps the protected area datasets of a saved S-100 set', () => {
+    const store = new OpenDataSetStore(tmpDir('store-areas'));
+    const set = store.create('Areas', 's100');
+    const dataset = (name: string) => ({
+      dataset: name,
+      bbox: [166, -23, 167, -22] as [number, number, number, number],
+      minimumDisplayScale: 1_500_000,
+      optimumDisplayScale: 180_000,
+      maximumDisplayScale: 4_000,
+      sha256: 'e'.repeat(64)
+    });
+    const areaLists = {
+      'z9-493-288': [dataset('122ODCXZ9-493-288.gml'), dataset('122ODCXZ12-3945-2307.gml')]
+    };
+    store.save({ ...set, areas: { 'z9-493-288': 'v1' }, areaLists });
+    assert.deepStrictEqual(store.get(set.id)?.areaLists, areaLists);
+  });
+
   it('keeps ids safe and fields a newer version wrote', () => {
     const dataDir = tmpDir('store');
     const store = new OpenDataSetStore(dataDir);
