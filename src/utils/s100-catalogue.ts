@@ -81,6 +81,89 @@ const cachedirTag = (product: CatalogueProduct): string =>
 
 export type FetchText = (url: string) => Promise<string>;
 
+const hostLua = (): Promise<string> =>
+  fsp.readFile(require.resolve('@dirkwa/s-100/lua/host.lua'), 'utf8');
+
+const portrayalUrl = (where: CatalogueLocation): string =>
+  new URL(where.portrayal, where.source).href;
+
+// A bundle's layout: the portrayal catalogue's files under PORTRAYAL_DIR as
+// the catalogue lists them, the feature catalogue, the IHO's notice, and the
+// location they came from, which says which edition the bundle holds.
+const BUNDLED_PORTRAYAL = 'portrayal';
+const BUNDLED_FC = 'feature-catalogue.xml';
+const BUNDLED_FROM = 'source';
+const BUNDLED_NOTICE = 'NOTICE';
+
+function bundledPortrayalFile(dir: string, file: string): string {
+  const root = path.resolve(dir, BUNDLED_PORTRAYAL);
+  const resolved = path.resolve(root, file);
+  if (!resolved.startsWith(root + path.sep)) {
+    throw new Error(`${file}: outside the portrayal catalogue`);
+  }
+  return resolved;
+}
+
+function bundleHolds(dir: string, where: CatalogueLocation): boolean {
+  try {
+    return fs.readFileSync(path.join(dir, BUNDLED_FROM), 'utf8') === portrayalUrl(where);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The notice the IHO's Permission No 17/2026 asks for wherever its S-101
+ * catalogues are passed on, word for word.
+ */
+export const IHO_S101_NOTICE =
+  "Material from IHO S-101 ENC Product Specification Edition 2.1.0. – November 2026 (Portrayal Catalogue & Feature Catalogue) is reproduced with the permission of the IHO Secretariat (Permission No 17/2026) acting for the International Hydrographic Organization (IHO), which does not accept responsibility for the correctness of the material as reproduced: in case of doubt, the IHO's authentic text shall prevail. The incorporation of material sourced from IHO shall not be construed as constituting an endorsement by IHO of this product.";
+
+/**
+ * Downloads the S-101 portrayal and feature catalogues, unmodified, into
+ * `dir` with the IHO's notice, for the package to ship, so a server packs
+ * them without internet. Only the files the portrayal catalogue lists are
+ * kept. A folder that already holds this location's files is left as it is.
+ */
+export async function bundleS101Catalogue(options: {
+  dir: string;
+  fetchText: FetchText;
+  source?: string;
+}): Promise<void> {
+  const where = location('S-101', options.source);
+  if (bundleHolds(options.dir, where)) {
+    return;
+  }
+  const files = new Map<string, string>();
+  const featureCatalogue = await options.fetchText(
+    new URL(where.featureCatalogue, where.source).href
+  );
+  await buildCatalogue({
+    readPortrayal: async (file) => {
+      const text = await options.fetchText(new URL(where.portrayal + file, where.source).href);
+      files.set(file, text);
+      return text;
+    },
+    featureCatalogue,
+    hostLua: await hostLua()
+  });
+  const part = `${options.dir}.part`;
+  await fsp.rm(part, { recursive: true, force: true });
+  for (const [file, text] of files) {
+    const target = bundledPortrayalFile(part, file);
+    await fsp.mkdir(path.dirname(target), { recursive: true });
+    await fsp.writeFile(target, text);
+  }
+  await fsp.writeFile(path.join(part, BUNDLED_FC), featureCatalogue);
+  await fsp.writeFile(
+    path.join(part, BUNDLED_NOTICE),
+    `${IHO_S101_NOTICE}\n\nThe official version of the catalogues is the one in the IHO GI Registry (https://registry.iho.int).\n`
+  );
+  await fsp.writeFile(path.join(part, BUNDLED_FROM), portrayalUrl(where));
+  await fsp.rm(options.dir, { recursive: true, force: true });
+  await fsp.rename(part, options.dir);
+}
+
 export interface S100CatalogueOptions {
   product: CatalogueProduct;
   dataDir: string;
@@ -92,6 +175,11 @@ export interface S100CatalogueOptions {
    */
   source?: string;
   fetchText?: FetchText;
+  /**
+   * A folder `bundleS101Catalogue` wrote: the catalogue is packed from it, with
+   * no download. Only for a catalogue of the location's edition.
+   */
+  bundled?: string;
   log?: (message: string) => void;
 }
 
@@ -143,6 +231,12 @@ export class S100Catalogue {
     return this.building !== null;
   }
 
+  /** Whether the catalogue is packed from the files the plugin ships, so it needs no internet. */
+  bundled(): boolean {
+    const dir = this.options.bundled;
+    return dir !== undefined && bundleHolds(dir, this.where);
+  }
+
   /**
    * Downloads and packs the catalogue unless it is current or on its way. One
    * packed by an earlier release is served until its replacement is in place.
@@ -165,14 +259,24 @@ export class S100Catalogue {
 
   private async build(): Promise<void> {
     const { product } = this.options;
-    const where = location(product, this.options.source);
+    const where = this.where;
     const fetchText = this.options.fetchText ?? this.fetchText.bind(this);
+    const bundled = this.bundled() ? this.options.bundled : undefined;
     try {
-      const catalogue = await buildCatalogue({
-        readPortrayal: (file) => fetchText(new URL(where.portrayal + file, where.source).href),
-        featureCatalogue: await fetchText(new URL(where.featureCatalogue, where.source).href),
-        hostLua: await fsp.readFile(require.resolve('@dirkwa/s-100/lua/host.lua'), 'utf8')
-      });
+      const catalogue = await buildCatalogue(
+        bundled === undefined
+          ? {
+              readPortrayal: (file) =>
+                fetchText(new URL(where.portrayal + file, where.source).href),
+              featureCatalogue: await fetchText(new URL(where.featureCatalogue, where.source).href),
+              hostLua: await hostLua()
+            }
+          : {
+              readPortrayal: (file) => fsp.readFile(bundledPortrayalFile(bundled, file), 'utf8'),
+              featureCatalogue: await fsp.readFile(path.join(bundled, BUNDLED_FC), 'utf8'),
+              hostLua: await hostLua()
+            }
+      );
       const dir = path.dirname(this.file);
       await fsp.mkdir(dir, { recursive: true });
       await fsp.writeFile(path.join(dir, 'CACHEDIR.TAG'), cachedirTag(product));
@@ -207,9 +311,12 @@ export class S100Catalogue {
     }
   }
 
+  private get where(): CatalogueLocation {
+    return location(this.options.product, this.options.source);
+  }
+
   private get packedBy(): string {
-    const where = location(this.options.product, this.options.source);
-    return `${LIBRARY_VERSION} ${new URL(where.portrayal, where.source).href}`;
+    return `${LIBRARY_VERSION} ${portrayalUrl(this.where)}`;
   }
 
   private get packedByFile(): string {

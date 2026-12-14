@@ -37,3 +37,7 @@ samples/
 # Generated test fixtures — rebuilt by pretest via test/fixtures/create-test-*.cjs
 test/fixtures/test-chart.mbtiles
 test/fixtures/test-vector-chart.mbtiles
+
+# The IHO S-101 catalogues, downloaded before publishing (npm run catalogue:s101)
+assets/s101-catalogue/
+assets/s101-catalogue.part/

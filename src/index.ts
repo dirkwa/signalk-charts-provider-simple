@@ -9,6 +9,7 @@ import path from 'path';
 import { closeChartHandle, findCharts, findRepairableCharts } from './charts-loader.js';
 import { S101_PRODUCT } from './utils/s100-exchange-set.js';
 import { watchExchangeCatalogs } from './utils/catalog-watch.js';
+import { fileURLToPath } from 'node:url';
 import { S100Catalogue, type CatalogueProduct } from './utils/s100-catalogue.js';
 import type {
   S101CellList,
@@ -494,6 +495,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // signalk-internet's view of the link; null while the plugin is stopped.
   let internet: InternetGate | null = null;
   const catalogues = new Map<CatalogueProduct, S100Catalogue>();
+  // Shipped in the npm package (`npm run catalogue:s101`), so S-101 charts draw offline.
+  const S101_BUNDLED_CATALOGUE = fileURLToPath(
+    new URL('../assets/s101-catalogue', import.meta.url)
+  );
   const getCatalogue = (product: CatalogueProduct): S100Catalogue => {
     let catalogue = catalogues.get(product);
     if (!catalogue) {
@@ -501,6 +506,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         product,
         dataDir: app.getDataDirPath(),
         userAgent: `signalk-charts-provider-simple/${pluginVersion} (+https://github.com/dirkwa/signalk-charts-provider-simple)`,
+        bundled: product === 'S-101' ? S101_BUNDLED_CATALOGUE : undefined,
         log: (message) => {
           console.log(`[charts-provider] ${message}`);
         }
@@ -516,6 +522,12 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   const requestCatalogue = (product: CatalogueProduct): void => {
     const gate = internet;
     const catalogue = getCatalogue(product);
+    if (catalogue.bundled()) {
+      if (!catalogue.current() && !catalogue.downloading()) {
+        catalogue.ensure().catch(() => undefined);
+      }
+      return;
+    }
     if (
       !gate ||
       catalogue.current() ||

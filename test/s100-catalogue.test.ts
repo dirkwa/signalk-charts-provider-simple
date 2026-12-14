@@ -9,7 +9,11 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 
-import { S100Catalogue } from '../dist/utils/s100-catalogue.js';
+import {
+  bundleS101Catalogue,
+  IHO_S101_NOTICE,
+  S100Catalogue
+} from '../dist/utils/s100-catalogue.js';
 
 const SOURCE = 'https://example.org/ProgramData/';
 
@@ -236,5 +240,39 @@ describe('S-101 portrayal catalogue', () => {
     assert.strictEqual(catalogue.ready(), false);
     assert.match(catalogue.error() ?? '', /main\.lua: HTTP 404/);
     assert.strictEqual(catalogue.downloading(), false);
+  });
+  it('packs the shipped catalogue without a download', async () => {
+    dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-catalogue-'));
+    const bundled = path.join(dataDir, 'bundle');
+    const asked: string[] = [];
+    await bundleS101Catalogue({ dir: bundled, source: SOURCE, fetchText: fetchFrom(FILES, asked) });
+    assert.strictEqual(asked.length, 4);
+    assert.match(fs.readFileSync(path.join(bundled, 'NOTICE'), 'utf8'), /Permission No 17\/2026/);
+    assert.ok(fs.readFileSync(path.join(bundled, 'NOTICE'), 'utf8').startsWith(IHO_S101_NOTICE));
+    await bundleS101Catalogue({ dir: bundled, source: SOURCE, fetchText: fetchFrom(FILES, asked) });
+    assert.strictEqual(asked.length, 4, 'a bundle of this edition is kept');
+
+    const offline = (source: string) =>
+      new S100Catalogue({
+        product: 'S-101',
+        dataDir,
+        userAgent: 'test',
+        source,
+        bundled,
+        fetchText: () => Promise.reject(new Error('offline'))
+      });
+    const catalogue = offline(SOURCE);
+    assert.strictEqual(catalogue.bundled(), true);
+    await catalogue.ensure();
+    const packed = JSON.parse(fs.readFileSync(catalogue.file, 'utf8')) as {
+      rules: Record<string, string>;
+    };
+    assert.deepStrictEqual(packed.rules, { 'main.lua': 'return 1' });
+    assert.strictEqual(catalogue.current(), true);
+    assert.strictEqual(
+      offline('https://example.org/other/').bundled(),
+      false,
+      'a bundle of another edition is not used'
+    );
   });
 });
