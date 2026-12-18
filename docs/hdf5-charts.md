@@ -81,6 +81,10 @@ writes its datasets first and its catalog last; about two seconds after
 the catalog the charts are read again, and plotters get a delta for every
 S-100 chart that came, changed or went. No manual refresh is needed.
 
+This plugin writes one such set itself: the current forecasts of the
+signalk-tidal-currents plugin around the vessel (`utils/tidal-currents-s100.ts`,
+see `AGENTS.md`).
+
 ## The dataset list
 
 `GET <url>` answers with the datasets:
