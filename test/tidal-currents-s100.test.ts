@@ -11,7 +11,7 @@ import {
   boxAround,
   datasetName,
   isTidalCurrentsHandle,
-  s111Groups,
+  forecastGroups,
   suggestedRes,
   type Bbox,
   type TidalCurrentsHandle
@@ -54,7 +54,7 @@ function fakeHandle(
             layout: g.layout,
             depth: g.depth === undefined ? null : { depth: g.depth }
           })),
-          { product: 'S-104', layout: 'grid' as const }
+          { product: 'S-104', layout: 'grid' as const, verticalDatum: 23 }
         ]
       }),
     s111: (box: Bbox, opts: Record<string, unknown> = {}) => {
@@ -179,6 +179,38 @@ describe('tidal currents feed', () => {
     assert.ok(!catalog.includes('stations'));
   });
 
+  it('places the S-104 file on the chart datum and runs again on a change event', async () => {
+    const base = fakeHandle([{ layout: 'grid' }]);
+    const levels: Record<string, unknown>[] = [];
+    let changed: (() => void) | undefined;
+    const handle = {
+      ...base.handle,
+      s104: (box: Bbox, opts: Record<string, unknown> = {}) => {
+        levels.push(opts);
+        return base.handle.s111(box, { layout: 'grid', depth: 0 }).then((r) => ({
+          ...r,
+          fileName: 'S104_tidal-currents_grid_lat_merged_9a.h5'
+        }));
+      },
+      onChange: (listener: () => void) => {
+        changed = listener;
+        return () => {
+          changed = undefined;
+        };
+      }
+    } as unknown as TidalCurrentsHandle;
+    await started(feedAt(NOUMEA), handle);
+    assert.strictEqual(levels.length, 1);
+    assert.strictEqual(levels[0].verticalDatum, 23);
+    const sets = await readExchangeSets(dir);
+    assert.deepStrictEqual(sets?.datasets.map((set) => set.product).sort(), ['S-104', 'S-111']);
+    assert.ok(changed);
+    changed();
+    await sleep(20);
+    await feeds[0].settled();
+    assert.strictEqual(levels.length, 2);
+  });
+
   it('writes nothing into a folder it did not make', async () => {
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'mine.txt'), 'x');
@@ -203,18 +235,31 @@ describe('tidal currents helpers', () => {
     assert.ok(!isTidalCurrentsHandle(null));
   });
 
-  it('groups S-111 files by layout and depth', () => {
-    const groups = s111Groups({
-      files: [
-        { product: 'S-111', layout: 'grid', depth: null },
-        { product: 'S-111', layout: 'stations', depth: { depth: 10 } },
-        { product: 'S-104', layout: 'grid' }
-      ]
-    });
+  it('groups S-111 files by layout and depth and takes S-104 on a chart datum', () => {
+    const groups = forecastGroups(
+      {
+        files: [
+          { product: 'S-111', layout: 'grid', depth: null },
+          { product: 'S-111', layout: 'stations', depth: { depth: 10 } },
+          { product: 'S-104', layout: 'grid', verticalDatum: 3 },
+          { product: 'S-104', layout: 'grid', verticalDatum: 23 }
+        ]
+      },
+      true
+    );
     assert.deepStrictEqual(groups, [
-      { key: 'grid:surface', opts: { layout: 'grid' } },
-      { key: 'stations:10', opts: { layout: 'stations', depth: 10 } }
+      { key: 'S-111:grid:surface', product: 'S-111', opts: { layout: 'grid' } },
+      { key: 'S-111:stations:10', product: 'S-111', opts: { layout: 'stations', depth: 10 } },
+      { key: 'S-104:23', product: 'S-104', opts: { verticalDatum: 23 } }
     ]);
+  });
+
+  it('leaves S-104 out when the plugin cannot write it', () => {
+    const groups = forecastGroups(
+      { files: [{ product: 'S-104', layout: 'grid', verticalDatum: 3 }] },
+      false
+    );
+    assert.deepStrictEqual(groups, []);
   });
 
   it('takes only a checked stride from a 413', () => {
@@ -229,6 +274,10 @@ describe('tidal currents helpers', () => {
       '111TCSK_tidal-currents_stations_2-5_merged_0f1e.h5'
     );
     assert.strictEqual(datasetName('111ABCD_x.h5'), '111ABCD_x.h5');
+    assert.strictEqual(
+      datasetName('S104_tidal-currents_grid_lat_merged_9a.h5', 'S-104'),
+      '104TCSK_tidal-currents_grid_lat_merged_9a.h5'
+    );
   });
 
   it('makes a box that runs east across 180', () => {

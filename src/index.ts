@@ -745,16 +745,16 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         },
         tidalCurrents: {
           type: 'boolean',
-          title: 'Current forecasts around the vessel (S-111)',
+          title: 'Current and water level forecasts around the vessel (S-111, S-104)',
           description:
-            'While the signalk-tidal-currents plugin runs, keep its current forecasts for the area around the vessel ' +
-            `in the chart folder "${TIDAL_CURRENTS_FOLDER}", served as an S-100 chart. ` +
+            'While the signalk-tidal-currents plugin runs, keep its current and water level forecasts for the area around the vessel ' +
+            `in the chart folder "${TIDAL_CURRENTS_FOLDER}", served as S-100 charts. ` +
             'Files that did not change are not made again. Without that plugin this setting does nothing.',
           default: true
         },
         tidalCurrentsRadiusNm: {
           type: 'integer',
-          title: 'Area around the vessel for current forecasts (nm)',
+          title: 'Area around the vessel for these forecasts (nm)',
           minimum: 10,
           maximum: 300,
           default: DEFAULT_RADIUS_NM

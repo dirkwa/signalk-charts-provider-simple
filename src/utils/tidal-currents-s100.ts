@@ -1,15 +1,17 @@
 /**
- * Surface current forecasts (S-111) around the vessel from the
+ * Current (S-111) and water level (S-104) forecasts around the vessel from the
  * signalk-tidal-currents plugin, as an exchange set in the chart folder.
  *
  * That plugin offers its in-process S-100 handle as the PropertyValue
  * `tidalCurrentsS100` (its docs/s100-openapi.json is the contract). While it
  * runs, the files its `coverage()` lists for a box around the vessel are asked
- * for with `s111()`, one per group (grid or stations, each depth), and placed
- * with a CATALOG.XML in one folder, which the chart loader serves as the chart
- * `<folder>-s111`. A file is asked for again on every round with its ETag, so
- * one that did not change costs nothing. The box moves only once the vessel
- * leaves its middle, so the files keep their names while she stays put.
+ * for, one per group (S-111: grid or stations, each depth; S-104: the one
+ * vertical datum chosen), and placed with a CATALOG.XML in one folder, which
+ * the chart loader serves as the charts `<folder>-s111` and `<folder>-s104`.
+ * A file is asked for again on every round, and on every change event of the
+ * plugin, with its ETag, so one that did not change costs nothing. The box
+ * moves only once the vessel leaves its middle, so the files keep their names
+ * while she stays put.
  */
 
 import fs from 'node:fs';
@@ -29,21 +31,25 @@ const RECENTRE_SHARE = 1 / 3;
 const NM_PER_DEGREE = 60;
 const MAX_LATITUDE = 85;
 const CATALOG = 'CATALOG.XML';
-/** S-111 datasets are named 111, a four-character producer code, then free text. */
-const S111_NAME = /^111[A-Z0-9]{4}[A-Z0-9_-]*\.h5$/i;
+export type ForecastProduct = 'S-111' | 'S-104';
+/** S-1xx datasets are named 1xx, a four-character producer code, then free text. */
+const DATASET_NAME = /^1(?:11|04)[A-Z0-9]{4}[A-Z0-9_-]*\.h5$/i;
 const PRODUCER = 'TCSK';
 const SOURCE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.h5$/;
+/** Chart datums first: a level above MSL drawn over a chart on LAT shows water that is not there. */
+const DATUM_ORDER = [23, 12];
 
-/** The plugin's file name as an S-111 dataset name, which exchange sets require. */
-export function datasetName(fileName: string): string {
-  if (S111_NAME.test(fileName)) {
+/** The plugin's file name as a dataset name of `product`, which exchange sets require. */
+export function datasetName(fileName: string, product: ForecastProduct = 'S-111'): string {
+  const code = product.slice(2);
+  if (DATASET_NAME.test(fileName) && fileName.startsWith(code)) {
     return fileName;
   }
   const stem = fileName
     .replace(/\.h5$/i, '')
-    .replace(/^S111_/i, '')
+    .replace(new RegExp(`^S${code}_`, 'i'), '')
     .replace(/[^A-Za-z0-9_-]/g, '-');
-  return `111${PRODUCER}_${stem}.h5`;
+  return `${code}${PRODUCER}_${stem}.h5`;
 }
 
 export interface Bbox {
@@ -61,6 +67,7 @@ interface CoverageFile {
   product: string;
   layout: 'grid' | 'stations';
   depth?: Depth | null;
+  verticalDatum?: number;
 }
 
 interface Coverage {
@@ -80,16 +87,19 @@ type S111Result = { notModified: true; etag: string; fileName: string } | S111Fi
 interface S111Options {
   layout?: 'grid' | 'stations';
   depth?: number;
+  verticalDatum?: number;
   res?: number;
   ifNoneMatch?: string;
   signal?: AbortSignal;
 }
 
-/** The part of signalk-tidal-currents' handle (apiVersion 1) this feed uses. */
+/** The part of signalk-tidal-currents' handle (apiVersion 1) this feed uses; `s104` and `onChange` came later. */
 export interface TidalCurrentsHandle {
   apiVersion: 1;
   coverage: (bbox: Bbox, opts?: { quantity?: 'current' | 'waterLevel' }) => Promise<Coverage>;
   s111: (bbox: Bbox, opts?: S111Options) => Promise<S111Result>;
+  s104?: (bbox: Bbox, opts?: S111Options) => Promise<S111Result>;
+  onChange?: (listener: (event: unknown) => void) => () => void;
 }
 
 export function isTidalCurrentsHandle(value: unknown): value is TidalCurrentsHandle {
@@ -152,22 +162,49 @@ export function distanceNm(a: VesselPosition, b: VesselPosition): number {
   return Math.hypot(dLat, dLon) * NM_PER_DEGREE;
 }
 
-/** The files `coverage()` lists for S-111, one request each, keyed by layout and depth. */
-export function s111Groups(coverage: Coverage): { key: string; opts: S111Options }[] {
-  const groups = new Map<string, S111Options>();
+export interface ForecastGroup {
+  key: string;
+  product: ForecastProduct;
+  opts: S111Options;
+}
+
+/**
+ * The files `coverage()` lists, one request each: S-111 by layout and depth,
+ * and S-104 on one vertical datum only, a chart datum where there is one, as
+ * files on two datums over one area would contradict each other.
+ */
+export function forecastGroups(coverage: Coverage, withLevels: boolean): ForecastGroup[] {
+  const groups = new Map<string, ForecastGroup>();
   for (const file of coverage.files) {
     if (file.product !== 'S-111') {
       continue;
     }
     const depth = file.depth ? file.depth.depth : undefined;
-    const key = `${file.layout}:${depth === undefined ? 'surface' : String(depth)}`;
-    groups.set(key, depth === undefined ? { layout: file.layout } : { layout: file.layout, depth });
+    const key = `S-111:${file.layout}:${depth === undefined ? 'surface' : String(depth)}`;
+    groups.set(key, {
+      key,
+      product: 'S-111',
+      opts: depth === undefined ? { layout: file.layout } : { layout: file.layout, depth }
+    });
   }
-  return [...groups].map(([key, opts]) => ({ key, opts }));
+  const datums = coverage.files
+    .filter((file) => file.product === 'S-104' && typeof file.verticalDatum === 'number')
+    .map((file) => file.verticalDatum as number);
+  const rank = (datum: number): number => {
+    const at = DATUM_ORDER.indexOf(datum);
+    return at === -1 ? DATUM_ORDER.length : at;
+  };
+  const datum = datums.sort((a, b) => rank(a) - rank(b))[0];
+  if (withLevels && datum !== undefined) {
+    const key = `S-104:${String(datum)}`;
+    groups.set(key, { key, product: 'S-104', opts: { verticalDatum: datum } });
+  }
+  return [...groups.values()];
 }
 
 interface Placed {
   fileName: string;
+  product: ForecastProduct;
   etag: string;
 }
 
@@ -192,6 +229,7 @@ export class TidalCurrentsFeed {
   private centre: VesselPosition | null = null;
   private placed = new Map<string, Placed>();
   private stopped = false;
+  private unsubscribe: (() => void) | null = null;
 
   constructor(private readonly options: TidalCurrentsFeedOptions) {}
 
@@ -203,7 +241,14 @@ export class TidalCurrentsFeed {
     this.handle = handle;
     this.abort?.abort();
     clearTimeout(this.timer);
+    this.unsubscribe?.();
+    this.unsubscribe = null;
     if (handle) {
+      if (handle.onChange) {
+        this.unsubscribe = handle.onChange(() => {
+          this.schedule(0);
+        });
+      }
       this.schedule(0);
     }
   }
@@ -213,6 +258,8 @@ export class TidalCurrentsFeed {
     this.handle = null;
     clearTimeout(this.timer);
     this.abort?.abort();
+    this.unsubscribe?.();
+    this.unsubscribe = null;
   }
 
   /** Waits for the round in progress; for tests. */
@@ -267,13 +314,13 @@ export class TidalCurrentsFeed {
         );
         return;
       }
-      const coverage = await handle.coverage(box, { quantity: 'current' });
+      const coverage = await handle.coverage(box);
       const next = new Map<string, Placed>();
-      for (const group of s111Groups(coverage)) {
+      for (const group of forecastGroups(coverage, handle.s104 !== undefined)) {
         if (abort.signal.aborted) {
           return;
         }
-        const placed = await this.fetchGroup(handle, box, group.key, group.opts, abort.signal);
+        const placed = await this.fetchGroup(handle, box, group, abort.signal);
         if (placed) {
           next.set(group.key, placed);
         }
@@ -282,13 +329,9 @@ export class TidalCurrentsFeed {
         return;
       }
       this.placed = next;
-      writeExchangeSet(
-        this.options.dir,
-        [...next.values()].map((p) => p.fileName),
-        box
-      );
+      writeExchangeSet(this.options.dir, [...next.values()], box);
       this.options.log.debug(
-        `Tidal currents: ${String(next.size)} S-111 file(s) around ${position.latitude.toFixed(2)},${position.longitude.toFixed(2)}`
+        `Tidal currents: ${String(next.size)} forecast file(s) around ${position.latitude.toFixed(2)},${position.longitude.toFixed(2)}`
       );
     } catch (error) {
       if (abort.signal.aborted) {
@@ -312,20 +355,24 @@ export class TidalCurrentsFeed {
   private async fetchGroup(
     handle: TidalCurrentsHandle,
     box: Bbox,
-    key: string,
-    opts: S111Options,
+    group: ForecastGroup,
     signal: AbortSignal
   ): Promise<Placed | null> {
+    const { key, product, opts } = group;
     const previous = this.placed.get(key);
-    const ask = async (res?: number): Promise<S111Result> =>
-      handle.s111(box, {
+    const ask = async (res?: number): Promise<S111Result> => {
+      const options: S111Options = {
         ...opts,
         ...(res !== undefined ? { res } : {}),
         ...(previous && fs.existsSync(path.join(this.options.dir, previous.fileName))
           ? { ifNoneMatch: previous.etag }
           : {}),
         signal
-      });
+      };
+      return product === 'S-104' && handle.s104
+        ? handle.s104(box, options)
+        : handle.s111(box, options);
+    };
     let result: S111Result;
     try {
       result = await ask();
@@ -341,13 +388,13 @@ export class TidalCurrentsFeed {
       result = await ask(res);
     }
     if (result.notModified) {
-      return { fileName: datasetName(result.fileName), etag: result.etag };
+      return { fileName: datasetName(result.fileName, product), product, etag: result.etag };
     }
     if (!SOURCE_NAME.test(result.fileName)) {
       result.destroy();
       throw new Error(`unexpected file name ${result.fileName}`);
     }
-    const name = datasetName(result.fileName);
+    const name = datasetName(result.fileName, product);
     const target = path.join(this.options.dir, name);
     const temporary = path.join(this.options.dir, `.${name}.tmp`);
     try {
@@ -357,7 +404,7 @@ export class TidalCurrentsFeed {
       fs.rmSync(temporary, { force: true });
       throw error;
     }
-    return { fileName: name, etag: result.etag };
+    return { fileName: name, product, etag: result.etag };
   }
 }
 
@@ -380,18 +427,22 @@ export function claimFolder(dir: string): boolean {
  * the feed: a file goes in before the catalog names it and leaves after it
  * stops.
  */
-export function writeExchangeSet(dir: string, files: readonly string[], box: Bbox): void {
+export function writeExchangeSet(
+  dir: string,
+  files: readonly { fileName: string; product: ForecastProduct }[],
+  box: Bbox
+): void {
   const datasets: CatalogDataset[] = files.map((file) => ({
-    file,
-    product: 'S-111',
+    file: file.fileName,
+    product: file.product,
     bounds: [box.west, box.south, box.east, box.north]
   }));
   const temporary = path.join(dir, `.${CATALOG}.tmp`);
   fs.writeFileSync(temporary, exchangeCatalog(datasets));
   fs.renameSync(temporary, path.join(dir, CATALOG));
-  const keep = new Set(files);
+  const keep = new Set(files.map((file) => file.fileName));
   for (const name of fs.readdirSync(dir)) {
-    if (S111_NAME.test(name) && !keep.has(name)) {
+    if (DATASET_NAME.test(name) && !keep.has(name)) {
       fs.rmSync(path.join(dir, name), { force: true });
     }
   }
