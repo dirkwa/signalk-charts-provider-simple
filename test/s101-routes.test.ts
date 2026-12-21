@@ -15,6 +15,7 @@ import type { Plugin } from '@signalk/server-api';
 import type { ChartsProviderS100Api, ExtendedServerAPI } from '../dist/types.js';
 import pluginFactoryDefault from '../dist/index.js';
 import { downloadManager } from '../dist/utils/download-manager.js';
+import { findS100Runtime } from '../dist/utils/s100-runtime.js';
 
 const pluginFactory = pluginFactoryDefault as unknown as (app: ExtendedServerAPI) => Plugin;
 
@@ -315,10 +316,13 @@ describe('S-101 chart routes', () => {
     const body = list.body as {
       product: string;
       catalogue: string;
+      runtime: unknown;
       cells: { name: string; files: string[] }[];
     };
     assert.strictEqual(body.product, 'S-101');
     assert.strictEqual(body.catalogue, 'catalogue');
+    assert.deepStrictEqual(body.runtime, findS100Runtime()?.runtime);
+    assert.ok(body.runtime, 'the installed library has a runtime');
     assert.deepStrictEqual(body.cells[0].files, [`cells/${CELL}.000`]);
     assert.strictEqual(
       new URL(body.cells[0].files[0], 'http://boat/signalk/v1/api/resources/charts/quebec/cells')
@@ -380,10 +384,12 @@ describe('S-101 chart routes', () => {
     const body = list.body as {
       product: string;
       catalogue: string;
+      runtime: unknown;
       datasets: { name: string; edition: number; issueDate: string; file: string }[];
     };
     assert.strictEqual(body.product, 'S-102');
     assert.strictEqual(body.catalogue, 'catalogue');
+    assert.deepStrictEqual(body.runtime, findS100Runtime()?.runtime);
     assert.deepStrictEqual(
       body.datasets.map((d) => [d.name, d.edition, d.issueDate, d.file]),
       [[SURFACE, 16, '2025-10-22', `datasets/${SURFACE}.h5`]]

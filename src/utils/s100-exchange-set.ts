@@ -9,6 +9,7 @@
  * Nothing is converted.
  */
 
+import type { S100Runtime } from './s100-runtime.js';
 import { readdirSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -65,6 +66,8 @@ export interface S101CellList {
   product: typeof S101_PRODUCT;
   /** The portrayal catalogue's URL, relative to the list's. */
   catalogue: string;
+  /** The library modules to draw with, where the installed library has them. */
+  runtime?: S100Runtime;
   cells: S101Cell[];
 }
 
@@ -102,6 +105,8 @@ export interface DatasetList {
   product: DatasetProduct;
   /** The portrayal catalogue's URL, relative to the list's. */
   catalogue: string;
+  /** The library modules to draw with, where the installed library has them. */
+  runtime?: S100Runtime;
   datasets: S100Dataset[];
 }
 
