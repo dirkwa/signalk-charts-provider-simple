@@ -95,8 +95,8 @@ see `AGENTS.md`).
   "catalogue": "catalogue",
   "runtime": {
     "api": 1,
-    "version": "1.6.0",
-    "url": "/signalk-charts-provider-simple/s100-runtime/1.6.0/"
+    "version": "<version>",
+    "url": "/signalk-charts-provider-simple/s100-runtime/<version>/"
   },
   "datasets": [
     {

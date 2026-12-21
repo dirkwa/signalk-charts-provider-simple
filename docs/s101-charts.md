@@ -63,8 +63,8 @@ scale of the cells. It is not offered to other plugins as tiles
   "catalogue": "catalogue",
   "runtime": {
     "api": 1,
-    "version": "1.6.0",
-    "url": "/signalk-charts-provider-simple/s100-runtime/1.6.0/"
+    "version": "<version>",
+    "url": "/signalk-charts-provider-simple/s100-runtime/<version>/"
   },
   "cells": [
     {
@@ -120,9 +120,12 @@ release this plugin packs the catalogues with, built for a browser: `url`
 holds its `runtime.json` and one ES module per library module
 (`<module>.js`, as the library's README describes), `version` is the
 release and `api` its major version, which a plotter checks before loading
-it. A plotter that draws with it draws with the same release that packed
-the catalogue, and an update of this plugin brings it a new one without an
-update of the plotter.
+it. A plotter that draws with it draws with the release that packs the
+catalogue (after an update of this plugin, once the catalogue is packed
+again; see below), and an update of this plugin brings it a new one without
+an update of the plotter. A list names no `runtime` when the installed
+library has none (a release before 1.6.0): a plotter must handle its
+absence, for example by asking for a newer plugin.
 
 `url` is a path on the server, the same for every chart, under the
 plugin's web app path, so every user who may read the server loads it and
