@@ -255,6 +255,49 @@ describe('tidal currents feed', () => {
     assert.strictEqual(levels.length, 2);
   });
 
+  it('runs one round after change events that come during a download', async () => {
+    const base = fakeHandle([{ layout: 'grid' }]);
+    let release: (() => void) | undefined;
+    let changed: (() => void) | undefined;
+    const handle = {
+      ...base.handle,
+      s111: async (box: Bbox, opts: Record<string, unknown> = {}) => {
+        const result = await base.handle.s111(box, opts);
+        if (result.notModified || base.calls.length > 1) {
+          return result;
+        }
+        return {
+          ...result,
+          pipeTo: async (w: NodeJS.WritableStream) => {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            await result.pipeTo(w);
+          }
+        };
+      },
+      onChange: (listener: () => void) => {
+        changed = listener;
+        return () => undefined;
+      }
+    } as unknown as TidalCurrentsHandle;
+    const feed = feedAt(NOUMEA);
+    feed.connect(handle);
+    await sleep(20);
+    assert.ok(release && changed);
+    changed();
+    await sleep(10);
+    changed();
+    await sleep(10);
+    release();
+    await sleep(20);
+    await feed.settled();
+    await sleep(20);
+    await feed.settled();
+    assert.strictEqual(base.calls.length, 2);
+    assert.ok(fs.existsSync(path.join(dir, '111TCSK_tidal-currents_grid_surface_merged_abc.h5')));
+  });
+
   it('writes nothing into a folder it did not make', async () => {
     fs.mkdirSync(dir);
     fs.writeFileSync(path.join(dir, 'mine.txt'), 'x');

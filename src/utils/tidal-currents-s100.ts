@@ -228,6 +228,7 @@ export class TidalCurrentsFeed {
   private abort: AbortController | null = null;
   private running: Promise<void> | null = null;
   private retryMs: number | undefined;
+  private waiting = false;
   private centre: VesselPosition | null = null;
   private placed = new Map<string, Placed>();
   private stopped = false;
@@ -279,8 +280,14 @@ export class TidalCurrentsFeed {
   private schedule(ms: number): void {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
+      // A timer that fires while another waits for the running round would start a second round beside it.
+      if (this.waiting) {
+        return;
+      }
+      this.waiting = true;
       void (async () => {
         await this.running;
+        this.waiting = false;
         if (this.stopped || !this.handle) {
           return;
         }
