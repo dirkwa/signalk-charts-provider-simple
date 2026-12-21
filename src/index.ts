@@ -51,6 +51,14 @@ import {
 } from './utils/catalog-manager.js';
 import { cleanCatalogTitle } from './utils/catalog-title.js';
 import { capabilitiesUrlFor } from './utils/time-dimension.js';
+import {
+  DEFAULT_RADIUS_NM,
+  TIDAL_CURRENTS_FOLDER,
+  TIDAL_CURRENTS_PROPERTY,
+  TidalCurrentsFeed,
+  isTidalCurrentsHandle,
+  removeFeedFolder
+} from './utils/tidal-currents-s100.js';
 import { readVesselPosition } from './utils/vessel-position.js';
 import { accessRouter } from './utils/route-access.js';
 import { progressWithoutLogs, withoutLog } from './utils/conversion-progress.js';
@@ -556,6 +564,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   };
   let pluginDataDir = '';
   let multihelm: MultihelmLink | null = null;
+  let tidalCurrents: TidalCurrentsFeed | null = null;
+  let unsubscribeTidalCurrents: (() => void) | null = null;
   let masterCharts: MasterCharts | null = null;
   let unsubscribeEncForMultihelm: (() => void) | null = null;
   let onlineTileStore: OnlineTileStore | null = null;
@@ -729,6 +739,26 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             'On a metered, offline or captive internet connection the download waits.',
           default: false
         },
+        _tidalCurrentsHeader: {
+          type: 'null',
+          title: 'Current forecasts'
+        },
+        tidalCurrents: {
+          type: 'boolean',
+          title: 'Current and water level forecasts around the vessel (S-111, S-104)',
+          description:
+            'While the signalk-tidal-currents plugin runs, keep its current and water level forecasts for the area around the vessel ' +
+            `in the chart folder "${TIDAL_CURRENTS_FOLDER}", served as S-100 charts. ` +
+            'Files that did not change are not made again. Without that plugin this setting does nothing.',
+          default: true
+        },
+        tidalCurrentsRadiusNm: {
+          type: 'integer',
+          title: 'Area around the vessel for these forecasts (nm)',
+          minimum: 10,
+          maximum: 300,
+          default: DEFAULT_RADIUS_NM
+        },
         _wfsHeader: {
           type: 'null',
           title: 'Local WFS proxy'
@@ -795,6 +825,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       stopCatalogWatch?.();
       stopCatalogWatch = null;
       stopMultihelm();
+      stopTidalCurrents();
       internet?.stop();
       internet = null;
       resetAreaRequests();
@@ -1464,6 +1495,13 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }
     if (props.multihelmFromMaster !== false) {
       startMasterCharts();
+    }
+    stopTidalCurrents();
+    const tidalCurrentsDir = path.join(chartPath, TIDAL_CURRENTS_FOLDER);
+    if (props.tidalCurrents !== false) {
+      startTidalCurrents(tidalCurrentsDir);
+    } else {
+      removeFeedFolder(tidalCurrentsDir);
     }
 
     announcedSets = exchangeSetStates();
@@ -6970,6 +7008,37 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     unsubscribeEncForMultihelm = onEncStoreChange(() => {
       link.changed();
     });
+  };
+
+  const startTidalCurrents = (dir: string): void => {
+    if (typeof (app as Partial<ExtendedServerAPI>).onPropertyValues !== 'function') {
+      return;
+    }
+    const feed = new TidalCurrentsFeed({
+      dir,
+      radiusNm: props.tidalCurrentsRadiusNm ?? DEFAULT_RADIUS_NM,
+      position: () => readVesselPosition(app.getSelfPath('navigation.position')),
+      log: {
+        debug: (msg) => {
+          app.debug(msg);
+        },
+        error: (msg) => {
+          app.error(msg);
+        }
+      }
+    });
+    tidalCurrents = feed;
+    unsubscribeTidalCurrents = app.onPropertyValues(TIDAL_CURRENTS_PROPERTY, (values) => {
+      const value = values.at(-1)?.value;
+      feed.connect(isTidalCurrentsHandle(value) ? value : null);
+    });
+  };
+
+  const stopTidalCurrents = (): void => {
+    unsubscribeTidalCurrents?.();
+    unsubscribeTidalCurrents = null;
+    tidalCurrents?.stop();
+    tidalCurrents = null;
   };
 
   const startMasterCharts = (): void => {

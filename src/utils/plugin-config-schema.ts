@@ -35,7 +35,9 @@ export const PluginConfigSchema = Type.Object({
   wfsCacheMaxAgeDays: Type.Optional(Type.Integer({ minimum: 1 })),
   wfsCacheLimitMB: Type.Optional(Type.Integer({ minimum: 0 })),
   multihelmLocalCopy: Type.Optional(Type.Boolean()),
-  multihelmFromMaster: Type.Optional(Type.Boolean())
+  multihelmFromMaster: Type.Optional(Type.Boolean()),
+  tidalCurrents: Type.Optional(Type.Boolean()),
+  tidalCurrentsRadiusNm: Type.Optional(Type.Integer({ minimum: 10, maximum: 300 }))
 });
 
 export type CpuBudgetPreset = Static<typeof CpuBudgetPresetSchema>;

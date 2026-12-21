@@ -71,9 +71,12 @@ export interface SurfaceEntry {
 
 const decimal = (value: number): string => `<gco:Decimal>${String(value)}</gco:Decimal>`;
 
-interface CatalogDataset {
+/** One dataset of an exchange set catalog. */
+export interface CatalogDataset {
   file: string;
-  product: ExchangeProduct;
+  /** The S-100 product, as `S-1xx`. */
+  product: string;
+  /** West, south, east, north in degrees. */
   bounds: [number, number, number, number];
   built?: string;
   cell?: ExchangeCell;
@@ -134,13 +137,17 @@ ${issueDate ? `      <S100XC:issueDate>${issueDate}</S100XC:issueDate>\n` : ''}$
 }
 
 export function surfaceCatalog(entries: readonly SurfaceEntry[]): string {
-  const datasets = entries
-    .flatMap(datasetsOf)
+  return exchangeCatalog(entries.flatMap(datasetsOf));
+}
+
+/** An exchange set's CATALOG.XML listing `datasets`, none of them for navigation. */
+export function exchangeCatalog(datasets: readonly CatalogDataset[]): string {
+  const listed = [...datasets]
     .sort((a, b) => a.product.localeCompare(b.product) || a.file.localeCompare(b.file))
     .map(datasetXml);
   return `<?xml version="1.0" encoding="UTF-8"?>
 <S100XC:S100_ExchangeCatalogue xmlns:S100XC="http://www.iho.int/s100/xc/5.2" xmlns:gco="http://standards.iso.org/iso/19115/-3/gco/1.0" xmlns:gex="http://standards.iso.org/iso/19115/-3/gex/1.0">
-${datasets.join('\n')}
+${listed.join('\n')}
 </S100XC:S100_ExchangeCatalogue>
 `;
 }
