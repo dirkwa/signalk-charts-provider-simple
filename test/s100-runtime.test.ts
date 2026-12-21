@@ -1,8 +1,3 @@
-/**
- * The S-100 browser runtime: found in the installed library and served,
- * file by file, under its version's path.
- */
-
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert';
 import fs from 'node:fs';
@@ -20,6 +15,7 @@ import {
 } from '../dist/utils/s100-runtime.js';
 
 describe('S-100 runtime', () => {
+  let parent: string;
   let dir: string;
   let installed: InstalledRuntime;
   let server: Server;
@@ -27,14 +23,16 @@ describe('S-100 runtime', () => {
   let serving = true;
 
   before(async () => {
-    dir = fs.mkdtempSync(path.join(os.tmpdir(), 's100-runtime-'));
+    parent = fs.mkdtempSync(path.join(os.tmpdir(), 's100-runtime-'));
+    dir = path.join(parent, 'runtime');
+    fs.mkdirSync(dir);
     fs.writeFileSync(
       path.join(dir, 'runtime.json'),
       JSON.stringify({ api: 1, version: '1.6.0', modules: ['render'], luaWasm: 'glue.wasm' })
     );
     fs.writeFileSync(path.join(dir, 'render.js'), 'export const x = 1;\n');
     fs.writeFileSync(path.join(dir, 'glue.wasm'), new Uint8Array([0, 97, 115, 109]));
-    fs.writeFileSync(path.join(os.tmpdir(), 'outside.js'), 'secret');
+    fs.writeFileSync(path.join(parent, 'outside.js'), 'secret');
     const found = findS100Runtime(() => path.join(dir, 'runtime.json'));
     assert.ok(found);
     installed = found;
@@ -52,7 +50,7 @@ describe('S-100 runtime', () => {
 
   after(() => {
     server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(parent, { recursive: true, force: true });
   });
 
   it('names the runtime by the library version, under a path of its own', () => {
@@ -62,6 +60,15 @@ describe('S-100 runtime', () => {
       url: '/signalk-charts-provider-simple/s100-runtime/1.6.0/'
     });
     assert.strictEqual(installed.dir, dir);
+  });
+
+  it('finds none where the manifest cannot be read', () => {
+    const broken = path.join(parent, 'broken.json');
+    fs.writeFileSync(broken, '{ not json');
+    assert.strictEqual(
+      findS100Runtime(() => broken),
+      null
+    );
   });
 
   it('finds none in a library release without one', () => {
@@ -84,7 +91,13 @@ describe('S-100 runtime', () => {
   });
 
   it('leaves other versions, missing files and paths out of the folder to the next handler', async () => {
-    for (const p of ['1.5.0/render.js', '1.6.0/missing.js', '1.6.0/..%2F..%2Foutside.js']) {
+    for (const p of [
+      '1.5.0/render.js',
+      '1.6.0/',
+      '1.6.0/missing.js',
+      '1.6.0/..%2Foutside.js',
+      '1.6.0/..%2F..%2Foutside.js'
+    ]) {
       const res = await fetch(`${base}${S100_RUNTIME_PATH}/${p}`);
       assert.strictEqual(res.status, 404, p);
       assert.strictEqual(await res.text(), 'fell through', p);

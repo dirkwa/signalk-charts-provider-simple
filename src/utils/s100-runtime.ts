@@ -50,7 +50,12 @@ export const findS100Runtime = (
   } catch {
     return null;
   }
-  const manifest: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+  let manifest: unknown;
+  try {
+    manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    return null;
+  }
   if (!isManifest(manifest)) {
     return null;
   }
@@ -86,6 +91,10 @@ export const s100RuntimeHandler =
       return;
     }
     const file = req.path.slice(prefix.length);
+    if (!file) {
+      next();
+      return;
+    }
     // sendFile's root refuses a path that leaves it, and dotfiles.
     res.sendFile(file, { root: installed.dir, headers: { 'Cache-Control': IMMUTABLE } }, (err) => {
       if (!err) {
