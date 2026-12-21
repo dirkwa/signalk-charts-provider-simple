@@ -583,4 +583,16 @@ describe('S-101 chart routes', () => {
       );
     }
   });
+
+  it('tells peer plugins when stopping drops the charts', () => {
+    const offer = offered.get('chartsProviderS100') as ChartsProviderS100Api;
+    let changes = 0;
+    const unsubscribe = offer.onChange(() => {
+      changes++;
+    });
+    plugin.stop?.();
+    unsubscribe();
+    assert.ok(changes > 0);
+    assert.deepStrictEqual(offer.charts(), []);
+  });
 });

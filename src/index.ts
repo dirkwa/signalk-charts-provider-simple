@@ -856,6 +856,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // config save, which would otherwise leak the whole map each time.
       closeProviderHandles(Object.values(chartProviders));
       chartProviders = {};
+      s100Changes.notify();
       areaDownloader?.cancelAll();
       areaDownloader = null;
       stopLandIndex();
@@ -1843,6 +1844,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         return false;
       }
       chartProviders = {};
+      s100Changes.notify();
       app.setPluginError(`Error loading chart providers`);
       return false;
     }
