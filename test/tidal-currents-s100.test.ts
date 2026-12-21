@@ -146,6 +146,50 @@ describe('tidal currents feed', () => {
     assert.strictEqual(fs.statSync(file).mtimeMs, before);
   });
 
+  it('leaves the catalog alone when no file changed', async () => {
+    const { handle } = fakeHandle([{ layout: 'grid' }]);
+    const feed = await started(feedAt(NOUMEA), handle);
+    const catalog = path.join(dir, 'CATALOG.XML');
+    const before = fs.statSync(catalog).mtimeMs;
+    await sleep(20);
+    await feed.runOnce();
+    assert.strictEqual(fs.statSync(catalog).mtimeMs, before);
+  });
+
+  it('removes partial downloads a stop left behind', async () => {
+    const { handle } = fakeHandle([{ layout: 'grid' }]);
+    const feed = await started(feedAt(NOUMEA), handle);
+    const partial = path.join(dir, '.111TCSK_tidal-currents_grid_old_merged_abc.h5.tmp');
+    fs.writeFileSync(partial, 'x');
+    await feed.runOnce();
+    assert.ok(!fs.existsSync(partial));
+    assert.ok(fs.existsSync(path.join(dir, OWNER_MARKER)));
+  });
+
+  it('asks again after the delay a 503 names', async () => {
+    let busy = true;
+    const { handle, calls } = fakeHandle([{ layout: 'grid' }], () => {
+      if (busy) {
+        busy = false;
+        throw new ApiError(503, { retryAfterSec: 0.05 });
+      }
+    });
+    const feed = new TidalCurrentsFeed({
+      dir,
+      radiusNm: 60,
+      position: () => NOUMEA,
+      log,
+      roundMs: 60_000
+    });
+    feeds.push(feed);
+    await started(feed, handle);
+    assert.strictEqual(calls.length, 1);
+    await sleep(150);
+    await feed.settled();
+    assert.strictEqual(calls.length, 2);
+    assert.ok(fs.existsSync(path.join(dir, '111TCSK_tidal-currents_grid_surface_merged_abc.h5')));
+  });
+
   it('asks again with the checked stride of a 413', async () => {
     const { handle, calls } = fakeHandle([{ layout: 'grid' }], (call) => {
       if (call.opts.res === undefined) {

@@ -34,6 +34,7 @@ const CATALOG = 'CATALOG.XML';
 export type ForecastProduct = 'S-111' | 'S-104';
 /** S-1xx datasets are named 1xx, a four-character producer code, then free text. */
 const DATASET_NAME = /^1(?:11|04)[A-Z0-9]{4}[A-Z0-9_-]*\.h5$/i;
+const PARTIAL_NAME = /^\.(.+)\.tmp$/;
 const PRODUCER = 'TCSK';
 const SOURCE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.h5$/;
 /** Chart datums first: a level above MSL drawn over a chart on LAT shows water that is not there. */
@@ -226,6 +227,7 @@ export class TidalCurrentsFeed {
   private timer: NodeJS.Timeout | undefined;
   private abort: AbortController | null = null;
   private running: Promise<void> | null = null;
+  private retryMs: number | undefined;
   private centre: VesselPosition | null = null;
   private placed = new Map<string, Placed>();
   private stopped = false;
@@ -285,7 +287,9 @@ export class TidalCurrentsFeed {
         this.running = this.round();
         await this.running;
         if (!this.stopped && this.handle) {
-          this.schedule(this.options.roundMs ?? ROUND_MS);
+          const delay = this.retryMs ?? this.options.roundMs ?? ROUND_MS;
+          this.retryMs = undefined;
+          this.schedule(delay);
         }
       })();
     }, ms);
@@ -316,20 +320,22 @@ export class TidalCurrentsFeed {
       }
       const coverage = await handle.coverage(box);
       const next = new Map<string, Placed>();
+      let filesWritten = false;
       for (const group of forecastGroups(coverage, handle.s104 !== undefined)) {
         if (abort.signal.aborted) {
           return;
         }
-        const placed = await this.fetchGroup(handle, box, group, abort.signal);
-        if (placed) {
-          next.set(group.key, placed);
+        const fetched = await this.fetchGroup(handle, box, group, abort.signal);
+        if (fetched) {
+          next.set(group.key, fetched.placed);
+          filesWritten ||= fetched.written;
         }
       }
       if (abort.signal.aborted) {
         return;
       }
       this.placed = next;
-      writeExchangeSet(this.options.dir, [...next.values()], box);
+      writeExchangeSet(this.options.dir, [...next.values()], box, filesWritten);
       this.options.log.debug(
         `Tidal currents: ${String(next.size)} forecast file(s) around ${position.latitude.toFixed(2)},${position.longitude.toFixed(2)}`
       );
@@ -340,7 +346,7 @@ export class TidalCurrentsFeed {
       const { status, body } = errorStatus(error);
       const retry = body?.retryAfterSec;
       if (status === 503 && typeof retry === 'number' && retry > 0) {
-        this.schedule(retry * 1000);
+        this.retryMs = retry * 1000;
       }
       this.options.log.debug(
         `Tidal currents: no forecast this round${status !== undefined ? ` (${String(status)})` : ''}: ${error instanceof Error ? error.message : String(error)}`
@@ -357,7 +363,7 @@ export class TidalCurrentsFeed {
     box: Bbox,
     group: ForecastGroup,
     signal: AbortSignal
-  ): Promise<Placed | null> {
+  ): Promise<{ placed: Placed; written: boolean } | null> {
     const { key, product, opts } = group;
     const previous = this.placed.get(key);
     const ask = async (res?: number): Promise<S111Result> => {
@@ -388,7 +394,10 @@ export class TidalCurrentsFeed {
       result = await ask(res);
     }
     if (result.notModified) {
-      return { fileName: datasetName(result.fileName, product), product, etag: result.etag };
+      return {
+        placed: { fileName: datasetName(result.fileName, product), product, etag: result.etag },
+        written: false
+      };
     }
     if (!SOURCE_NAME.test(result.fileName)) {
       result.destroy();
@@ -404,7 +413,7 @@ export class TidalCurrentsFeed {
       fs.rmSync(temporary, { force: true });
       throw error;
     }
-    return { fileName: name, product, etag: result.etag };
+    return { placed: { fileName: name, product, etag: result.etag }, written: true };
   }
 }
 
@@ -424,25 +433,33 @@ export function claimFolder(dir: string): boolean {
 
 /**
  * Lists `files` in the folder's catalog, then removes every other dataset of
- * the feed: a file goes in before the catalog names it and leaves after it
- * stops.
+ * the feed and partial downloads left by a stop: a file goes in before the
+ * catalog names it and leaves after it stops. The catalog is rewritten only
+ * when it or a file changed, since its rewrite makes the loader read every
+ * chart again.
  */
 export function writeExchangeSet(
   dir: string,
   files: readonly { fileName: string; product: ForecastProduct }[],
-  box: Bbox
+  box: Bbox,
+  filesWritten = true
 ): void {
   const datasets: CatalogDataset[] = files.map((file) => ({
     file: file.fileName,
     product: file.product,
     bounds: [box.west, box.south, box.east, box.north]
   }));
-  const temporary = path.join(dir, `.${CATALOG}.tmp`);
-  fs.writeFileSync(temporary, exchangeCatalog(datasets));
-  fs.renameSync(temporary, path.join(dir, CATALOG));
+  const catalog = exchangeCatalog(datasets);
+  const target = path.join(dir, CATALOG);
+  if (filesWritten || !fs.existsSync(target) || fs.readFileSync(target, 'utf8') !== catalog) {
+    const temporary = path.join(dir, `.${CATALOG}.tmp`);
+    fs.writeFileSync(temporary, catalog);
+    fs.renameSync(temporary, target);
+  }
   const keep = new Set(files.map((file) => file.fileName));
   for (const name of fs.readdirSync(dir)) {
-    if (DATASET_NAME.test(name) && !keep.has(name)) {
+    const partial = PARTIAL_NAME.exec(name);
+    if (partial ? DATASET_NAME.test(partial[1]) : DATASET_NAME.test(name) && !keep.has(name)) {
       fs.rmSync(path.join(dir, name), { force: true });
     }
   }
