@@ -11,6 +11,12 @@ import { S101_PRODUCT } from './utils/s100-exchange-set.js';
 import { watchExchangeCatalogs } from './utils/catalog-watch.js';
 import { fileURLToPath } from 'node:url';
 import { S100Catalogue, type CatalogueProduct } from './utils/s100-catalogue.js';
+import {
+  findS100Runtime,
+  S100_RUNTIME_PATH,
+  s100RuntimeHandler,
+  type S100Runtime
+} from './utils/s100-runtime.js';
 import type {
   S101CellList,
   S101ExchangeSet,
@@ -358,6 +364,10 @@ for (const event of ['job-completed', 'job-failed', 'job-cancelled'] as const) {
 }
 
 const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
+  // The library modules S-100 charts are drawn with, served beside the
+  // catalogues they packed, so a plotter draws with the same release.
+  const s100Runtime = findS100Runtime() ?? undefined;
+  let s100RuntimeMounted = false;
   let chartProviders: Record<string, ChartProvider> = {};
   let refreshesStarted = 0;
   let refreshInstalled = 0;
@@ -811,6 +821,13 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // Signal K does not await start(); run async init in a self-contained
       // promise that handles its own errors so a setPluginError surfaces
       // anything we couldn't recover from.
+      if (s100Runtime && app.use && !s100RuntimeMounted) {
+        s100RuntimeMounted = true;
+        app.use(
+          S100_RUNTIME_PATH,
+          s100RuntimeHandler(s100Runtime, () => !stopped)
+        );
+      }
       doStartup(config).catch((err: unknown) => {
         const msg = err instanceof Error ? err.message : String(err);
         app.setPluginError(`Startup failed: ${msg}`);
@@ -968,7 +985,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           ? chartProviders[identifier]._s101
           : undefined;
         if (set) {
-          res.json(s101CellList(set));
+          res.json(s101CellList(set, s100Runtime?.runtime));
         } else {
           res.status(404).send('Not found');
         }
@@ -1059,7 +1076,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           ? chartProviders[identifier]._datasets
           : undefined;
         if (set) {
-          res.json(datasetList(set));
+          res.json(datasetList(set, s100Runtime?.runtime));
         } else {
           res.status(404).send('Not found');
         }
@@ -7291,9 +7308,10 @@ const servedOnV1 = hasTiles;
  * An S-101 chart's cell list. Each file's URL is relative to the list's, so
  * it also leads to the file through a proxy, such as Multihelm's to a master.
  */
-const s101CellList = (set: S101ExchangeSet): S101CellList => ({
+const s101CellList = (set: S101ExchangeSet, runtime: S100Runtime | undefined): S101CellList => ({
   product: S101_PRODUCT,
   catalogue: 'catalogue',
+  ...(runtime ? { runtime } : {}),
   cells: set.cells.map((cell) => ({
     ...cell,
     bounds: [...cell.bounds],
@@ -7306,9 +7324,10 @@ const catalogueProduct = (provider: ChartProvider): CatalogueProduct | undefined
   provider._s101 ? S101_PRODUCT : provider._datasets?.product;
 
 /** A dataset product's list, each file's URL relative to the list's. */
-const datasetList = (set: DatasetExchangeSet): DatasetList => ({
+const datasetList = (set: DatasetExchangeSet, runtime: S100Runtime | undefined): DatasetList => ({
   product: set.product,
   catalogue: 'catalogue',
+  ...(runtime ? { runtime } : {}),
   datasets: set.datasets.map((dataset) => ({
     ...dataset,
     bounds: [...dataset.bounds],

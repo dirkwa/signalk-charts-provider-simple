@@ -1,5 +1,5 @@
 import type { ServerAPI } from '@signalk/server-api';
-import type { IRouter, Request, Response } from 'express';
+import type { IRouter, Request, RequestHandler, Response } from 'express';
 import type { MBTilesReader } from './utils/mbtiles-reader.js';
 import type { PMTilesReader } from './utils/pmtiles-reader.js';
 import type { Bbox, MergedCatalog } from './catalog/merged-catalog-schema.js';
@@ -42,6 +42,8 @@ export interface ExtendedServerAPI extends ServerAPI {
   config: ServerConfig;
   /** Every installed plugin and whether it is enabled; missing on old servers. */
   getPluginsList?: () => Promise<PluginListEntry[]>;
+  /** The server's Express app, for routes outside the plugin's own paths. */
+  use?: (path: string, handler: RequestHandler) => void;
 }
 
 // ---- Chart Provider (the core data structure) ----

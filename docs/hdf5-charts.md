@@ -93,6 +93,11 @@ see `AGENTS.md`).
 {
   "product": "S-102",
   "catalogue": "catalogue",
+  "runtime": {
+    "api": 1,
+    "version": "<version>",
+    "url": "/signalk-charts-provider-simple/s100-runtime/<version>/"
+  },
   "datasets": [
     {
       "name": "102CA0064682N07116W",
@@ -126,3 +131,5 @@ It is downloaded from OpenS100 (S-122 Edition 2.0 from the IHO's S-122
 repository, as OpenS100 has only Edition 1.0) once the server has a chart of the product
 (a few files each), kept in the data dir (`s102-catalogue/`, `s104-catalogue/`,
 `s111-catalogue/`, `s122-catalogue/`), and answers 503 with `Retry-After` until it is there.
+`runtime` is the library to draw with, as for S-101 charts
+([the runtime](s101-charts.md#the-runtime)).
