@@ -10,7 +10,14 @@ import type { ChartMask, CustomOnlineChart } from './utils/online-charts.js';
 import type { PluginListEntry } from './utils/internet-state.js';
 import type { ConversionBackend } from './utils/conversion-backend.js';
 import type { EncAreaCell } from './utils/enc-area.js';
-import type { DatasetExchangeSet, S101ExchangeSet } from './utils/s100-exchange-set.js';
+import type {
+  DatasetExchangeSet,
+  DatasetProduct,
+  S100Dataset,
+  S101Cell,
+  S101ExchangeSet,
+  S101_PRODUCT
+} from './utils/s100-exchange-set.js';
 import type { EncAreaRequestResult } from './utils/enc-area-request.js';
 import type { EncCollection, EncCollectionSummary } from './utils/enc-store.js';
 
@@ -604,6 +611,43 @@ export interface ChartTilesChart {
    * Charts Provider 2.27 and later, for MBTiles and PMTiles charts.
    */
   revision?: string;
+}
+
+/**
+ * The `chartsProviderS100` PropertyValue: the S-100 charts served here with
+ * the paths of their files, for peer plugins in the same server that read
+ * the data itself (depths, hazards, protected areas) rather than draw it.
+ * Offered once per server process; `charts` lists what is served at the time
+ * of the call, nothing while the plugin is stopped. See `docs/s100.md`.
+ */
+export interface ChartsProviderS100Api {
+  apiVersion: number;
+  charts(): S100ChartInfo[];
+  /**
+   * Called with a chart's id when a chart was added, changed or removed
+   * (any chart: an id `charts()` does not list may be another kind), and
+   * with none when the charts were read again; read `charts()` then.
+   * Stays subscribed across restarts of this plugin. Returns the unsubscribe.
+   */
+  onChange(listener: (chartId?: string) => void): () => void;
+}
+
+/** One S-100 chart: an exchange set's S-101 cells, or its datasets of one product. */
+export interface S100ChartInfo {
+  /** The chart resource's id. */
+  id: string;
+  name: string;
+  product: typeof S101_PRODUCT | DatasetProduct;
+  /** The exchange set's folder on this server. */
+  root: string;
+  /** West, south, east, north. */
+  bounds?: number[];
+  /** S-101: each cell, `paths` its base cell and updates in order, absolute. */
+  cells?: (S101Cell & { paths: string[] })[];
+  /** Other products: each dataset, `path` its file, absolute. */
+  datasets?: (S100Dataset & { path: string })[];
+  /** S-104, S-111: every instant the files hold, oldest first. */
+  instants?: string[];
 }
 
 export interface ChartsProviderEncGlobal {

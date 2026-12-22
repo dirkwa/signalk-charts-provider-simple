@@ -295,6 +295,7 @@ import {
   wfsOffer,
   type WfsProxyRunning
 } from './utils/wfs-proxy-service.js';
+import { S100ChangeHub, S100_PROPERTY, s100ChartsOf } from './utils/s100-offer.js';
 import { registerWfsRoutes } from './utils/wfs-routes.js';
 import { WfsSourceList } from './utils/wfs-sources.js';
 import type {
@@ -369,6 +370,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   let stopped = false;
   // The PropertyValues offered to peer plugins, each once per server process (see doStartup).
   const offered = new Set<string>();
+  const s100Changes = new S100ChangeHub();
   const resolveOnlineChart: OnlineChartResolver = (catalogId) => getOnlineCatalogChart(catalogId);
   // catalogId → chart-folder paths of its .onlinechart.json files, for the
   // Chart Catalog's "Added" state. The catalog tab polls often, so this is
@@ -854,6 +856,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // config save, which would otherwise leak the whole map each time.
       closeProviderHandles(Object.values(chartProviders));
       chartProviders = {};
+      s100Changes.notify();
       areaDownloader?.cancelAll();
       areaDownloader = null;
       stopLandIndex();
@@ -1574,6 +1577,11 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       'the local WFS proxy',
       wfsOffer(() => wfsProxy)
     );
+    offerOnce(
+      S100_PROPERTY,
+      'the S-100 charts',
+      s100ChartsOf(() => chartProviders, s100Changes)
+    );
 
     if (props.wfsProxy !== false) {
       void startLocalWfsProxy(started);
@@ -1826,6 +1834,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       closeProviderHandles(Object.values(previous));
       syncOnlineTime();
       syncCatalogues();
+      s100Changes.notify();
 
       pruneStaleInstalls(Object.keys(charts), chartPath);
       return true;
@@ -1835,6 +1844,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         return false;
       }
       chartProviders = {};
+      s100Changes.notify();
       app.setPluginError(`Error loading chart providers`);
       return false;
     }
@@ -7114,6 +7124,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       closeProviderHandles(Object.values(previous));
       syncOnlineTime();
       syncCatalogues();
+      s100Changes.notify();
       pruneStaleInstalls(Object.keys(charts), chartPath);
 
       app.debug(`Chart providers refreshed: ${Object.keys(chartProviders).length} enabled charts`);
@@ -7245,6 +7256,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         SKVersion.v2
       );
       recordAnnounced(chartId);
+      s100Changes.notify(chartId);
       app.debug(`Delta emitted for chart: ${chartId}, value: ${chartValue ? 'data' : 'null'}`);
     } catch (error) {
       app.error(

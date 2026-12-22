@@ -85,6 +85,29 @@ so they lead to the files through a proxy too, such as Multihelm's to the
 boat's master server. Only the files the list names are served. Fields are added to this
 answer, never renamed or removed.
 
+## For other plugins
+
+A plugin in the same server that reads the data itself rather than draws it
+(an under-keel check reading depths and hazards, say) finds every S-100
+chart served here, S-101 and the dataset products alike, through the
+PropertyValue `chartsProviderS100` (`ChartsProviderS100Api` in
+[`src/types.ts`](../src/types.ts)), offered once per server process:
+
+- `charts()` lists the S-100 charts served at the time of the call: each
+  with its `id`, `product`, the set's folder `root`, and its cells (S-101,
+  with `paths`: the base cell, then its updates, as absolute paths) or
+  datasets (with `path`), with the same fields as the cell and dataset
+  lists. Nothing while the plugin is stopped.
+- `onChange(listener)` calls the listener with a chart's id when a chart
+  was added, changed or removed, and with none when the charts were read
+  again; it stays subscribed across restarts of this plugin. An id
+  `charts()` does not list may belong to another kind of chart.
+
+Files are read in place and never written. A file may be replaced while a
+plugin reads it, as forecast sets are: read it again after a change.
+`apiVersion` changes only with a change readers must know about; fields are
+added, never renamed or removed.
+
 ## The portrayal catalogue
 
 `catalogue` is the URL, relative to the list's, of the S-101 portrayal

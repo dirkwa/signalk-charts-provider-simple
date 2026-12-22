@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 
 import type { Plugin } from '@signalk/server-api';
-import type { ExtendedServerAPI } from '../dist/types.js';
+import type { ChartsProviderS100Api, ExtendedServerAPI } from '../dist/types.js';
 import pluginFactoryDefault from '../dist/index.js';
 import { downloadManager } from '../dist/utils/download-manager.js';
 
@@ -143,6 +143,7 @@ describe('S-101 chart routes', () => {
     mockImplementation: (fn: (input: Parameters<typeof fetch>[0]) => Promise<Response>) => void;
   };
   let publishInternetState: (state: string) => void = () => {};
+  const offered = new Map<string, unknown>();
 
   before(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 's101-routes-'));
@@ -205,7 +206,10 @@ describe('S-101 chart routes', () => {
         },
         unsubscribe: () => {}
       },
-      getSelfPath: () => undefined
+      getSelfPath: () => undefined,
+      emitPropertyValue: (name: string, value: unknown) => {
+        offered.set(name, value);
+      }
     } as unknown as ExtendedServerAPI;
     plugin = pluginFactory(app);
     const handlers = new Map<string, RouteHandler>();
@@ -274,6 +278,34 @@ describe('S-101 chart routes', () => {
       identifier: 'quebec'
     });
     assert.strictEqual(one.status, 404);
+  });
+
+  it('offers the S-100 charts with their files to peer plugins', () => {
+    const offer = offered.get('chartsProviderS100') as ChartsProviderS100Api | undefined;
+    assert.strictEqual(offer?.apiVersion, 1);
+    const charts = offer.charts().filter((c) => c.id.startsWith('quebec'));
+    const s101 = charts.find((c) => c.id === 'quebec');
+    assert.strictEqual(s101?.product, 'S-101');
+    assert.strictEqual(fs.realpathSync(s101.root), fs.realpathSync(path.dirname(setRoot)));
+    const cell = s101.cells?.find((c) => c.name === CELL);
+    assert.deepStrictEqual(cell?.files, [`${CELL}.000`]);
+    assert.deepStrictEqual(
+      cell.paths.map((p) => fs.realpathSync(p)),
+      [fs.realpathSync(path.join(setRoot, 'S-101', 'DATASET_FILES', `${CELL}.000`))]
+    );
+    const s102 = charts.find((c) => c.id === 'quebec-s102');
+    assert.strictEqual(s102?.product, 'S-102');
+    assert.deepStrictEqual(
+      s102.datasets?.map((d) => [d.name, fs.realpathSync(d.path)]),
+      [
+        [
+          SURFACE,
+          fs.realpathSync(
+            path.join(setRoot, 'S-102', 'DATASET_FILES', SURFACE, '16', `${SURFACE}.h5`)
+          )
+        ]
+      ]
+    );
   });
 
   it('lists the cells with the URLs of their files', async () => {
@@ -550,5 +582,17 @@ describe('S-101 chart routes', () => {
         chartPath
       );
     }
+  });
+
+  it('tells peer plugins when stopping drops the charts', () => {
+    const offer = offered.get('chartsProviderS100') as ChartsProviderS100Api;
+    let changes = 0;
+    const unsubscribe = offer.onChange(() => {
+      changes++;
+    });
+    plugin.stop?.();
+    unsubscribe();
+    assert.ok(changes > 0);
+    assert.deepStrictEqual(offer.charts(), []);
   });
 });
