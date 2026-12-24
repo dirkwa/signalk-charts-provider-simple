@@ -13,6 +13,7 @@ import {
   type MultihelmProperty
 } from './api.js';
 import type { PropertyValueSource } from './link.js';
+import { S100_RUNTIME_PATH } from '../s100-runtime.js';
 
 export const MASTER_CHARTS_LIST = '/signalk/v2/api/resources/charts';
 export const MASTER_TILES_PREFIX = '/signalk/v1/api/resources/charts/';
@@ -149,6 +150,8 @@ export class MasterCharts {
     try {
       this.routes.push(api.registerMasterRoute(`${MASTER_CHARTS_LIST}/`));
       this.routes.push(api.registerMasterRoute(MASTER_TILES_PREFIX));
+      // The lists' runtime URL leads from their proxied path to the master's runtime.
+      this.routes.push(api.registerMasterRoute(`${S100_RUNTIME_PATH}/`));
     } catch (error) {
       this.detach();
       this.log.error(

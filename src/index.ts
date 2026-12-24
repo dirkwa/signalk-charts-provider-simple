@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { S100Catalogue, type CatalogueProduct } from './utils/s100-catalogue.js';
 import {
   findS100Runtime,
+  runtimeFor,
   S100_RUNTIME_PATH,
   s100RuntimeHandler,
   type S100Runtime
@@ -367,6 +368,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // The library modules S-100 charts are drawn with, served beside the
   // catalogues they packed, so a plotter draws with the same release.
   const s100Runtime = findS100Runtime() ?? undefined;
+  const listRuntime = (identifier: string): S100Runtime | undefined =>
+    s100Runtime && runtimeFor(s100Runtime.runtime, `${chartTilesPath}/${identifier}/`);
   let s100RuntimeMounted = false;
   let chartProviders: Record<string, ChartProvider> = {};
   let refreshesStarted = 0;
@@ -985,7 +988,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           ? chartProviders[identifier]._s101
           : undefined;
         if (set) {
-          res.json(s101CellList(set, s100Runtime?.runtime));
+          res.json(s101CellList(set, listRuntime(identifier)));
         } else {
           res.status(404).send('Not found');
         }
@@ -1076,7 +1079,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           ? chartProviders[identifier]._datasets
           : undefined;
         if (set) {
-          res.json(datasetList(set, s100Runtime?.runtime));
+          res.json(datasetList(set, listRuntime(identifier)));
         } else {
           res.status(404).send('Not found');
         }

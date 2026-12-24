@@ -96,7 +96,7 @@ see `AGENTS.md`).
   "runtime": {
     "api": 1,
     "version": "<version>",
-    "url": "/signalk-charts-provider-simple/s100-runtime/<version>/"
+    "url": "../../../../../../signalk-charts-provider-simple/s100-runtime/<version>/"
   },
   "datasets": [
     {

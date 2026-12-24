@@ -69,6 +69,16 @@ export const findS100Runtime = (
   };
 };
 
+/**
+ * `runtime` as a list in `listDir` names it: its URL relative to the list's,
+ * like the list's other URLs, so it also leads to the runtime through a
+ * proxy such as Multihelm's to a master.
+ */
+export const runtimeFor = (runtime: S100Runtime, listDir: string): S100Runtime => ({
+  ...runtime,
+  url: '../'.repeat(listDir.split('/').filter(Boolean).length) + runtime.url.replace(/^\//, '')
+});
+
 // A version's files never change, so a plotter keeps them until the plugin
 // brings another version, which has another URL.
 const IMMUTABLE = 'public, max-age=31536000, immutable';

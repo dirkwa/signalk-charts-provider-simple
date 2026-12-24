@@ -146,7 +146,11 @@ describe('MasterCharts', () => {
     await settle();
     assert.deepStrictEqual(
       state.routes.sort(),
-      [`${MASTER_CHARTS_LIST}/`, MASTER_TILES_PREFIX].sort()
+      [
+        `${MASTER_CHARTS_LIST}/`,
+        MASTER_TILES_PREFIX,
+        '/signalk-charts-provider-simple/s100-runtime/'
+      ].sort()
     );
     assert.deepStrictEqual(Object.keys(charts.charts()).sort(), ['harbour', 'osm']);
     assert.deepStrictEqual(changes.map(([id]) => id).sort(), ['harbour', 'osm']);

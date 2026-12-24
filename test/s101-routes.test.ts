@@ -128,6 +128,21 @@ const CATALOG = `<?xml version="1.0" encoding="UTF-8"?>
   </S100XC:datasetDiscoveryMetadata>
 </S100XC:S100_ExchangeCatalogue>`;
 
+/** A list's runtime leads from the list's URL to the installed runtime. */
+const assertRuntimeFrom = (runtime: unknown, identifier: string, list: string) => {
+  const installed = findS100Runtime()?.runtime;
+  assert.ok(installed, 'the installed library has a runtime');
+  const named = runtime as { api: number; version: string; url: string };
+  assert.strictEqual(named.api, installed.api);
+  assert.strictEqual(named.version, installed.version);
+  assert.ok(!named.url.startsWith('/'), 'relative to the list');
+  assert.strictEqual(
+    new URL(named.url, `http://boat/signalk/v1/api/resources/charts/${identifier}/${list}`)
+      .pathname,
+    installed.url
+  );
+};
+
 describe('S-101 chart routes', () => {
   let tempDir: string;
   let setRoot: string;
@@ -321,8 +336,7 @@ describe('S-101 chart routes', () => {
     };
     assert.strictEqual(body.product, 'S-101');
     assert.strictEqual(body.catalogue, 'catalogue');
-    assert.deepStrictEqual(body.runtime, findS100Runtime()?.runtime);
-    assert.ok(body.runtime, 'the installed library has a runtime');
+    assertRuntimeFrom(body.runtime, 'quebec', 'cells');
     assert.deepStrictEqual(body.cells[0].files, [`cells/${CELL}.000`]);
     assert.strictEqual(
       new URL(body.cells[0].files[0], 'http://boat/signalk/v1/api/resources/charts/quebec/cells')
@@ -389,7 +403,7 @@ describe('S-101 chart routes', () => {
     };
     assert.strictEqual(body.product, 'S-102');
     assert.strictEqual(body.catalogue, 'catalogue');
-    assert.deepStrictEqual(body.runtime, findS100Runtime()?.runtime);
+    assertRuntimeFrom(body.runtime, 'quebec-s102', 'datasets');
     assert.deepStrictEqual(
       body.datasets.map((d) => [d.name, d.edition, d.issueDate, d.file]),
       [[SURFACE, 16, '2025-10-22', `datasets/${SURFACE}.h5`]]
