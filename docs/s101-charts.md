@@ -64,7 +64,7 @@ scale of the cells. It is not offered to other plugins as tiles
   "runtime": {
     "api": 1,
     "version": "<version>",
-    "url": "../../../../../../signalk-charts-provider-simple/s100-runtime/<version>/"
+    "url": "<relative path>/signalk-charts-provider-simple/s100-runtime/<version>/"
   },
   "cells": [
     {
