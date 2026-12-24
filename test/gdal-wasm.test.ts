@@ -82,6 +82,45 @@ describe('gdal-wasm', () => {
     assert.strictEqual(fc.features[0].properties.NAME, 'land');
   });
 
+  it('reads Inland ENC classes with their attributes', async () => {
+    const source = path.join(tmp, 'boylat.geojson');
+    fs.writeFileSync(
+      source,
+      JSON.stringify({
+        type: 'FeatureCollection',
+        name: 'boylat',
+        features: [
+          {
+            type: 'Feature',
+            properties: { BOYSHP: 5, catlam: 8, COLOUR: '4', OBJNAM: 'G 15' },
+            geometry: { type: 'Point', coordinates: [3.8, 51.61] }
+          }
+        ]
+      })
+    );
+    const cell = path.join(tmp, 'INLAND.000');
+    const out = path.join(tmp, 'export-inland');
+    fs.mkdirSync(out);
+    const result = await withWorkerPool(1, undefined, async (pool) => {
+      await pool.run({
+        op: 'gdal-vector-translate',
+        source: { path: source },
+        dst: cell,
+        args: ['-f', 'S57']
+      });
+      return pool.run({ op: 's57-cell', cell, outDir: out, multiFile: true, skipLayers: [] });
+    });
+    assert.strictEqual(result.complete, true);
+    assert.ok(!fs.existsSync(path.join(out, 'Generic__INLAND.geojson')));
+    const fc = JSON.parse(fs.readFileSync(path.join(out, 'boylat__INLAND.geojson'), 'utf8')) as {
+      features: { properties: Record<string, unknown> }[];
+    };
+    assert.strictEqual(fc.features.length, 1);
+    assert.strictEqual(fc.features[0].properties.OBJL, 17029);
+    assert.strictEqual(fc.features[0].properties.catlam, 8);
+    assert.strictEqual(fc.features[0].properties.OBJNAM, 'G 15');
+  });
+
   it('reports an unreadable cell as incomplete with GDAL’s error', async () => {
     const out = path.join(tmp, 'export-bad');
     fs.mkdirSync(out);

@@ -122,6 +122,17 @@ overzooming still show it. The tiler carries the zoom with the feature
 through the shards and leaves it out of the tile's attributes. The container
 toolchain stamps the same zoom as the feature's `tippecanoe.minzoom`.
 
+GDAL reads each cell against its S-57 object class and attribute lists, and
+puts a feature whose class the lists lack into a `Generic` layer without its
+attributes; the export skips that layer. GDAL's own lists lack many Inland
+ENC classes, among them the lateral buoys and beacons (`boylat`, `bcnlat`)
+most inland cells use. So both toolchains point GDAL's `S57_CSV` at the
+plugin's lists in `assets/s57-catalogue/`: GDAL's, with the classes and
+attributes of the IEHG Inland ENC Feature Catalogue added. They are written
+by `npm run catalogue:s57` from pinned copies of both
+(`src/catalog/s57-catalogue-cli.ts`) and committed; do not edit them by
+hand. Inland classes keep their lowercase acronyms as layer names.
+
 Two copies of a cell, such as a folder of cells beside the ZIP it came from,
 would write the same GeoJSON files, so only the first copy found is
 converted and the others are logged as skipped.
@@ -218,8 +229,9 @@ inside the container, so the folder must be mounted into it.
 The chart-set cache keeps each cell's GeoJSON between runs, keyed by the
 GDAL build that wrote it (`backendBuildId()`: the charts-toolbox image for the
 container toolchain, `gdalBuildId()`, the pinned gdal3.js version, for the
-WebAssembly one). A GeoJSON written by another GDAL build makes the next
-update export its cell again. The ENC index builder
+WebAssembly one), and by `CELL_EXPORT_REVISION`, raised when the plugin
+changes what the export writes, such as its S-57 lists. A GeoJSON written by
+another GDAL build or revision makes the next update export its cell again. The ENC index builder
 (`src/catalog/enc-index-cli.ts`) reads cells with the WebAssembly GDAL, so
 its CI job needs no container runtime.
 
@@ -245,10 +257,11 @@ it are additive:
   depth in `DEPTH` (metres).
 - Read only cell folders that have `cell.json`: a cell is renamed into place
   whole, and a folder without it is a leftover that the next run removes.
-- This layout is export revision 2 (`exportRevision` in `cell.json`,
-  `CELL_EXPORT_REVISION` in `src/utils/chart-set-cache.ts`). A cell exported
-  by an older revision keeps its older file names until its set is next
-  updated, so skip cells with another revision.
+- This layout holds from export revision 2 on (`exportRevision` in
+  `cell.json`, `CELL_EXPORT_REVISION` in `src/utils/chart-set-cache.ts`);
+  later revisions only add layers and attributes (3: the Inland ENC
+  classes). A cell exported by revision 1 keeps its older file names until
+  its set is next updated, so skip cells with a revision below 2.
 - A whole cell is not a whole set: an update that fails or is cancelled keeps
   the cells it already finished, so others can be missing or at an earlier
   version. To use the whole set, check that each of its cells has a folder and

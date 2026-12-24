@@ -68,6 +68,7 @@ The Chart Catalog is backed by one merged catalog file that this repo publishes 
 ### Conversion runtime
 
 - `gdal3.js` is pinned to an exact version in `package.json`, and the charts-toolbox image to a `:VERSION` tag in `utils/container-images.ts`. `backendBuildId()` (the image name, or `gdalBuildId()`, the gdal3.js version) keys the chart-set cache's per-cell GeoJSON, so bumping either, or a set's toolchain changing, makes chart sets re-export their cells once. A chart set's run picks its toolchain once and passes it (`options.backend`) to both its export and its tiling.
+- GDAL reads S-57 against `assets/s57-catalogue/` (`S57_CSV`, `utils/s57-catalogue.ts`), never its own lists, which lack the Inland ENC classes: the WebAssembly workers mount it, the container export stages a copy beside its output. The files are GDAL's lists plus the IEHG Inland ENC Feature Catalogue, written by `npm run catalogue:s57` (`src/catalog/s57-catalogue-cli.ts`, sources pinned by hash) and committed; never edit them by hand, and bump `CELL_EXPORT_REVISION` when they change.
 - gdal3.js exports only part of GDAL's C API (no `GDALBuildOverviews`, no progress callbacks); check `Module._<name>` exists before relying on a function.
 - GDAL work and tiling never run on the server's event loop: add new heavy work as a `conversion-worker.ts` task, and as a helper job in the container toolchain.
 

@@ -180,7 +180,7 @@ describe('the cache on disk', () => {
       exportRevision: number;
     };
     assert.strictEqual(info.version, 'AA1DOCS1_ED001_UP000');
-    assert.strictEqual(info.exportRevision, 2);
+    assert.strictEqual(info.exportRevision, 3);
     assert.ok(fs.existsSync(path.join(cell, 'raw', 'AA1DOCS1.000')));
     for (const layer of ['LNDARE', 'SOUNDG']) {
       const text = zlib

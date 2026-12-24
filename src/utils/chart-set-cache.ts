@@ -31,8 +31,9 @@ import { COMPLETE_MARKER_PREFIX, EXPORT_ERROR_FILE_BASENAME } from './s57-export
  * Bump when the GDAL export changes what it writes for the same cell, so
  * cached output from older plugin versions is exported again (from the kept
  * raw cell, without downloading it). 2: files are named `<LAYER>__<cell>`.
+ * 3: GDAL reads cells against assets/s57-catalogue, with the Inland ENC classes.
  */
-export const CELL_EXPORT_REVISION = 2;
+export const CELL_EXPORT_REVISION = 3;
 
 const CACHE_DIR_NAME = 'chart-set-cache';
 /** Cells per GDAL run; each batch is kept as soon as it is read. */

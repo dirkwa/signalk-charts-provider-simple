@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parentPort } from 'node:worker_threads';
 import { loadGdalWasm, GdalError, type GdalSource, type GdalWasm } from './gdal-wasm.js';
+import { S57_CATALOGUE_DIR } from './s57-catalogue.js';
 import { composeRasterTile } from './raster-compose.js';
 import { encCoverage } from './s57-coverage.js';
 import type { ChartCoverage } from './chart-coverage.js';
@@ -128,7 +129,8 @@ export type WorkerReply =
   | { id: number; type: 'error'; message: string; log: string[] };
 
 let gdal: Promise<GdalWasm> | null = null;
-const getGdal = (): Promise<GdalWasm> => (gdal ??= loadGdalWasm());
+const getGdal = (): Promise<GdalWasm> =>
+  (gdal ??= loadGdalWasm({ s57Catalogue: S57_CATALOGUE_DIR }));
 
 // The S-57 driver reads the sounding layer's multipoints as one feature per
 // sounding, with the depth as an attribute, only when asked at open time.

@@ -387,6 +387,18 @@ describe('buildExportScript', () => {
     assert.doesNotMatch(s, /for layer in \$layers; do/, 'parallel branch should not use for-layer');
   });
 
+  it('points GDAL at the catalogue staged beside the output, in both branches', () => {
+    for (const parallelism of [1, 4]) {
+      const s = buildExportScript({
+        multiFile: true,
+        parallelism,
+        skipLayers,
+        outputPrefix: '/output/sub dir'
+      });
+      assert.match(s, /^export S57_CSV="\/output\/sub dir\/\.s57-catalogue"$/m);
+    }
+  });
+
   it('coerces non-integer parallelism with Math.floor and a 1-floor', () => {
     const s = buildExportScript({ multiFile: false, parallelism: 2.7, skipLayers });
     assert.match(s, /xargs -P 2 /);
