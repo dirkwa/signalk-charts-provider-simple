@@ -8,12 +8,11 @@
 # Base is the upstream OSGeo `osgeo/gdal:ubuntu-small-3.13.0` image
 # (Ubuntu 26.04 + glibc).  Picking glibc over Alpine/musl: ~10% faster
 # on S-57's heavy XML/regex paths and far better behaviour around
-# multilingual cell names (Dutch/German/French OBJNAM strings).  GDAL
-# 3.13 has the IEHG inland additions (classes 17xxx — Waterway axis,
-# Distance mark with wtwdis, Berth berths, etc.) merged into its
-# bundled `s57objectclasses.csv`, so no IENC catalogue vendoring is
-# needed — the S-57 driver picks them up via GDAL's compile-time
-# default `/usr/share/gdal/`.
+# multilingual cell names (Dutch/German/French OBJNAM strings).  GDAL's
+# bundled S-57 lists lack many Inland ENC classes (lateral buoys
+# `boylat`, beacons `bcnlat`, …), so the plugin stages its own lists
+# (`assets/s57-catalogue/`) beside each export and points `S57_CSV`
+# at them; the image's `/usr/share/gdal/` copies are not used for S-57.
 
 # ── Stage 1: build tippecanoe binaries from felt/tippecanoe ──────────
 # Ubuntu 26.04 builder so the linkage matches the runtime stage.

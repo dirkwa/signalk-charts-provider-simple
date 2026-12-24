@@ -41,6 +41,7 @@ type Cwrap = (name: string, ret: string | null, args: string[]) => (...a: unknow
 interface EmscriptenFs {
   mkdir(p: string): void;
   rmdir(p: string): void;
+  analyzePath(p: string): { exists: boolean };
   mount(type: unknown, opts: { root: string }, mountpoint: string): void;
   unmount(mountpoint: string): void;
 }
@@ -109,7 +110,16 @@ function gdalDistDir(): string {
   return distDir;
 }
 
-export async function loadGdalWasm(): Promise<GdalWasm> {
+export interface GdalWasmOptions {
+  /** Host directory of S-57 object class and attribute lists (`S57_CSV`). */
+  s57Catalogue?: string;
+}
+
+// Stays mounted for the process's life: gdal3.js keeps one GDAL per process,
+// which reads the S-57 lists once, at its first S-57 open.
+const S57_CATALOGUE_MOUNT = '/s57-catalogue';
+
+export async function loadGdalWasm(options: GdalWasmOptions = {}): Promise<GdalWasm> {
   const initGdalJs = require('gdal3.js/node.js') as InitGdalJs;
   const log: string[] = [];
   const record = (message: string): void => {
@@ -163,9 +173,15 @@ export async function loadGdalWasm(): Promise<GdalWasm> {
     errorReset: M.cwrap('CPLErrorReset', null, []),
     lastErrorType: M.cwrap('CPLGetLastErrorType', 'number', []),
     lastErrorMsg: M.cwrap('CPLGetLastErrorMsg', 'string', []),
-    setCacheMax: M.cwrap('GDALSetCacheMax', null, ['number'])
+    setCacheMax: M.cwrap('GDALSetCacheMax', null, ['number']),
+    setConfigOption: M.cwrap('CPLSetConfigOption', null, ['string', 'string'])
   };
   fn.setCacheMax(GDAL_CACHE_BYTES);
+  if (options.s57Catalogue && !M.FS.analyzePath(S57_CATALOGUE_MOUNT).exists) {
+    M.FS.mkdir(S57_CATALOGUE_MOUNT);
+    M.FS.mount(M.NODEFS, { root: path.resolve(options.s57Catalogue) }, S57_CATALOGUE_MOUNT);
+    fn.setConfigOption('S57_CSV', S57_CATALOGUE_MOUNT);
+  }
 
   // NULL-terminated `char **`, freed by the returned callback.
   const stringList = (items: readonly string[] | undefined): { ptr: number; free: () => void } => {

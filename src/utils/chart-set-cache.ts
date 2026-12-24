@@ -31,8 +31,11 @@ import { COMPLETE_MARKER_PREFIX, EXPORT_ERROR_FILE_BASENAME } from './s57-export
  * Bump when the GDAL export changes what it writes for the same cell, so
  * cached output from older plugin versions is exported again (from the kept
  * raw cell, without downloading it). 2: files are named `<LAYER>__<cell>`.
+ * 3: GDAL reads cells against assets/s57-catalogue, with the Inland ENC classes.
  */
-export const CELL_EXPORT_REVISION = 2;
+export const CELL_EXPORT_REVISION = 3;
+/** The oldest export revision whose output this one reads: its file names. */
+const OLDEST_READABLE_EXPORT_REVISION = 2;
 
 const CACHE_DIR_NAME = 'chart-set-cache';
 /** Cells per GDAL run; each batch is kept as soon as it is read. */
@@ -629,16 +632,17 @@ export async function updateSetCache(
         'kept as before and read again on the next update.'
     );
   }
-  // Output an older export revision wrote is named in a way this one does
-  // not read, so a cell GDAL could not read again goes, unlike one only an
-  // older GDAL image read. It is downloaded again on the next update.
+  // Output from before revision 2 is named in a way this one does not read,
+  // so a cell GDAL could not read again goes, unlike one only an older GDAL
+  // image or a later readable revision wrote. It is downloaded again on the
+  // next update.
   const afterCommit = readSetCache(setId);
   const outdated = new Set(
     cells
       .map((c) => c.name)
       .filter((name) => {
         const entry = afterCommit.get(name);
-        return entry !== undefined && entry.exportRevision !== CELL_EXPORT_REVISION;
+        return entry !== undefined && entry.exportRevision < OLDEST_READABLE_EXPORT_REVISION;
       })
   );
   if (outdated.size > 0) {

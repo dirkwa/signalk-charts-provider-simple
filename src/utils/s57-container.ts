@@ -37,6 +37,7 @@ import {
   exportErrorReport,
   geojsonContentSize
 } from './s57-export-files.js';
+import { copyS57Catalogue, S57_CATALOGUE_SUBDIR } from './s57-catalogue.js';
 import { scaminMinzoom } from './s57-scamin.js';
 
 // Stop the pipeline when a container job was killed by an abort signal
@@ -161,9 +162,14 @@ function buildExportScript(opts: ExportScriptOptions): string {
     ? `  if [ "$failed" = 0 ]; then : > "${outDir}/${COMPLETE_MARKER_PREFIX}$name"; fi\n`
     : '';
 
+  // The catalogue is staged beside the output (exportCellsInContainer): the
+  // image's own lists lack the Inland ENC classes.
+  const catalogue = `export S57_CSV="${outDir}/${S57_CATALOGUE_SUBDIR}"`;
+
   if (parallel === 1) {
     return `
 set -e
+${catalogue}
 : > ${errLog}
 count=$(find ${inDir} -name '*.000' ! -name '._*' -type f | wc -l)
 i=0
@@ -197,6 +203,7 @@ echo "PROGRESS: Export complete"
   const multiArg = opts.multiFile ? '1' : '0';
   return `
 set -e
+${catalogue}
 : > ${errLog}
 count=$(find ${inDir} -name '*.000' ! -name '._*' -type f | wc -l)
 i=0
@@ -259,6 +266,9 @@ export async function exportCellsInContainer(
     report
   );
 
+  const catalogueDir = path.join(geojsonDir, S57_CATALOGUE_SUBDIR);
+  copyS57Catalogue(catalogueDir);
+
   const script = buildExportScript({
     multiFile: opts.multiFile || opts.perCell === true,
     parallelism,
@@ -290,6 +300,8 @@ export async function exportCellsInContainer(
       }
     },
     onStderrLine: logLines(report)
+  }).finally(() => {
+    fs.rmSync(catalogueDir, { recursive: true, force: true });
   });
 
   throwIfJobCancelled(result);

@@ -180,7 +180,7 @@ describe('the cache on disk', () => {
       exportRevision: number;
     };
     assert.strictEqual(info.version, 'AA1DOCS1_ED001_UP000');
-    assert.strictEqual(info.exportRevision, 2);
+    assert.strictEqual(info.exportRevision, 3);
     assert.ok(fs.existsSync(path.join(cell, 'raw', 'AA1DOCS1.000')));
     for (const layer of ['LNDARE', 'SOUNDG']) {
       const text = zlib
@@ -535,10 +535,14 @@ describe('updateSetCache', () => {
     assert.strictEqual(result.used.length, CELLS_PER_EXPORT + 5);
   });
 
-  function makeOutdated(setId: string, cell: string): void {
+  function makeOutdated(
+    setId: string,
+    cell: string,
+    exportRevision = CELL_EXPORT_REVISION - 1
+  ): void {
     const file = path.join(cellsDir(setId), cell, 'cell.json');
     const info = JSON.parse(fs.readFileSync(file, 'utf8')) as CachedCellInfo;
-    fs.writeFileSync(file, JSON.stringify({ ...info, exportRevision: CELL_EXPORT_REVISION - 1 }));
+    fs.writeFileSync(file, JSON.stringify({ ...info, exportRevision }));
   }
 
   it('reads an older export’s copy again when a newer edition fails to download', async () => {
@@ -563,10 +567,31 @@ describe('updateSetCache', () => {
     assert.strictEqual(result.partial, true);
   });
 
+  it('keeps a readable older export’s copy GDAL cannot read again', async () => {
+    const cells = [planned('CELLGGG1', v('CELLGGG1', 1)), planned('CELLHHH1', v('CELLHHH1', 1))];
+    await run('Readable', cells, fresh());
+    makeOutdated('Readable', 'CELLHHH1', 2);
+
+    const fakes = fresh();
+    const result = await run('Readable', cells, fakes, { bad: new Set(['CELLHHH1']) });
+    assert.deepStrictEqual(fakes.downloaded, []);
+    assert.deepStrictEqual(fakes.exported, [['CELLHHH1']]);
+    assert.deepStrictEqual(result.used, ['CELLGGG1', 'CELLHHH1']);
+    assert.strictEqual(readSetCache('Readable').get('CELLHHH1')?.exportRevision, 2);
+    assert.strictEqual(result.partial, true);
+    assert.strictEqual(result.changed, false);
+
+    const again = fresh();
+    await run('Readable', cells, again);
+    assert.deepStrictEqual(again.downloaded, []);
+    assert.deepStrictEqual(again.exported, [['CELLHHH1']], 'read again on the next update');
+  });
+
   it('drops an older export’s copy GDAL cannot read again', async () => {
     const cells = [planned('CELLGGG1', v('CELLGGG1', 1)), planned('CELLHHH1', v('CELLHHH1', 1))];
     await run('Unreadable', cells, fresh());
-    makeOutdated('Unreadable', 'CELLHHH1');
+    // Revision 1 named its files in a way later revisions do not read.
+    makeOutdated('Unreadable', 'CELLHHH1', 1);
 
     const fakes = fresh();
     const result = await run('Unreadable', cells, fakes, { bad: new Set(['CELLHHH1']) });
