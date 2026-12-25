@@ -64,7 +64,7 @@ scale of the cells. It is not offered to other plugins as tiles
   "runtime": {
     "api": 1,
     "version": "<version>",
-    "url": "/signalk-charts-provider-simple/s100-runtime/<version>/"
+    "url": "<relative path>/signalk-charts-provider-simple/s100-runtime/<version>/"
   },
   "cells": [
     {
@@ -127,9 +127,11 @@ an update of the plotter. A list names no `runtime` when the installed
 library has none (a release before 1.6.0): a plotter must handle its
 absence, for example by asking for a newer plugin.
 
-`url` is a path on the server, the same for every chart, under the
-plugin's web app path, so every user who may read the server loads it and
-a plotter loads each module once. A version's files never change and are
+`url` is relative to the list, like the list's other URLs, so it also
+leads to the runtime through a proxy such as Multihelm's to a master. It
+resolves to a path under the plugin's web app path, the same for every
+chart, so every user who may read the server loads it and a plotter loads
+each module once. A version's files never change and are
 served to be kept (`Cache-Control: immutable`); a new release has a new
 `url`. Dataset lists ([dataset charts](hdf5-charts.md)) carry the same
 `runtime`.

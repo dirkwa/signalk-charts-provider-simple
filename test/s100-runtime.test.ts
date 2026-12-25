@@ -9,6 +9,7 @@ import express from 'express';
 
 import {
   findS100Runtime,
+  runtimeFor,
   s100RuntimeHandler,
   S100_RUNTIME_PATH,
   type InstalledRuntime
@@ -60,6 +61,24 @@ describe('S-100 runtime', () => {
       url: '/signalk-charts-provider-simple/s100-runtime/1.6.0/'
     });
     assert.strictEqual(installed.dir, dir);
+  });
+
+  it("names the runtime relative to a list's folder, so it reaches it through a proxy", () => {
+    const listDir = '/signalk/v1/api/resources/charts/noumea/';
+    const named = runtimeFor(installed.runtime, listDir);
+    assert.strictEqual(
+      named.url,
+      '../../../../../../signalk-charts-provider-simple/s100-runtime/1.6.0/'
+    );
+    assert.strictEqual(
+      new URL(named.url, `http://boat.local${listDir}cells`).pathname,
+      installed.runtime.url
+    );
+    const proxied = `/plugins/signalk-multihelm/master${listDir}cells`;
+    assert.strictEqual(
+      new URL(named.url, `http://boat.local${proxied}`).pathname,
+      `/plugins/signalk-multihelm/master${installed.runtime.url}`
+    );
   });
 
   it('finds none where the manifest cannot be read', () => {
