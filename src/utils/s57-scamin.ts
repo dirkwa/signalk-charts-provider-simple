@@ -7,9 +7,10 @@
 
 /**
  * Scale denominator of a 256 px web-mercator tile at zoom 0 on the equator,
- * with the OGC standard rendering pixel of 0.28 mm.
+ * with a CSS pixel (1/96 inch), the pixel plotters size S-52 symbols by,
+ * so a feature appears at the scale its symbols are drawn for.
  */
-const ZOOM0_SCALE_DENOMINATOR = 559082264.0287178;
+const ZOOM0_SCALE_DENOMINATOR = 591658710.9091313;
 
 /**
  * The lowest zoom whose tiles should carry a feature with an S-57 SCAMIN
