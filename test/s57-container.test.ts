@@ -314,9 +314,10 @@ describe('scaminMinzoom', () => {
     scaminMinzoom({ type: 'Feature', properties: { SCAMIN: scamin }, geometry: { coordinates } });
 
   it('gives the first zoom whose scale reaches 1:SCAMIN', () => {
-    // On the equator z12 is 1:136,495 and z13 is 1:68,247.
+    // On the equator z12 is 1:144,448 and z13 is 1:72,224.
     assert.strictEqual(at(90000, [0, 0]), 13);
-    assert.strictEqual(at(136500, [0, 0]), 12);
+    assert.strictEqual(at(144500, [0, 0]), 12);
+    assert.strictEqual(at(140000, [0, 0]), 13);
     assert.strictEqual(at(1_000_000, [0, 0]), 10);
   });
 
