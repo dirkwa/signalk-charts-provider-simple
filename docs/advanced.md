@@ -11,11 +11,17 @@ The [README](../README.md) covers what most boats need: the charts in **My Chart
   non-chart files in the archive are ignored). An archive of S-57 ENC
   (`.000`) or BSB raster (`.kap`) charts, as hydrographic offices publish
   them, is converted instead, with the Convert tab's default zoom levels,
-  and the chart appears in the selected folder when it is ready. Multi-GB archives are
+  and the chart appears in the selected folder when it is ready. An archive
+  holding an S-100 exchange set (with its `CATALOG.XML` at the top or in its
+  `S100_ROOT` folder) is added as it is, in a folder of its own named after
+  the set's folder in the archive, or after the archive: the set is checked
+  first, and refused if its catalog lists no dataset this plugin serves or
+  names a file the archive does not hold. Uploading a set again under the
+  same name replaces it. Multi-GB archives are
   supported — large ones upload in chunks automatically, so a slow WiFi
   link can't run into the server's request timeout. Extraction needs
   roughly twice the archive size free on disk while it runs.
-- S-100 exchange sets copied into the chart folder are served as they are, as S-101 charts and as S-102 depth, S-104 water level, S-111 current and S-122 marine protected area charts for plotters that draw them; see [S-101 charts](s101-charts.md) and [dataset charts](hdf5-charts.md)
+- S-100 exchange sets copied into the chart folder, or uploaded as a ZIP, are served as they are, as S-101 charts and as S-102 depth, S-104 water level, S-111 current and S-122 marine protected area charts for plotters that draw them; see [S-101 charts](s101-charts.md) and [dataset charts](hdf5-charts.md)
 - S-57 charts shown with ENC badge
 - Converting charts shown with progress indicator
 - **Water only** versions: in **Meta → Edit** of an online chart kept offline, tick **+Water only** to add a copy of the chart with the land cut away, so satellite imagery or another chart underneath shows on land (for example NOAA charts over satellite imagery). It is its own chart layer, named after the chart, and shares the chart's kept tiles and offline areas; untick it to remove it. Masking uses OpenStreetMap's land polygons, which need a one-time download (about 1 GB, about 390 MB on disk once built) that you are asked to confirm the first time; the version appears in chart plotters once it is ready. The land polygons count lakes and most rivers as land, so on inland water the chart is cut away too, and what the chart draws ashore (lights, landmarks, labels) goes with the land

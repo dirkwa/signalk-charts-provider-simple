@@ -11,7 +11,7 @@ Nautical charts for your Signal K server. Pick the charts for your cruising area
 3. Get your charts, in one of three ways:
    - **ENC Charts**: free official charts from hydrographic offices, such as NOAA in the US and the European inland waterways. Click **New**, name your chart set, tap the chart areas you want on the map, and press **Download & Convert**.
    - **Open Data Charts (MBTiles)** and **Open Data Charts (S-100)**: charts made from open data, for waters with no free official charts, as vector charts or as S-101 cells with S-102 depths and S-122 marine protected areas. They are **not for navigation**. Picked on a map the same way.
-   - **My Charts → Upload**: charts you already have, as `.mbtiles` or `.pmtiles` files, or a ZIP of S-57 ENC or BSB raster charts from your hydrographic office, which is converted for you.
+   - **My Charts → Upload**: charts you already have, as `.mbtiles` or `.pmtiles` files, a ZIP of S-57 ENC or BSB raster charts from your hydrographic office, which is converted for you, or a ZIP of an S-100 exchange set, which is added as it is.
 4. Open your chart plotter: the new charts are in its chart list.
 
 New to S-100, the IHO's new chart standards? See [S-100 charts in plain words](docs/s100.md) for what they are and which plugins you need.

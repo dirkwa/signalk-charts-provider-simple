@@ -355,6 +355,11 @@ function exchangeSetCatalog(dir: string): string | null {
   return root && catalog ? path.join(dir, root, catalog) : null;
 }
 
+/** Whether `dir` holds an exchange set: a CATALOG.XML in it or in its S100_ROOT. */
+export function hasExchangeSetCatalog(dir: string): boolean {
+  return exchangeSetCatalog(dir) !== null;
+}
+
 /** The S-101 and other products' parts of the exchange set in `dir` (see `exchangeSetCatalog`), or null if it has none. */
 export async function readExchangeSets(dir: string): Promise<ExchangeSetProducts | null> {
   const catalog = exchangeSetCatalog(dir);

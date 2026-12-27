@@ -94,6 +94,14 @@ import {
 } from './utils/online-charts.js';
 import { initChartState, isChartEnabled, setChartEnabled } from './utils/chart-state.js';
 import {
+  extractS100Sets,
+  promoteSet,
+  S100ImportError,
+  s100ArchiveContents,
+  setNameIn
+} from './utils/s100-zip-import.js';
+import type { S100ArchiveContents } from './utils/s100-zip-import.js';
+import {
   initFolderState,
   isFolderEnabled,
   isFolderPathEnabled,
@@ -2014,11 +2022,61 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   };
 
   /**
+   * Extract the S-100 exchange sets of a staged ZIP, check them and move each
+   * into a folder of its own in the target folder, answering the request.
+   */
+  const importS100Sets = async (
+    stagedZipPath: string,
+    sets: string[],
+    extractDir: string,
+    archiveName: string,
+    promoteTarget: string,
+    basePath: string,
+    res: Response
+  ): Promise<void> => {
+    const extracted = await extractS100Sets(stagedZipPath, sets, archiveName, extractDir);
+    const saved = await promotions(async () => {
+      const taken = await collectChartIds(basePath);
+      const names: string[] = [];
+      for (const set of extracted.sets) {
+        const name = setNameIn(promoteTarget, set.name, taken);
+        await promoteSet(set.dir, promoteTarget, name);
+        taken.add(name);
+        names.push(name);
+      }
+      return names;
+    });
+
+    for (const name of saved) {
+      setChartEnabled(path.relative(basePath, path.join(promoteTarget, name)), true);
+    }
+    await refreshChartProviders();
+    const dirs = new Set(saved.map((name) => path.resolve(promoteTarget, name)));
+    for (const [chartId, provider] of Object.entries(chartProviders)) {
+      if (dirs.has(path.resolve(provider._filePath))) {
+        emitChartDelta(chartId, sanitizeProvider(provider, 2));
+      }
+    }
+
+    app.debug(
+      `Imported S-100 set(s) ${saved.join(', ')} from ${archiveName} into ${promoteTarget}`
+    );
+    res.status(200).json({
+      success: true,
+      message: `${saved.length === 1 ? 'S-100 exchange set' : `${String(saved.length)} S-100 exchange sets`} imported from ${archiveName}`,
+      files: saved,
+      exchangeSets: saved,
+      skipped: extracted.skipped
+    });
+  };
+
+  /**
    * Extract a staged ZIP and promote the charts it contains, answering the
    * request on every outcome. Shared by the single-request and chunked ZIP
    * routes so their error mapping can't drift apart.
    *
-   * An archive with no `.mbtiles` but S-57 cells or BSB charts is left
+   * An archive holding an S-100 exchange set (a CATALOG.XML) is imported as
+   * that set. An archive with no `.mbtiles` but S-57 cells or BSB charts is left
    * unanswered and its kind returned, for the caller to convert; otherwise
    * the request has been answered and the result is null.
    */
@@ -2033,11 +2091,29 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   ): Promise<'s57' | 'rnc' | null> => {
     const extractDir = path.join(quarantineDir, 'extracted');
     let extracted;
+    let s100: S100ArchiveContents;
     try {
+      s100 = await s100ArchiveContents(stagedZipPath);
+      if (s100.sets.length > 0) {
+        await importS100Sets(
+          stagedZipPath,
+          s100.sets,
+          path.join(quarantineDir, 'extracted-s100'),
+          archiveName,
+          promoteTarget,
+          basePath,
+          res
+        );
+        return null;
+      }
       extracted = await extractMbtilesFromZip(stagedZipPath, extractDir);
     } catch (err) {
       if (err instanceof ZipLimitError) {
         res.status(413).json({ success: false, error: err.message });
+        return null;
+      }
+      if (err instanceof S100ImportError) {
+        res.status(400).json({ success: false, error: err.message });
         return null;
       }
       // Running out of disk is an expected failure at these sizes — a
@@ -2063,6 +2139,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }
 
     if (extracted.files.length === 0) {
+      if (s100.datasetsWithoutCatalog) {
+        res.status(400).json({
+          success: false,
+          error:
+            'The ZIP archive holds S-100 datasets but no CATALOG.XML. Zip the whole exchange set, with the CATALOG.XML at its top or in its S100_ROOT folder.'
+        });
+        return null;
+      }
       const kind = await convertibleArchiveKind(stagedZipPath);
       if (kind) {
         return kind;
