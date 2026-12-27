@@ -2082,7 +2082,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }
     // A product the replaced set had and the new one has not.
     for (const [chartId] of before) {
-      if (!(chartId in chartProviders)) {
+      if (!Object.hasOwn(chartProviders, chartId)) {
         emitChartDelta(chartId, null);
       }
     }
