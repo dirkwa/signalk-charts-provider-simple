@@ -200,6 +200,37 @@ function isFile(file: string): boolean {
 }
 
 /**
+ * Every exchange set folder in the chart library, enabled or not: the loader
+ * names each set's charts after its folder, so two sets of one name collide.
+ */
+export async function exchangeSetDirs(dir: string, inSet = false): Promise<string[]> {
+  let entries: fs.Dirent[];
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const dirs: string[] = [];
+  for (const entry of entries) {
+    if (
+      !entry.isDirectory() ||
+      entry.name.startsWith('.') ||
+      entry.name === 'node_modules' ||
+      (inSet && isSetRootFolder(entry.name))
+    ) {
+      continue;
+    }
+    const full = path.join(dir, entry.name);
+    const isSet = (await readExchangeSets(full)) !== null;
+    if (isSet) {
+      dirs.push(full);
+    }
+    dirs.push(...(await exchangeSetDirs(full, isSet)));
+  }
+  return dirs;
+}
+
+/**
  * The name a set gets in `targetDir`: its own, unless a chart id in the
  * library has it (`takenIds`, or the folder of another exchange set in
  * `setDirs`) or something there that is no exchange set does, then the

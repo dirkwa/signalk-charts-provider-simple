@@ -98,7 +98,8 @@ import {
   promoteSet,
   S100ImportError,
   s100ArchiveContents,
-  setNameIn
+  setNameIn,
+  exchangeSetDirs
 } from './utils/s100-zip-import.js';
 import type { PromotedSet, S100ArchiveContents } from './utils/s100-zip-import.js';
 import {
@@ -2044,7 +2045,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     );
     const saved = await promotions(async () => {
       const taken = await collectChartIds(basePath);
-      const setDirs = [...new Set(before.values())];
+      const setDirs = await exchangeSetDirs(basePath);
       const names: string[] = [];
       const promoted: PromotedSet[] = [];
       try {

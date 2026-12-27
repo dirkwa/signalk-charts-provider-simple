@@ -196,7 +196,10 @@ describe('ZIP upload of an S-100 exchange set', () => {
     plugin = pluginFactory(app);
     const router = {
       get: () => router,
-      post: () => router,
+      post: (routePath: string, handler: RouteHandler) => {
+        handlers.set(`post ${routePath}`, handler);
+        return router;
+      },
       delete: () => router,
       put: (routePath: string, handler: RouteHandler) => {
         handlers.set(`put ${routePath}`, handler);
@@ -266,6 +269,23 @@ describe('ZIP upload of an S-100 exchange set', () => {
     assert.strictEqual(res.statusCode, 200);
     assert.deepStrictEqual((res.body as { exchangeSets: string[] }).exchangeSets, ['Lifou-2']);
     assert.ok(fs.existsSync(path.join(chartPath, 'Pacific', 'Lifou')));
+  });
+
+  it('names a set apart from a disabled set of that name', async () => {
+    await upload('Ouvea.zip', deliveredSet(), '/Pacific');
+    const toggle = handlers.get('post /charts/:chartPath/toggle');
+    assert.ok(toggle, 'route should be registered');
+    const off = makeRes();
+    await toggle(
+      { params: { chartPath: encodeURIComponent('Pacific/Ouvea') }, body: { enabled: false } },
+      off
+    );
+    await waitFor(() => off.done, 'toggle should answer');
+    assert.ok(listCharts);
+    assert.ok(!Object.keys(await listCharts()).includes('Ouvea'));
+    const res = await upload('Ouvea.zip', deliveredSet());
+    assert.strictEqual(res.statusCode, 200);
+    assert.deepStrictEqual((res.body as { exchangeSets: string[] }).exchangeSets, ['Ouvea-2']);
   });
 
   it('never replaces a folder that is not a set', async () => {
