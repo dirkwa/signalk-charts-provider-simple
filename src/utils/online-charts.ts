@@ -24,6 +24,7 @@ import {
   offlineTemplateProblem,
   type OnlineCatalogChart
 } from '../catalog/merged-catalog-schema.js';
+import { directoryToMapInfo } from '../charts-loader.js';
 import type { ChartProvider } from '../types.js';
 import {
   allowsAreaDownload,
@@ -612,7 +613,9 @@ export async function collectChartIds(
       }
       if (isTileDirectory(fullPath)) {
         ids.add(entry.name);
-      } else {
+      }
+      // A folder the loader does not take as a tile chart is read through, as the loader does.
+      if ((await directoryToMapInfo(fullPath, entry.name)) === null) {
         for (const id of await collectChartIds(basePath, fullPath, skipFilesIn)) {
           ids.add(id);
         }

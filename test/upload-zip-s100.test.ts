@@ -297,6 +297,15 @@ describe('ZIP upload of an S-100 exchange set', () => {
     assert.deepStrictEqual((res.body as { exchangeSets: string[] }).exchangeSets, ['Harbour-2']);
   });
 
+  it('names a set apart from a chart below a folder that is no tile chart', async () => {
+    fs.mkdirSync(path.join(chartPath, 'Loose'));
+    fs.writeFileSync(path.join(chartPath, 'Loose', 'metadata.json'), '{}');
+    fs.writeFileSync(path.join(chartPath, 'Loose', 'Quay.mbtiles'), '');
+    const res = await upload('Quay.zip', deliveredSet());
+    assert.strictEqual(res.statusCode, 200);
+    assert.deepStrictEqual((res.body as { exchangeSets: string[] }).exchangeSets, ['Quay-2']);
+  });
+
   it('never replaces a folder that is not a set', async () => {
     fs.mkdirSync(path.join(chartPath, 'Mine'));
     fs.writeFileSync(path.join(chartPath, 'Mine', 'notes.txt'), 'keep');
