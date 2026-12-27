@@ -163,8 +163,10 @@ describe('ZIP upload of an S-100 exchange set', () => {
     return res;
   };
 
-  const leftoverQuarantine = (): string[] =>
-    fs.readdirSync(dataDir).filter((f) => f.startsWith('upload-zip') || f.startsWith('chunk'));
+  const leftoverQuarantine = (): string[] => {
+    const inProgress = path.join(dataDir, 'in-progress');
+    return fs.existsSync(inProgress) ? fs.readdirSync(inProgress) : [];
+  };
 
   before(async () => {
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'upload-zip-s100-'));
@@ -257,6 +259,12 @@ describe('ZIP upload of an S-100 exchange set', () => {
     );
   });
 
+  it('names a set apart from a set of that name in another folder', async () => {
+    const res = await upload('Noumea.zip', deliveredSet());
+    assert.strictEqual(res.statusCode, 200);
+    assert.deepStrictEqual((res.body as { exchangeSets: string[] }).exchangeSets, ['Noumea-2']);
+  });
+
   it('never replaces a folder that is not a set', async () => {
     fs.mkdirSync(path.join(chartPath, 'Mine'));
     fs.writeFileSync(path.join(chartPath, 'Mine', 'notes.txt'), 'keep');
@@ -277,6 +285,24 @@ describe('ZIP upload of an S-100 exchange set', () => {
     );
     assert.ok(!fs.existsSync(path.join(chartPath, 'Broken')));
     assert.deepStrictEqual(leftoverQuarantine(), []);
+  });
+
+  it('refuses a listed file that is a folder in the archive', async () => {
+    const res = await upload('Folder.zip', [
+      entry('S100_ROOT/CATALOG.XML', catalog([`S-101/${CELL}.000`])),
+      entry(`S100_ROOT/S-101/${CELL}.000/readme.txt`)
+    ]);
+    assert.strictEqual(res.statusCode, 400);
+    assert.match((res.body as { error: string }).error, /does not hold/);
+  });
+
+  it('refuses a missing file the served cells leave out', async () => {
+    const res = await upload('Gap.zip', [
+      entry('CATALOG.XML', catalog([`S-101/${CELL}.000`, `S-101/${CELL}.002`])),
+      entry(`S-101/${CELL}.000`)
+    ]);
+    assert.strictEqual(res.statusCode, 400);
+    assert.match((res.body as { error: string }).error, /does not hold: 101AA00TESTCELL1\.002/);
   });
 
   it('refuses a catalog that lists no dataset it can serve', async () => {
@@ -342,13 +368,22 @@ describe('setFolderName and setNameIn', () => {
     assert.strictEqual(setFolderName('a:b'), 'a_b');
     assert.strictEqual(setFolderName('S100_ROOT'), 'S-100');
     assert.strictEqual(setFolderName('.zip'), 'S-100');
+    assert.strictEqual(setFolderName('node_modules'), 'S-100');
   });
 
-  it('avoids a chart id the library has elsewhere', () => {
+  it('avoids a chart id the library has elsewhere', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's100-name-'));
     try {
-      assert.strictEqual(setNameIn(dir, 'Bay', new Set(['bay'])), 'Bay-2');
-      assert.strictEqual(setNameIn(dir, 'Bay', new Set()), 'Bay');
+      assert.strictEqual(await setNameIn(dir, 'Bay', new Set(['bay']), []), 'Bay-2');
+      assert.strictEqual(await setNameIn(dir, 'Bay', new Set(), []), 'Bay');
+      assert.strictEqual(
+        await setNameIn(dir, 'Bay', new Set(), [path.join(os.tmpdir(), 'elsewhere', 'Bay')]),
+        'Bay-2',
+        'another folder holds a set of that name'
+      );
+      fs.mkdirSync(path.join(dir, 'Notes'));
+      fs.writeFileSync(path.join(dir, 'Notes', 'CATALOG.XML'), 'not a catalogue');
+      assert.strictEqual(await setNameIn(dir, 'Notes', new Set(), []), 'Notes-2');
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

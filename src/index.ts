@@ -100,7 +100,7 @@ import {
   s100ArchiveContents,
   setNameIn
 } from './utils/s100-zip-import.js';
-import type { S100ArchiveContents } from './utils/s100-zip-import.js';
+import type { PromotedSet, S100ArchiveContents } from './utils/s100-zip-import.js';
 import {
   initFolderState,
   isFolderEnabled,
@@ -2035,14 +2035,34 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     res: Response
   ): Promise<void> => {
     const extracted = await extractS100Sets(stagedZipPath, sets, archiveName, extractDir);
+    const isSet = (provider: ChartProvider): boolean =>
+      provider._s101 !== undefined || provider._datasets !== undefined;
+    const before = new Map(
+      Object.entries(chartProviders)
+        .filter(([, provider]) => isSet(provider))
+        .map(([chartId, provider]) => [chartId, path.resolve(provider._filePath)])
+    );
     const saved = await promotions(async () => {
       const taken = await collectChartIds(basePath);
+      const setDirs = [...new Set(before.values())];
       const names: string[] = [];
-      for (const set of extracted.sets) {
-        const name = setNameIn(promoteTarget, set.name, taken);
-        await promoteSet(set.dir, promoteTarget, name);
-        taken.add(name);
-        names.push(name);
+      const promoted: PromotedSet[] = [];
+      try {
+        for (const set of extracted.sets) {
+          const name = await setNameIn(promoteTarget, set.name, taken, setDirs);
+          promoted.push(await promoteSet(set.dir, promoteTarget, name));
+          taken.add(name);
+          names.push(name);
+        }
+      } catch (err) {
+        // All the archive's sets or none: put back what this upload replaced.
+        for (const done of promoted.reverse()) {
+          await done.rollback();
+        }
+        throw err;
+      }
+      for (const done of promoted) {
+        await done.commit();
       }
       return names;
     });
@@ -2055,6 +2075,12 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     for (const [chartId, provider] of Object.entries(chartProviders)) {
       if (dirs.has(path.resolve(provider._filePath))) {
         emitChartDelta(chartId, sanitizeProvider(provider, 2));
+      }
+    }
+    // A product the replaced set had and the new one has not.
+    for (const [chartId, dir] of before) {
+      if (dirs.has(dir) && !(chartId in chartProviders)) {
+        emitChartDelta(chartId, null);
       }
     }
 

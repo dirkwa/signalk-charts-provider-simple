@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import unzipper from 'unzipper';
-import { hasExchangeSetCatalog, isSetRootFolder, readExchangeSets } from './s100-exchange-set.js';
+import { catalogFiles, isSetRootFolder, readExchangeSets } from './s100-exchange-set.js';
 import { CONVERSION_MAX_ENTRIES, extractZipEntries, freeSpace } from './zip-extract.js';
 
 /** A set the user can fix: the message says what is wrong. */
@@ -49,26 +49,37 @@ async function archiveFiles(zipPath: string): Promise<string[]> {
     .filter((p) => !isJunk(p));
 }
 
-const within = (entryPath: string, folder: string): boolean =>
-  folder === '' || entryPath.startsWith(`${folder}/`);
+/** The folder of `folders` that holds `entryPath`, by its ancestors, or undefined. */
+function holder(entryPath: string, folders: Set<string>): string | undefined {
+  if (folders.has('')) {
+    return '';
+  }
+  for (let dir = path.posix.dirname(entryPath); dir !== '.'; dir = path.posix.dirname(dir)) {
+    if (folders.has(dir)) {
+      return dir;
+    }
+  }
+  return undefined;
+}
 
 /** What S-100 an archive holds, read from its directory without extracting it. */
 export async function s100ArchiveContents(zipPath: string): Promise<S100ArchiveContents> {
   const files = await archiveFiles(zipPath);
-  const folders = files
-    .filter((p) => CATALOG_NAME.test(path.posix.basename(p)))
-    .map((p) => {
-      const dir = path.posix.dirname(p);
-      const set = isSetRootFolder(path.posix.basename(dir)) ? path.posix.dirname(dir) : dir;
-      return set === '.' ? '' : set;
-    });
+  const folders = new Set(
+    files
+      .filter((p) => CATALOG_NAME.test(path.posix.basename(p)))
+      .map((p) => {
+        const dir = path.posix.dirname(p);
+        const set = isSetRootFolder(path.posix.basename(dir)) ? path.posix.dirname(dir) : dir;
+        return set === '.' ? '' : set;
+      })
+  );
   // A catalog inside another set's folder is that set's business, not a set of its own.
-  const sets = [...new Set(folders)]
-    .filter((f, _, all) => !all.some((other) => other !== f && within(f, other)))
-    .sort();
+  const sets = [...folders].filter((f) => f === '' || holder(f, folders) === undefined).sort();
+  const outermost = new Set(sets);
   const datasetsWithoutCatalog = files.some((p) => {
     const name = path.posix.basename(p);
-    return (S101_CELL.test(name) || S100_DATASET.test(name)) && !sets.some((set) => within(p, set));
+    return (S101_CELL.test(name) || S100_DATASET.test(name)) && holder(p, outermost) === undefined;
   });
   return { sets, datasetsWithoutCatalog };
 }
@@ -83,7 +94,10 @@ export function setFolderName(name: string): string {
     .replace(/^\.+/, '')
     .slice(0, 100)
     .trim();
-  return cleaned === '' || isSetRootFolder(cleaned) ? 'S-100' : cleaned;
+  // The loader passes over node_modules, as it does dot folders.
+  return cleaned === '' || isSetRootFolder(cleaned) || cleaned === 'node_modules'
+    ? 'S-100'
+    : cleaned;
 }
 
 export interface ExtractedSet {
@@ -106,6 +120,7 @@ export async function extractS100Sets(
   destDir: string
 ): Promise<{ sets: ExtractedSet[]; skipped: number }> {
   const used = new Set<string>();
+  const byFolder = new Map<string, string>();
   const named = sets.map((folder) => {
     const base = setFolderName(folder === '' ? archiveName : path.posix.basename(folder));
     let name = base;
@@ -113,8 +128,10 @@ export async function extractS100Sets(
       name = `${base}-${String(n)}`;
     }
     used.add(name.toLowerCase());
+    byFolder.set(folder, name);
     return { folder, name };
   });
+  const setFolders = new Set(byFolder.keys());
 
   fs.mkdirSync(destDir, { recursive: true });
   const written = await extractZipEntries(
@@ -124,12 +141,13 @@ export async function extractS100Sets(
       if (isJunk(entryPath)) {
         return null;
       }
-      const set = named.find((s) => within(entryPath, s.folder));
-      if (!set) {
+      const folder = holder(entryPath, setFolders);
+      const name = folder === undefined ? undefined : byFolder.get(folder);
+      if (folder === undefined || name === undefined) {
         return null;
       }
-      const relative = set.folder === '' ? entryPath : entryPath.slice(set.folder.length + 1);
-      return path.posix.join(set.name, relative);
+      const relative = folder === '' ? entryPath : entryPath.slice(folder.length + 1);
+      return path.posix.join(name, relative);
     },
     { ...freeSpace(destDir), maxEntries: CONVERSION_MAX_ENTRIES }
   );
@@ -145,17 +163,8 @@ export async function extractS100Sets(
 }
 
 async function checkSet(dir: string, name: string): Promise<void> {
-  const products = await readExchangeSets(dir);
-  if (!products) {
-    throw new S100ImportError(
-      `The CATALOG.XML of "${name}" lists no S-101, S-102, S-104, S-111 or S-122 dataset with a standard file name and a bounding box`
-    );
-  }
-  const listed = [
-    ...(products.s101 ? [...products.s101.paths] : []),
-    ...products.datasets.flatMap((set) => [...set.paths])
-  ];
-  const missing = listed.filter(([, file]) => !fs.existsSync(file)).map(([file]) => file);
+  const listed = (await catalogFiles(dir)) ?? [];
+  const missing = listed.filter((file) => !isFile(file)).map((file) => path.basename(file));
   if (missing.length > 0) {
     const shown = missing.slice(0, MISSING_SHOWN).join(', ');
     const more =
@@ -164,64 +173,130 @@ async function checkSet(dir: string, name: string): Promise<void> {
       `The CATALOG.XML of "${name}" lists files the archive does not hold: ${shown}${more}`
     );
   }
+  if (!(await readExchangeSets(dir))) {
+    throw new S100ImportError(
+      `The CATALOG.XML of "${name}" lists no S-101, S-102, S-104, S-111 or S-122 dataset with a standard file name and a bounding box`
+    );
+  }
+}
+
+function isFile(file: string): boolean {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
+  }
 }
 
 /**
- * The name a set gets in `targetDir`: its own, unless a chart id elsewhere
- * in the library has it or something there that is no exchange set does,
- * then the first free `<name>-2`, `<name>-3`, … An exchange set of the same
- * name there is replaced, as an uploaded chart file replaces its namesake.
+ * The name a set gets in `targetDir`: its own, unless a chart id in the
+ * library has it (`takenIds`, or the folder of another exchange set in
+ * `setDirs`) or something there that is no exchange set does, then the
+ * first free `<name>-2`, `<name>-3`, … An exchange set of the same name
+ * there is replaced, as an uploaded chart file replaces its namesake.
  */
-export function setNameIn(targetDir: string, name: string, takenIds: Set<string>): string {
+export async function setNameIn(
+  targetDir: string,
+  name: string,
+  takenIds: Set<string>,
+  setDirs: string[]
+): Promise<string> {
   const taken = new Set([...takenIds].map((id) => id.toLowerCase()));
-  const free = (candidate: string): boolean => {
-    if (taken.has(candidate.toLowerCase())) {
+  const free = async (candidate: string): Promise<boolean> => {
+    const here = path.resolve(targetDir, candidate);
+    const lower = candidate.toLowerCase();
+    if (
+      taken.has(lower) ||
+      setDirs.some(
+        (dir) => path.resolve(dir) !== here && path.basename(dir).toLowerCase() === lower
+      )
+    ) {
       return false;
     }
-    const existing = path.join(targetDir, candidate);
-    return !fs.existsSync(existing) || hasExchangeSetCatalog(existing);
+    return !fs.existsSync(here) || (await readExchangeSets(here)) !== null;
   };
   let candidate = name;
-  for (let n = 2; !free(candidate); n++) {
+  for (let n = 2; !(await free(candidate)); n++) {
     candidate = `${name}-${String(n)}`;
   }
   return candidate;
 }
 
+/** A set moved into place, its replaced namesake kept until the batch is done. */
+export interface PromotedSet {
+  /** Drop the replaced set: the move stands. */
+  commit(): Promise<void>;
+  /** Put the replaced set back, or remove the new one where it replaced none. */
+  rollback(): Promise<void>;
+}
+
+const hiddenBeside = (targetDir: string, name: string, what: string): string =>
+  // A dot folder: the loader skips it while it waits.
+  path.join(
+    targetDir,
+    `.${name}.${what}-${String(Date.now())}-${Math.random().toString(36).slice(2, 8)}`
+  );
+
 /**
- * Move an extracted set into `targetDir` as `name`, replacing a set there of
- * that name only once the new one is in place. A failed move leaves the old
- * set as it was.
+ * Move an extracted set into `targetDir` as `name`. Across file systems it
+ * is copied beside its place first, so the set under its name is never
+ * partly written. A set there of that name is set aside, not removed, until
+ * {@link PromotedSet.commit}.
  */
-export async function promoteSet(from: string, targetDir: string, name: string): Promise<void> {
+export async function promoteSet(
+  from: string,
+  targetDir: string,
+  name: string
+): Promise<PromotedSet> {
   await fs.promises.mkdir(targetDir, { recursive: true });
   const live = path.join(targetDir, name);
-  // A dot folder: the loader skips it while it waits to be removed.
-  const backup = path.join(
-    targetDir,
-    `.${name}.replaced-${String(Date.now())}-${Math.random().toString(36).slice(2, 8)}`
-  );
+  const source = hiddenBeside(targetDir, name, 'incoming');
+  try {
+    await fs.promises.rename(from, source);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EXDEV') {
+      throw err;
+    }
+    try {
+      await fs.promises.cp(from, source, { recursive: true });
+    } catch (copyErr) {
+      await fs.promises.rm(source, { recursive: true, force: true });
+      throw copyErr;
+    }
+  }
+  const backup = hiddenBeside(targetDir, name, 'replaced');
   const replacing = fs.existsSync(live);
   if (replacing) {
     await fs.promises.rename(live, backup);
   }
   try {
-    try {
-      await fs.promises.rename(from, live);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EXDEV') {
-        throw err;
-      }
-      await fs.promises.cp(from, live, { recursive: true });
-    }
+    await fs.promises.rename(source, live);
   } catch (err) {
-    await fs.promises.rm(live, { recursive: true, force: true });
+    await fs.promises.rm(source, { recursive: true, force: true });
     if (replacing) {
       await fs.promises.rename(backup, live);
     }
     throw err;
   }
-  if (replacing) {
-    await fs.promises.rm(backup, { recursive: true, force: true });
-  }
+  return {
+    commit: async () => {
+      if (replacing) {
+        try {
+          await fs.promises.rm(backup, { recursive: true, force: true });
+        } catch (err) {
+          console.warn(
+            `[charts-provider] could not remove the replaced set ${backup}: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      }
+    },
+    rollback: async () => {
+      await fs.promises.rm(live, { recursive: true, force: true });
+      if (replacing) {
+        await fs.promises.rename(backup, live);
+      }
+    }
+  };
 }

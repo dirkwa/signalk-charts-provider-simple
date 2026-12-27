@@ -360,13 +360,14 @@ export function hasExchangeSetCatalog(dir: string): boolean {
   return exchangeSetCatalog(dir) !== null;
 }
 
-/** The S-101 and other products' parts of the exchange set in `dir` (see `exchangeSetCatalog`), or null if it has none. */
-export async function readExchangeSets(dir: string): Promise<ExchangeSetProducts | null> {
+/** The dataset entries of the exchange set in `dir` and the catalog's folder, or null without a readable catalog. */
+async function catalogEntries(
+  dir: string
+): Promise<{ catalogDir: string; entries: DatasetEntry[] } | null> {
   const catalog = exchangeSetCatalog(dir);
   if (!catalog) {
     return null;
   }
-  const catalogDir = path.dirname(catalog);
   let doc: XmlNode | null;
   try {
     // An empty document parses to null.
@@ -378,10 +379,34 @@ export async function readExchangeSets(dir: string): Promise<ExchangeSetProducts
   }
   // xml2js gives the root element itself, not in an array as it does every other.
   const root = doc?.S100_ExchangeCatalogue as XmlNode | undefined;
+  if (!root) {
+    return null;
+  }
   const entries = children(root, 'datasetDiscoveryMetadata')
     .flatMap((wrapper) => children(wrapper, 'S100_DatasetDiscoveryMetadata'))
     .map(datasetEntry)
     .filter((e): e is DatasetEntry => e !== null);
+  return { catalogDir: path.dirname(catalog), entries };
+}
+
+/**
+ * Every file the catalog of the exchange set in `dir` lists, as a path,
+ * served or not; null without a readable S-100 exchange catalogue.
+ */
+export async function catalogFiles(dir: string): Promise<string[] | null> {
+  const read = await catalogEntries(dir);
+  return read
+    ? read.entries.map((e) => path.join(read.catalogDir, ...e.relative.split('/')))
+    : null;
+}
+
+/** The S-101 and other products' parts of the exchange set in `dir` (see `exchangeSetCatalog`), or null if it has none. */
+export async function readExchangeSets(dir: string): Promise<ExchangeSetProducts | null> {
+  const read = await catalogEntries(dir);
+  if (!read) {
+    return null;
+  }
+  const { catalogDir, entries } = read;
   const { cells, files: cellFiles } = cellsOf(
     entries.filter((e) => isProduct(e, S101_PRODUCT, S101_FILE))
   );
