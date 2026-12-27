@@ -579,7 +579,7 @@ export async function findOnlineChartFiles(
   return found;
 }
 
-function isTileDirectory(dirPath: string): boolean {
+export function isTileDirectory(dirPath: string): boolean {
   return (
     fs.existsSync(path.join(dirPath, 'metadata.json')) ||
     fs.existsSync(path.join(dirPath, 'tilemapresource.xml'))

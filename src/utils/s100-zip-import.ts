@@ -9,6 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import unzipper from 'unzipper';
 import { catalogFiles, isSetRootFolder, readExchangeSets } from './s100-exchange-set.js';
+import { isTileDirectory } from './online-charts.js';
 import { CONVERSION_MAX_ENTRIES, extractZipEntries, freeSpace } from './zip-extract.js';
 
 /** A set the user can fix: the message says what is wrong. */
@@ -221,11 +222,17 @@ export async function exchangeSetDirs(dir: string, inSet = false): Promise<strin
       continue;
     }
     const full = path.join(dir, entry.name);
-    const isSet = (await readExchangeSets(full)) !== null;
-    if (isSet) {
+    if (isTileDirectory(full)) {
+      continue;
+    }
+    const products = await readExchangeSets(full);
+    if (products) {
       dirs.push(full);
     }
-    dirs.push(...(await exchangeSetDirs(full, isSet)));
+    // The loader reads no charts inside an S-101 set's folder, only beside a dataset-only set's catalog.
+    if (!products?.s101) {
+      dirs.push(...(await exchangeSetDirs(full, products !== null)));
+    }
   }
   return dirs;
 }
