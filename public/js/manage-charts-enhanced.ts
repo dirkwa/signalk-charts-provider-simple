@@ -76,6 +76,8 @@ interface ZipUploadResponse {
   skipped?: number;
   /** Set when the archive held S-57 or BSB charts, now being converted. */
   chartNumber?: string;
+  /** The folders the archive's S-100 exchange sets were imported as. */
+  exchangeSets?: string[];
 }
 
 interface RepairableChart {
@@ -446,7 +448,7 @@ function renderChartsUI(): void {
         </button>
         ${selectedFolder && selectedFolder !== '/' ? `<button class="btn btn-danger" data-needs="admin" onclick="deleteSelectedFolder()" title="Delete Selected Folder">Delete Folder</button>` : ''}
         <button class="btn btn-primary" data-needs="readwrite" onclick="triggerUpload()" title="Upload charts to ${manageEscapeAttr(selectedFolder ?? '/')}">Upload</button>
-        <button class="btn btn-secondary" data-needs="readwrite" onclick="triggerZipUpload()" title="Upload a ZIP archive to ${manageEscapeAttr(selectedFolder ?? '/')}: its .mbtiles are extracted into the folder, S-57 (ENC) or BSB charts are converted into it">Upload ZIP</button>
+        <button class="btn btn-secondary" data-needs="readwrite" onclick="triggerZipUpload()" title="Upload a ZIP archive to ${manageEscapeAttr(selectedFolder ?? '/')}: its .mbtiles are extracted into the folder, an S-100 exchange set is added to it as it is, S-57 (ENC) or BSB charts are converted into it">Upload ZIP</button>
         <button class="btn btn-icon ${viewMode === 'grid' ? 'active' : ''}" onclick="setViewMode('grid')" title="Grid View">
           <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M3 3h8v8H3zm10 0h8v8h-8zM3 13h8v8H3zm10 0h8v8h-8z"/></svg>
         </button>
@@ -1009,6 +1011,8 @@ function performSimpleZipUpload(formData: FormData, file: File): void {
 
     if (xhr.status === 200 && payload?.chartNumber) {
       showConversionStartedNotification(file.name);
+    } else if (xhr.status === 200 && payload?.exchangeSets?.length) {
+      showExchangeSetNotification(payload.exchangeSets, file.name);
     } else if (xhr.status === 200 && payload?.files?.length) {
       showZipUploadNotification(payload.files.length, file.name);
     } else if (xhr.status === 200) {
@@ -1093,6 +1097,8 @@ async function performChunkedZipUpload(file: File): Promise<void> {
     void loadCharts();
     if (finalPayload?.chartNumber) {
       showConversionStartedNotification(file.name);
+    } else if (finalPayload?.exchangeSets?.length) {
+      showExchangeSetNotification(finalPayload.exchangeSets, file.name);
     } else if (finalPayload?.files?.length) {
       showZipUploadNotification(finalPayload.files.length, file.name);
     } else {
@@ -2330,6 +2336,27 @@ function showZipUploadNotification(chartCount: number, archiveName: string): voi
         <div class="notification-text">
           <div class="notification-title">Archive Extracted</div>
           <div class="notification-message">${chartCount} chart${chartCount !== 1 ? 's' : ''} extracted from ${manageEscapeHtml(archiveName)}</div>
+        </div>
+      </div>
+    </div>
+  `;
+  fadeOutNotification('zipUploadNotification', html);
+}
+
+function showExchangeSetNotification(folders: string[], archiveName: string): void {
+  const what =
+    folders.length === 1
+      ? `S-100 exchange set imported from ${manageEscapeHtml(archiveName)} as ${manageEscapeHtml(folders[0])}`
+      : `${String(folders.length)} S-100 exchange sets imported from ${manageEscapeHtml(archiveName)}`;
+  const html = `
+    <div class="notification-toast" id="zipUploadNotification">
+      <div class="notification-content">
+        <div class="notification-icon success">
+          ${window.getIcon('checkmark')}
+        </div>
+        <div class="notification-text">
+          <div class="notification-title">Exchange Set Imported</div>
+          <div class="notification-message">${what}</div>
         </div>
       </div>
     </div>

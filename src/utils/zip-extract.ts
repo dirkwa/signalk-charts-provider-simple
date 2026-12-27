@@ -394,7 +394,8 @@ export async function extractForConversion(
   );
 }
 
-function freeSpace(dir: string): { maxTotalBytes: number; blockSize: number } {
+/** A budget bounded by the free space in `dir`, charged in its block size. */
+export function freeSpace(dir: string): { maxTotalBytes: number; blockSize: number } {
   try {
     const stats = fs.statfsSync(dir);
     return {

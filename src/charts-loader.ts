@@ -476,7 +476,10 @@ function forecastTime(set: DatasetExchangeSet): { time?: ChartTimeBlock } {
   return { time: { current: true, forecast: true, from, to } };
 }
 
-async function directoryToMapInfo(file: string, identifier: string): Promise<ChartProvider | null> {
+export async function directoryToMapInfo(
+  file: string,
+  identifier: string
+): Promise<ChartProvider | null> {
   let info: Partial<ChartProvider> | null;
 
   const tilemapResource = path.join(file, 'tilemapresource.xml');
