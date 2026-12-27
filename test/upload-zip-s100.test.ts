@@ -260,9 +260,12 @@ describe('ZIP upload of an S-100 exchange set', () => {
   });
 
   it('names a set apart from a set of that name in another folder', async () => {
-    const res = await upload('Noumea.zip', deliveredSet());
+    const first = await upload('Lifou.zip', deliveredSet(), '/Pacific');
+    assert.deepStrictEqual((first.body as { exchangeSets: string[] }).exchangeSets, ['Lifou']);
+    const res = await upload('Lifou.zip', deliveredSet());
     assert.strictEqual(res.statusCode, 200);
-    assert.deepStrictEqual((res.body as { exchangeSets: string[] }).exchangeSets, ['Noumea-2']);
+    assert.deepStrictEqual((res.body as { exchangeSets: string[] }).exchangeSets, ['Lifou-2']);
+    assert.ok(fs.existsSync(path.join(chartPath, 'Pacific', 'Lifou')));
   });
 
   it('never replaces a folder that is not a set', async () => {
@@ -334,6 +337,13 @@ describe('s100ArchiveContents', () => {
     fs.writeFileSync(zip, storedZip(names.map((n) => entry(n))));
     return s100ArchiveContents(zip);
   };
+
+  it('passes over entries that would leave the extraction folder', async () => {
+    assert.deepStrictEqual(
+      await contents(['/101AA00TESTCELL1.000', '../122AA00AREAS.gml', 'C:/x/CATALOG.XML']),
+      { sets: [], datasetsWithoutCatalog: false }
+    );
+  });
 
   it('takes the folder above S100_ROOT as the set', async () => {
     assert.deepStrictEqual(await contents(['A/S100_ROOT/CATALOG.XML', 'B/catalog.xml']), {

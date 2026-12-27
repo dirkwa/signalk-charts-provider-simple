@@ -29,9 +29,16 @@ const S101_CELL = /^101[A-Z0-9]{4}[A-Z0-9_-]{2,}\.\d{3}$/i;
 const S100_DATASET = /^1(02|04|11)[A-Z0-9]{4}[A-Z0-9_-]*\.h5$|^122[A-Z0-9]{4}[A-Z0-9_-]*\.gml$/i;
 const MISSING_SHOWN = 3;
 
-/** Archive junk that is no part of a set: macOS metadata and AppleDouble companions. */
+/**
+ * Entries that are no part of a set: macOS metadata, AppleDouble companions,
+ * and paths that would leave the folder they are extracted into.
+ */
 const isJunk = (entryPath: string): boolean =>
-  entryPath.split('/').some((part) => part === '__MACOSX' || part.startsWith('._'));
+  entryPath.startsWith('/') ||
+  /^[A-Za-z]:/.test(entryPath) ||
+  entryPath
+    .split('/')
+    .some((part) => part === '__MACOSX' || part === '..' || part.startsWith('._'));
 
 export interface S100ArchiveContents {
   /** The folder of each set in the archive, '' for its top: the one holding CATALOG.XML or its S100_ROOT. */
@@ -54,7 +61,11 @@ function holder(entryPath: string, folders: Set<string>): string | undefined {
   if (folders.has('')) {
     return '';
   }
-  for (let dir = path.posix.dirname(entryPath); dir !== '.'; dir = path.posix.dirname(dir)) {
+  for (
+    let dir = path.posix.dirname(entryPath), parent = path.posix.dirname(dir);
+    dir !== '.' && dir !== parent;
+    dir = parent, parent = path.posix.dirname(dir)
+  ) {
     if (folders.has(dir)) {
       return dir;
     }
@@ -266,14 +277,16 @@ export async function promoteSet(
   }
   const backup = hiddenBeside(targetDir, name, 'replaced');
   const replacing = fs.existsSync(live);
-  if (replacing) {
-    await fs.promises.rename(live, backup);
-  }
+  let setAside = false;
   try {
+    if (replacing) {
+      await fs.promises.rename(live, backup);
+      setAside = true;
+    }
     await fs.promises.rename(source, live);
   } catch (err) {
     await fs.promises.rm(source, { recursive: true, force: true });
-    if (replacing) {
+    if (setAside) {
       await fs.promises.rename(backup, live);
     }
     throw err;

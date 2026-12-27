@@ -2072,14 +2072,16 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }
     await refreshChartProviders();
     const dirs = new Set(saved.map((name) => path.resolve(promoteTarget, name)));
+    // Also a set elsewhere whose chart id moved: a new set can take the id its product had.
     for (const [chartId, provider] of Object.entries(chartProviders)) {
-      if (dirs.has(path.resolve(provider._filePath))) {
+      const dir = path.resolve(provider._filePath);
+      if (dirs.has(dir) || (isSet(provider) && before.get(chartId) !== dir)) {
         emitChartDelta(chartId, sanitizeProvider(provider, 2));
       }
     }
     // A product the replaced set had and the new one has not.
-    for (const [chartId, dir] of before) {
-      if (dirs.has(dir) && !(chartId in chartProviders)) {
+    for (const [chartId] of before) {
+      if (!(chartId in chartProviders)) {
         emitChartDelta(chartId, null);
       }
     }
