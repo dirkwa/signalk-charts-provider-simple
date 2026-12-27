@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import unzipper from 'unzipper';
 import { catalogFiles, isSetRootFolder, readExchangeSets } from './s100-exchange-set.js';
-import { isTileDirectory } from './online-charts.js';
+import { directoryToMapInfo } from '../charts-loader.js';
 import { CONVERSION_MAX_ENTRIES, extractZipEntries, freeSpace } from './zip-extract.js';
 
 /** A set the user can fix: the message says what is wrong. */
@@ -222,7 +222,7 @@ export async function exchangeSetDirs(dir: string, inSet = false): Promise<strin
       continue;
     }
     const full = path.join(dir, entry.name);
-    if (isTileDirectory(full)) {
+    if ((await directoryToMapInfo(full, entry.name)) !== null) {
       continue;
     }
     const products = await readExchangeSets(full);
