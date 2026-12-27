@@ -355,11 +355,6 @@ function exchangeSetCatalog(dir: string): string | null {
   return root && catalog ? path.join(dir, root, catalog) : null;
 }
 
-/** Whether `dir` holds an exchange set: a CATALOG.XML in it or in its S100_ROOT. */
-export function hasExchangeSetCatalog(dir: string): boolean {
-  return exchangeSetCatalog(dir) !== null;
-}
-
 /** The dataset entries of the exchange set in `dir` and the catalog's folder, or null without a readable catalog. */
 async function catalogEntries(
   dir: string
