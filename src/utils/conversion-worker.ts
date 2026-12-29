@@ -3,7 +3,8 @@
  * (worker-pool.ts, conversion-process.ts). One worker runs one task at a
  * time: a GDAL call on its own WebAssembly GDAL instance (gdal-wasm.ts,
  * loaded on the worker's first GDAL task), one shard of vector tiles
- * (vector-tile-shard.ts), one raster overview tile, or a chart's coverage.
+ * (vector-tile-shard.ts), one raster overview tile, a chart's coverage, or a
+ * coarser cell's export cut where finer bands cover it (s57-band-overlap.ts).
  */
 
 import fs from 'node:fs';
@@ -13,6 +14,7 @@ import { loadGdalWasm, GdalError, type GdalSource, type GdalWasm } from './gdal-
 import { S57_CATALOGUE_DIR } from './s57-catalogue.js';
 import { composeRasterTile } from './raster-compose.js';
 import { encCoverage } from './s57-coverage.js';
+import { clipExportFile, writeBandCovers, type BandClipTask } from './s57-band-overlap.js';
 import type { ChartCoverage } from './chart-coverage.js';
 import { retryWhenLocked } from './gdal-retry.js';
 import {
@@ -87,6 +89,19 @@ export interface EncCoverageTask {
   chartMaxzoom: number;
 }
 
+/** Each band's coverage from the `M_COVR` exports in `exportDir`, written to `outDir`. */
+export interface BandCoversTask {
+  op: 'band-covers';
+  exportDir: string;
+  outDir: string;
+}
+
+/** A coarser cell's export cut where finer bands cover it (s57-band-overlap.ts). */
+export interface BandClipFileTask {
+  op: 'band-clip';
+  clip: BandClipTask;
+}
+
 export type ConversionTask =
   | S57CellTask
   | GdalTranslateTask
@@ -96,7 +111,9 @@ export type ConversionTask =
   | TileShardTask
   | MergeTilesTask
   | RasterDownsampleTask
-  | EncCoverageTask;
+  | EncCoverageTask
+  | BandCoversTask
+  | BandClipFileTask;
 
 export type TaskResult =
   | {
@@ -114,7 +131,9 @@ export type TaskResult =
   | ({ op: 'tile-shard' } & ShardResult)
   | { op: 'merge-tiles'; tiles: EncodedTile[] }
   | { op: 'raster-downsample'; tile: Uint8Array | null }
-  | { op: 'enc-coverage'; coverage: ChartCoverage | null };
+  | { op: 'enc-coverage'; coverage: ChartCoverage | null }
+  | { op: 'band-covers'; bands: number[] }
+  | { op: 'band-clip'; features: number[] | null };
 
 export type TaskEvent = { kind: 'tiles'; tiles: EncodedTile[] };
 
@@ -239,6 +258,10 @@ async function runTask(id: number, task: ConversionTask): Promise<TaskResult> {
           task.chartMaxzoom
         )
       };
+    case 'band-covers':
+      return { op: 'band-covers', bands: writeBandCovers(task.exportDir, task.outDir) };
+    case 'band-clip':
+      return { op: 'band-clip', features: clipExportFile(task.clip) };
     case 'raster-downsample': {
       const tile = composeRasterTile({ format: 'png', ancestor: null, children: task.children });
       return { op: 'raster-downsample', tile: tile ? new Uint8Array(tile.data) : null };

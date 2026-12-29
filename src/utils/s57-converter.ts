@@ -30,7 +30,13 @@ import {
 } from './local-chart-source.js';
 import { patchS57Mbtiles, setMbtilesDisplayName } from './mbtiles-metadata.js';
 import { addRasterOverviews } from './raster-pyramid.js';
-import { cellZoomRange, exportFileParts } from './s57-band.js';
+import { bandZoomRange, cellZoomRange, detectEncBand, exportFileParts } from './s57-band.js';
+import {
+  bandCoverFile,
+  bandPieces,
+  type BandClipTask,
+  type BandPiece
+} from './s57-band-overlap.js';
 import { COVERAGE_METADATA_KEY } from './chart-coverage.js';
 import {
   exportCellsInContainer,
@@ -379,33 +385,126 @@ function surfaceExportErrorsIfEmpty(geojsonDir: string, chartNumber: string): vo
  * the whole bundle. Cells whose names don't follow the IHO convention (IENC,
  * hand-named) use the user's range. Within it, a feature with a SCAMIN
  * starts at the zoom S-52 shows it at (s57-scamin.ts). Empty exports are
- * skipped.
+ * skipped. An export listed in `pieces` is tiled from its pieces instead
+ * (splitOverlappingBands).
  */
 export function planTileSources(
   geojsonDir: string,
   userMinzoom: number,
-  userMaxzoom: number
+  userMaxzoom: number,
+  pieces: ReadonlyMap<string, readonly ExportPiece[]> = new Map()
 ): TileSource[] {
   const sources = new Map<string, TileSource>();
-  for (const file of fs.readdirSync(geojsonDir).sort()) {
-    if (!file.endsWith('.geojson') && !file.endsWith('.geojson.gz')) {
-      continue;
-    }
-    const fullPath = path.join(geojsonDir, file);
-    if (geojsonContentSize(fullPath) <= 100) {
-      continue;
-    }
-    const { layer, cell } = exportFileParts(file);
-    const { minzoom, maxzoom } = cellZoomRange(cell, userMinzoom, userMaxzoom);
-    if (minzoom > maxzoom) {
-      continue;
-    }
+  const add = (layer: string, minzoom: number, maxzoom: number, file: string): void => {
     const key = `${layer}/${String(minzoom)}/${String(maxzoom)}`;
     const source = sources.get(key) ?? { layer, minzoom, maxzoom, files: [], scamin: true };
-    source.files.push(fullPath);
+    source.files.push(file);
     sources.set(key, source);
+  };
+  for (const file of exportFiles(geojsonDir)) {
+    const fullPath = path.join(geojsonDir, file);
+    const { layer, cell } = exportFileParts(file);
+    const split = pieces.get(fullPath);
+    if (split) {
+      for (const piece of split) {
+        add(layer, piece.minzoom, piece.maxzoom, piece.file);
+      }
+      continue;
+    }
+    const { minzoom, maxzoom } = cellZoomRange(cell, userMinzoom, userMaxzoom);
+    if (minzoom <= maxzoom) {
+      add(layer, minzoom, maxzoom, fullPath);
+    }
   }
   return [...sources.values()];
+}
+
+/** The GDAL exports in `geojsonDir` with features: an empty FeatureCollection is about 100 bytes. */
+function exportFiles(geojsonDir: string): string[] {
+  return fs
+    .readdirSync(geojsonDir)
+    .sort()
+    .filter(
+      (file) =>
+        (file.endsWith('.geojson') || file.endsWith('.geojson.gz')) &&
+        geojsonContentSize(path.join(geojsonDir, file)) > 100
+    );
+}
+
+/** One zoom range of a cell's export, tiled from `file` instead of the export. */
+export interface ExportPiece {
+  minzoom: number;
+  maxzoom: number;
+  file: string;
+}
+
+/**
+ * Cut each coarser cell's export where finer bands cover it, at the zooms
+ * both are tiled at (s57-band-overlap.ts), writing the pieces under
+ * `scratchDir` on the pool's workers. Returns the pieces to tile in place of
+ * each export that was split; an export whose band no finer band overlaps is
+ * tiled as it is.
+ */
+export async function splitOverlappingBands(
+  geojsonDir: string,
+  scratchDir: string,
+  userMinzoom: number,
+  userMaxzoom: number,
+  pool: WorkerPool
+): Promise<Map<string, ExportPiece[]>> {
+  const result = new Map<string, ExportPiece[]>();
+  const coverDir = path.join(scratchDir, 'covers');
+  const { bands } = await pool.run({ op: 'band-covers', exportDir: geojsonDir, outDir: coverDir });
+  if (bands.length === 0) {
+    return result;
+  }
+  const piecesByBand = new Map<number, BandPiece[]>();
+  const tasks: BandClipTask[] = [];
+  for (const file of exportFiles(geojsonDir)) {
+    const { cell } = exportFileParts(file);
+    const band = cell !== null ? detectEncBand(cell) : null;
+    if (band === null) {
+      continue;
+    }
+    let bandSplit = piecesByBand.get(band);
+    if (!bandSplit) {
+      bandSplit = bandPieces(band, userMinzoom, userMaxzoom, bands);
+      piecesByBand.set(band, bandSplit);
+    }
+    if (!bandSplit.some((p) => p.finer.length > 0)) {
+      continue;
+    }
+    const name = file.replace(/\.gz$/, '');
+    tasks.push({
+      file: path.join(geojsonDir, file),
+      bandMaxzoom: bandZoomRange(band, userMinzoom, userMaxzoom).maxzoom,
+      pieces: bandSplit.map((p) => ({
+        minzoom: p.minzoom,
+        maxzoom: p.maxzoom,
+        covers: p.finer.map((b) => bandCoverFile(coverDir, b)),
+        out: path.join(scratchDir, `z${String(p.minzoom)}-${String(p.maxzoom)}`, name)
+      }))
+    });
+  }
+  await forEachConcurrent(tasks, pool.size, async (task) => {
+    const { features } = await pool.run({ op: 'band-clip', clip: task });
+    if (!features) {
+      return;
+    }
+    result.set(
+      task.file,
+      task.pieces
+        .map((p, i) => ({
+          minzoom: p.minzoom,
+          maxzoom: p.maxzoom,
+          file: p.out,
+          features: features[i]
+        }))
+        .filter((p) => p.features > 0)
+        .map(({ minzoom, maxzoom, file }) => ({ minzoom, maxzoom, file }))
+    );
+  });
+  return result;
 }
 
 export const _testInternals = {
@@ -743,7 +842,20 @@ async function tileS57WithWasm(
     );
   }
   await withWorkerPool(tilePool, options.signal, async (pool) => {
-    const sources = planTileSources(geojsonDir, userMinzoom, userMaxzoom);
+    const pieces = await splitOverlappingBands(
+      geojsonDir,
+      path.join(tmpDir, '.band-overlap'),
+      userMinzoom,
+      userMaxzoom,
+      pool
+    );
+    if (pieces.size > 0) {
+      appendLog(
+        chartNumber,
+        `Cut ${String(pieces.size)} layer export(s) of coarser bands where a finer band covers them`
+      );
+    }
+    const sources = planTileSources(geojsonDir, userMinzoom, userMaxzoom, pieces);
     if (sources.length === 0) {
       throw new Error('No valid GeoJSON layers to process');
     }

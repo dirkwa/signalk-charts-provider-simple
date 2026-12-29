@@ -42,6 +42,13 @@ export interface ShardGroup {
 // tiles; never written to a tile.
 const FEATURE_MINZOOM_KEY = '\u0000minzoom';
 
+/**
+ * A feature's SCAMIN zoom worked out before it was cut (s57-band-overlap.ts),
+ * used in place of the zoom its remaining geometry gives; never written to a
+ * tile.
+ */
+export const SCAMIN_ZOOM_KEY = '\u0000scaminZoom';
+
 export interface ShardTask {
   /** The shard's part files, one per bucketing task that wrote to it. */
   files: string[];
@@ -1081,7 +1088,7 @@ export function tileProperties(
     return out;
   }
   for (const [key, value] of Object.entries(props)) {
-    if (value === null || value === undefined) {
+    if (value === null || value === undefined || key === SCAMIN_ZOOM_KEY) {
       continue;
     }
     if (Array.isArray(value)) {
@@ -1168,7 +1175,12 @@ export function bucketFeatures(task: BucketTask): BucketResult {
       features++;
 
       // Recorded after the fields above, so it never shows in the metadata.
-      const own = meta.scamin ? scaminMinzoom(feature) : null;
+      const carried: unknown = feature.properties?.[SCAMIN_ZOOM_KEY];
+      const own = meta.scamin
+        ? typeof carried === 'number'
+          ? carried
+          : scaminMinzoom(feature)
+        : null;
       if (own !== null && own > meta.minzoom) {
         properties[FEATURE_MINZOOM_KEY] = Math.min(meta.maxzoom, own);
       }
