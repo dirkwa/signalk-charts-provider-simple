@@ -77,7 +77,7 @@ describe('masked chart tiles', () => {
       store,
       () => {
         fetches++;
-        return Promise.resolve(upstream);
+        return Promise.resolve(upstream === 'absent' ? upstream : { data: upstream });
       },
       () => now
     );

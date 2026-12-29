@@ -192,20 +192,36 @@ export function tileImageType(data: Uint8Array): string | null {
   return null;
 }
 
-export interface CachedTile {
+/** What a provider said identifies a tile's version, for asking it later whether it changed. */
+export interface TileValidators {
+  etag?: string;
+  lastModified?: string;
+}
+
+/**
+ * A kept tile. `fetchedAt` is when its bytes arrived and names that version
+ * of them; `checkedAt` is when the provider last confirmed them, which is
+ * what makes a tile fresh.
+ */
+export interface CachedTile extends TileValidators {
   data: Buffer;
   fetchedAt: number;
+  checkedAt: number;
 }
 
 interface TileRow {
   tile_data: Uint8Array;
   fetched_at: number | null;
+  checked_at: number | null;
+  etag: string | null;
+  last_modified: string | null;
 }
 
 interface TileStatements {
   select: StatementSync;
   insert: StatementSync;
   pin: StatementSync;
+  confirm: StatementSync;
 }
 
 /** Tiles removed per statement when the cache is over its limit. */
@@ -218,8 +234,9 @@ const CATALOG_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 /**
  * One MBTiles file per catalog entry. Rows are stored in TMS order as the
  * MBTiles spec requires, so the file is a valid chart in its own right; the
- * extra `fetched_at` column decides when a tile is refreshed and which go
- * first when the cache is full, and `pinned` marks the tiles of an area
+ * extra `fetched_at` column decides which go first when the cache is full,
+ * `checked_at` with `etag` and `last_modified` when and how a tile is
+ * refreshed, and `pinned` marks the tiles of an area
  * download, which the limit never removes: the user asked for that area to
  * work offshore.
  */
@@ -278,12 +295,19 @@ export class OnlineTileStore {
             tile_data BLOB NOT NULL,
             fetched_at INTEGER,
             pinned INTEGER NOT NULL DEFAULT 0,
+            checked_at INTEGER,
+            etag TEXT,
+            last_modified TEXT,
             PRIMARY KEY (zoom_level, tile_column, tile_row)
           );
         `);
-        const columns = db.prepare('PRAGMA table_info(tiles)').all() as { name: string }[];
-        if (!columns.some((c) => c.name === 'pinned')) {
-          db.exec('ALTER TABLE tiles ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
+        const columns = new Set(
+          (db.prepare('PRAGMA table_info(tiles)').all() as { name: string }[]).map((c) => c.name)
+        );
+        for (const [name, type] of ADDED_COLUMNS) {
+          if (!columns.has(name)) {
+            db.exec(`ALTER TABLE tiles ADD COLUMN ${name} ${type}`);
+          }
         }
         db.exec('CREATE INDEX IF NOT EXISTS tiles_by_age ON tiles (pinned, fetched_at)');
         db.prepare('INSERT OR IGNORE INTO metadata (name, value) VALUES (?, ?)').run(
@@ -320,19 +344,27 @@ export class OnlineTileStore {
       const db = this.db(catalogId);
       statements = {
         select: db.prepare(
-          'SELECT tile_data, fetched_at FROM tiles WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?'
+          `SELECT tile_data, fetched_at, checked_at, etag, last_modified FROM tiles
+           WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?`
         ),
         // A refresh while browsing must not unpin a tile an area download kept.
         insert: db.prepare(
-          `INSERT INTO tiles (zoom_level, tile_column, tile_row, tile_data, fetched_at, pinned)
-           VALUES (?, ?, ?, ?, ?, ?)
+          `INSERT INTO tiles
+             (zoom_level, tile_column, tile_row, tile_data, fetched_at, checked_at, etag, last_modified, pinned)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT (zoom_level, tile_column, tile_row) DO UPDATE SET
              tile_data = excluded.tile_data,
              fetched_at = excluded.fetched_at,
+             checked_at = excluded.checked_at,
+             etag = excluded.etag,
+             last_modified = excluded.last_modified,
              pinned = MAX(pinned, excluded.pinned)`
         ),
         pin: db.prepare(
           'UPDATE tiles SET pinned = 1 WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?'
+        ),
+        confirm: db.prepare(
+          'UPDATE tiles SET checked_at = ? WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?'
         )
       };
       this.statements.set(catalogId, statements);
@@ -351,9 +383,13 @@ export class OnlineTileStore {
       return null;
     }
     const data = row.tile_data;
+    const fetchedAt = row.fetched_at ?? 0;
     return {
       data: Buffer.from(data.buffer, data.byteOffset, data.byteLength),
-      fetchedAt: row.fetched_at ?? 0
+      fetchedAt,
+      checkedAt: row.checked_at ?? fetchedAt,
+      ...(row.etag === null ? {} : { etag: row.etag }),
+      ...(row.last_modified === null ? {} : { lastModified: row.last_modified })
     };
   }
 
@@ -364,19 +400,38 @@ export class OnlineTileStore {
     y: number,
     data: Uint8Array,
     now: number,
-    pinned = false
+    pinned = false,
+    validators: TileValidators = {}
   ): void {
     // A fetch still in flight when the plugin stopped must not reopen a file.
     if (this.closed) {
       return;
     }
-    this.tileStatements(catalogId).insert.run(z, x, 2 ** z - 1 - y, data, now, pinned ? 1 : 0);
+    this.tileStatements(catalogId).insert.run(
+      z,
+      x,
+      2 ** z - 1 - y,
+      data,
+      now,
+      now,
+      validators.etag ?? null,
+      validators.lastModified ?? null,
+      pinned ? 1 : 0
+    );
     this.writtenSinceCheck += data.byteLength;
     // Measuring every file costs a few queries; once per 1/50th of the limit
     // keeps the overshoot small without doing it for every tile.
     if (this.limitBytes > 0 && this.writtenSinceCheck >= this.limitBytes / 50) {
       this.queueEviction();
     }
+  }
+
+  /** The provider said a kept tile has not changed: it is fresh again from `now`. */
+  confirm(catalogId: string, z: number, x: number, y: number, now: number): void {
+    if (this.closed) {
+      return;
+    }
+    this.tileStatements(catalogId).confirm.run(now, z, x, 2 ** z - 1 - y);
   }
 
   /** Keep a tile out of the limit's reach, for an area download. */
@@ -598,6 +653,14 @@ export class OnlineTileStore {
   }
 }
 
+// Columns later versions added; a file kept by an earlier one gets them on open.
+const ADDED_COLUMNS: readonly (readonly [string, string])[] = [
+  ['pinned', 'INTEGER NOT NULL DEFAULT 0'],
+  ['checked_at', 'INTEGER'],
+  ['etag', 'TEXT'],
+  ['last_modified', 'TEXT']
+];
+
 const AUTO_VACUUM_INCREMENTAL = 2;
 // 4 MB of 4 KB pages: enough to keep pace with eviction, small enough not to stall a turn.
 const VACUUM_PAGES_PER_TURN = 1024;
@@ -613,19 +676,30 @@ function isDamagedDatabase(err: unknown): boolean {
   return typeof code === 'number' && [SQLITE_CORRUPT, SQLITE_NOTADB].includes(code & 0xff);
 }
 
-/** A kept tile older than this is fetched again when the provider answers. */
-export const TILE_REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
+export const DEFAULT_TILE_REFRESH_DAYS = 30;
+/** A kept tile the provider has not confirmed for this long is asked for again, by default. */
+export const TILE_REFRESH_MS = DEFAULT_TILE_REFRESH_DAYS * 24 * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 20_000;
 /** Far above any real map tile; a larger answer is not one. */
 const MAX_TILE_BYTES = 10 * 1024 * 1024;
 /** An OWS exception report is a few hundred bytes; a larger error body is not read. */
 const MAX_ERROR_BYTES = 64 * 1024;
 
+/** A tile's bytes, with what identifies their version when the provider says. */
+export interface FetchedTile extends TileValidators {
+  data: Uint8Array;
+}
+
 /**
- * A tile's bytes; `'absent'` when the provider says it has no tile there,
- * which sparse services do outside their coverage; null when it failed.
+ * Ask for a tile, with the validators of a kept copy if there is one. The
+ * answer is the tile; `'unchanged'` when the provider confirms the kept
+ * copy; `'absent'` when it says it has no tile there, which sparse services
+ * do outside their coverage; null when it failed.
  */
-export type TileFetcher = (url: string) => Promise<Uint8Array | 'absent' | null>;
+export type TileFetcher = (
+  url: string,
+  kept?: TileValidators
+) => Promise<FetchedTile | 'unchanged' | 'absent' | null>;
 
 /**
  * The body, or null once it passes `limit` bytes. Read in chunks, because a
@@ -649,12 +723,20 @@ async function readCapped(res: Response, limit: number): Promise<Uint8Array | nu
 
 /** Fetch one tile; null when the provider fails or answers with something that is not an image. */
 export function httpTileFetcher(userAgent: string): TileFetcher {
-  return async (url) => {
+  return async (url, kept = {}) => {
     try {
       const res = await fetch(url, {
-        headers: { 'User-Agent': userAgent },
+        headers: {
+          'User-Agent': userAgent,
+          ...(kept.etag === undefined ? {} : { 'If-None-Match': kept.etag }),
+          ...(kept.lastModified === undefined ? {} : { 'If-Modified-Since': kept.lastModified })
+        },
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
       });
+      if (res.status === 304) {
+        // Only an answer to a question asked confirms a copy.
+        return kept.etag !== undefined || kept.lastModified !== undefined ? 'unchanged' : null;
+      }
       if (res.status === 404 || res.status === 204) {
         return 'absent';
       }
@@ -672,7 +754,16 @@ export function httpTileFetcher(userAgent: string): TileFetcher {
         return null;
       }
       // WMS servers report errors as XML with a 200 status.
-      return tileImageType(data) ? data : null;
+      if (!tileImageType(data)) {
+        return null;
+      }
+      const etag = res.headers.get('etag');
+      const lastModified = res.headers.get('last-modified');
+      return {
+        data,
+        ...(etag === null ? {} : { etag }),
+        ...(lastModified === null ? {} : { lastModified })
+      };
     } catch {
       return null;
     }
@@ -684,8 +775,10 @@ export type EnsureOutcome = 'kept' | 'fetched' | 'failed' | 'none';
 
 /**
  * Serves proxied tiles: a kept tile when there is a fresh one, otherwise
- * the provider's, which is then kept. A kept tile is served however old it
- * is when the provider cannot be reached, which is the whole point offshore.
+ * the provider's, which is then kept. A kept tile that is due is checked
+ * with the provider, which only sends it again when it changed. A kept tile
+ * is served however old it is when the provider cannot be reached, which is
+ * the whole point offshore.
  * While `mayFetch` says no (a metered or offline link), a plotter gets kept
  * tiles only and the provider is not asked; area downloads, which the user
  * starts, still fetch.
@@ -693,14 +786,19 @@ export type EnsureOutcome = 'kept' | 'fetched' | 'failed' | 'none';
 export class OnlineTileProxy {
   private readonly inFlight = new Map<string, Promise<CachedTile | 'absent' | null>>();
   private readonly generation = new Map<string, number>();
-  private readonly streaming = new Map<string, Promise<Uint8Array | 'absent' | null>>();
+  private readonly streaming = new Map<string, Promise<FetchedTile | 'absent' | null>>();
 
   constructor(
     private readonly store: OnlineTileStore,
     private readonly fetchTile: TileFetcher,
     private readonly now: () => number = Date.now,
-    private readonly mayFetch: () => boolean = () => true
+    private readonly mayFetch: () => boolean = () => true,
+    private readonly refreshMs: number = TILE_REFRESH_MS
   ) {}
+
+  private isFresh(tile: CachedTile): boolean {
+    return this.now() - tile.checkedAt < this.refreshMs;
+  }
 
   async getTile(
     catalogId: string,
@@ -729,13 +827,13 @@ export class OnlineTileProxy {
     } catch {
       // A damaged tile file must not stop the chart showing while online.
     }
-    if (cached && this.now() - cached.fetchedAt < TILE_REFRESH_MS) {
+    if (cached && this.isFresh(cached)) {
       return cached;
     }
     if (!this.mayFetch()) {
       return cached;
     }
-    const fetching = this.fetchAndKeep(catalogId, source, z, x, y).then((tile) =>
+    const fetching = this.fetchAndKeep(catalogId, source, z, x, y, cached).then((tile) =>
       tile === 'absent' ? null : tile
     );
     // An old tile is shown at once and refreshed behind it, so a link that
@@ -757,14 +855,16 @@ export class OnlineTileProxy {
     // Plotters ask for the same tile more than once; the provider is asked once.
     let pending = this.streaming.get(url);
     if (!pending) {
+      // With no kept copy to confirm, a provider has no reason to say 'unchanged'.
       pending = this.fetchTile(url)
+        .then((answer) => (answer === 'unchanged' ? null : answer))
         .catch(() => null)
         .finally(() => this.streaming.delete(url));
       this.streaming.set(url, pending);
     }
-    const data = await pending;
-    return data && data !== 'absent'
-      ? Buffer.from(data.buffer, data.byteOffset, data.byteLength)
+    const answer = await pending;
+    return answer && answer !== 'absent'
+      ? Buffer.from(answer.data.buffer, answer.data.byteOffset, answer.data.byteLength)
       : null;
   }
 
@@ -783,11 +883,16 @@ export class OnlineTileProxy {
       return 'none';
     }
     const cached = this.store.get(catalogId, z, x, y);
-    if (cached && this.now() - cached.fetchedAt < TILE_REFRESH_MS) {
+    if (cached && this.isFresh(cached)) {
       this.store.pin(catalogId, z, x, y);
       return 'kept';
     }
-    const data = await this.fetchAndKeep(catalogId, source, z, x, y, true);
+    const data = await this.fetchAndKeep(catalogId, source, z, x, y, cached, true);
+    // The provider confirmed the copy that was kept.
+    if (cached && data && data !== 'absent' && data.fetchedAt === cached.fetchedAt) {
+      this.store.pin(catalogId, z, x, y);
+      return 'kept';
+    }
     if (!data || data === 'absent') {
       // An old copy is still part of the area the user asked to keep.
       if (cached) {
@@ -815,13 +920,17 @@ export class OnlineTileProxy {
     this.store.clear(catalogId);
   }
 
-  /** The provider's tile, kept on the way through; null when it can't be had. */
+  /**
+   * The provider's tile, kept on the way through; `kept`, checked now, when
+   * the provider confirms it; null when it can't be had.
+   */
   private fetchAndKeep(
     catalogId: string,
     source: OnlineTileSource,
     z: number,
     x: number,
     y: number,
+    kept: CachedTile | null,
     pinned = false
   ): Promise<CachedTile | 'absent' | null> {
     const url = upstreamTileUrl(source, z, x, y);
@@ -834,21 +943,48 @@ export class OnlineTileProxy {
       return existing;
     }
     const generation = this.generation.get(catalogId) ?? 0;
-    const pending: Promise<CachedTile | 'absent' | null> = this.fetchTile(url)
-      .catch(() => null)
-      .then((data) => {
-        if (!data || data === 'absent') {
-          return data;
+    const validators: TileValidators = kept
+      ? {
+          ...(kept.etag === undefined ? {} : { etag: kept.etag }),
+          ...(kept.lastModified === undefined ? {} : { lastModified: kept.lastModified })
         }
+      : {};
+    const pending: Promise<CachedTile | 'absent' | null> = this.fetchTile(url, validators)
+      .catch(() => null)
+      .then((answer) => {
+        const current = (this.generation.get(catalogId) ?? 0) === generation;
+        if (answer === 'unchanged') {
+          if (!kept) {
+            return null;
+          }
+          const checkedAt = this.now();
+          if (current) {
+            try {
+              this.store.confirm(catalogId, z, x, y, checkedAt);
+            } catch {
+              // Not confirmed, the tile is only asked about again next time.
+            }
+          }
+          return { ...kept, checkedAt };
+        }
+        if (!answer || answer === 'absent') {
+          return answer;
+        }
+        const { data, ...fetched } = answer;
         const fetchedAt = this.now();
-        if ((this.generation.get(catalogId) ?? 0) === generation) {
+        if (current) {
           try {
-            this.store.put(catalogId, z, x, y, data, fetchedAt, pinned);
+            this.store.put(catalogId, z, x, y, data, fetchedAt, pinned, fetched);
           } catch {
             // A full disk must not stop the chart showing while online.
           }
         }
-        return { data: Buffer.from(data.buffer, data.byteOffset, data.byteLength), fetchedAt };
+        return {
+          data: Buffer.from(data.buffer, data.byteOffset, data.byteLength),
+          fetchedAt,
+          checkedAt: fetchedAt,
+          ...fetched
+        };
       })
       .finally(() => {
         if (this.inFlight.get(key) === pending) {

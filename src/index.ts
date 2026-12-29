@@ -142,6 +142,7 @@ import {
 import { APPROX_DOWNLOAD_BYTES, APPROX_INDEX_BYTES, LAND_SOURCES } from './utils/land-index.js';
 import { MaskedTiles, maskedCacheText } from './utils/masked-tiles.js';
 import {
+  DEFAULT_TILE_REFRESH_DAYS,
   OnlineTileProxy,
   OnlineTileStore,
   httpTileFetcher,
@@ -679,6 +680,17 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             'so with more areas than fit, only the tiles viewed last stay. 0 keeps everything.',
           minimum: 0,
           default: DEFAULT_ONLINE_CACHE_LIMIT_MB
+        },
+        onlineTileRefreshDays: {
+          type: 'integer',
+          title: 'Check kept online chart tiles after (days)',
+          description:
+            'A kept tile older than this is asked for again the next time a plotter shows it or an area download reaches it. ' +
+            'Providers that say which version a tile is (ETag or Last-Modified) only send it again when it changed; ' +
+            'otherwise it is downloaded again. Without internet, kept tiles are served however old they are.',
+          minimum: 1,
+          maximum: 365,
+          default: DEFAULT_TILE_REFRESH_DAYS
         },
         maskedCacheLimitMB: {
           type: 'integer',
@@ -1442,7 +1454,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         `signalk-charts-provider-simple/${pluginVersion} (+https://github.com/dirkwa/signalk-charts-provider-simple)`
       ),
       Date.now,
-      () => gate.mayFetchCharts()
+      () => gate.mayFetchCharts(),
+      (props.onlineTileRefreshDays ?? DEFAULT_TILE_REFRESH_DAYS) * 24 * 60 * 60 * 1000
     );
     areaDownloader?.cancelAll();
     areaDownloader = new AreaDownloader(onlineTileProxy);

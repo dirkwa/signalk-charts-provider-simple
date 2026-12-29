@@ -94,7 +94,7 @@ describe('AreaDownloader', () => {
     const fetched: string[] = [];
     const downloader = setup((url) => {
       fetched.push(url);
-      return Promise.resolve(PNG);
+      return Promise.resolve({ data: PNG });
     });
     const first = await finished(
       downloader,
@@ -138,7 +138,7 @@ describe('AreaDownloader', () => {
 
   it('reports a failure only once every tile in flight has ended', async () => {
     // One worker fails fast while the other is still waiting on a slow answer.
-    let slow: ((data: Uint8Array | null) => void) | null = null;
+    let slow: ((answer: { data: Uint8Array } | null) => void) | null = null;
     let calls = 0;
     const downloader = setup(() => {
       calls++;
@@ -154,13 +154,15 @@ describe('AreaDownloader', () => {
       await new Promise((r) => setTimeout(r, 1));
     }
     assert.strictEqual(downloader.get(id)?.status, 'running');
-    (slow as ((data: Uint8Array | null) => void) | null)?.(PNG);
+    (slow as ((answer: { data: Uint8Array } | null) => void) | null)?.({ data: PNG });
     const job = await finished(downloader, id);
     assert.strictEqual(job.status, 'failed');
   });
 
   it('stops when cancelled', async () => {
-    const downloader = setup(() => new Promise((resolve) => setTimeout(() => resolve(PNG), 5)));
+    const downloader = setup(
+      () => new Promise((resolve) => setTimeout(() => resolve({ data: PNG }), 5))
+    );
     const { id } = downloader.start({ ...request, minzoom: 8, maxzoom: 12 });
     assert.ok(downloader.cancel(id));
     const job = await finished(downloader, id);
@@ -176,7 +178,7 @@ describe('AreaDownloader', () => {
       await new Promise((r) => setTimeout(r, 5));
       inFlight--;
       written++;
-      return PNG;
+      return { data: PNG };
     });
     const { id } = downloader.start({ ...request, minzoom: 8, maxzoom: 12 });
     await new Promise((r) => setTimeout(r, 12));
@@ -215,7 +217,7 @@ describe('AreaDownloader', () => {
       most = Math.max(most, inFlight);
       await Promise.resolve();
       inFlight--;
-      return PNG;
+      return { data: PNG };
     });
     const started = Date.now();
     const { id } = downloader.start({
@@ -244,7 +246,7 @@ describe('AreaDownloader', () => {
   });
 
   it('paces a provider once, however many charts use it, and stops mid-pause', async () => {
-    const downloader = setup(() => Promise.resolve(PNG));
+    const downloader = setup(() => Promise.resolve({ data: PNG }));
     const limits = { requestsPerSecond: 0.2 };
     const { id } = downloader.start({ ...request, minzoom: 6, maxzoom: 8, limits });
     assert.throws(
@@ -276,7 +278,7 @@ describe('AreaDownloader', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'area-'));
     store = new OnlineTileStore(dir);
     const downloader = new AreaDownloader(
-      new OnlineTileProxy(store, () => Promise.resolve(PNG)),
+      new OnlineTileProxy(store, () => Promise.resolve({ data: PNG })),
       2
     );
     const { id } = downloader.start({
