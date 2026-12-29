@@ -746,8 +746,8 @@ describe('buildTippecanoeCommand (argv stays small regardless of layer count)', 
     const cmd = buildTippecanoeCommand(['-o', '/output/out.mbtiles', '-z', '14'], '/input/.layers');
     assert.doesNotMatch(cmd[2], /exec tippecanoe/);
     const lines = cmd[2].split('\n');
-    const tippecanoeLine = lines.findIndex((l: string) => l.includes('tippecanoe '));
-    const chmodLine = lines.findIndex((l: string) => l.includes('chmod 666'));
+    const tippecanoeLine = lines.findIndex((l) => l.includes('tippecanoe '));
+    const chmodLine = lines.findIndex((l) => l.includes('chmod 666'));
     assert.ok(tippecanoeLine >= 0 && chmodLine >= 0);
     assert.ok(chmodLine > tippecanoeLine, 'chmod must run after tippecanoe, not before');
     assert.match(lines[chmodLine], /chmod 666 '\/output\/out\.mbtiles'/);

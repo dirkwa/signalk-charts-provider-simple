@@ -8,7 +8,7 @@
  * would without this module: no waits, no checks held back.
  */
 
-import type { Context, Delta, Path, ServerAPI } from '@signalk/server-api';
+import type { Context, Path, ServerAPI } from '@signalk/server-api';
 
 export const INTERNET_STATE_PATH = 'network.internet.state';
 export const SIGNALK_INTERNET_PLUGIN_ID = 'signalk-internet';
@@ -49,7 +49,7 @@ export function subscribeInternetState(
       },
       unsubscribes,
       onError,
-      (delta: Delta) => {
+      (delta) => {
         for (const update of delta.updates) {
           if (!('values' in update)) {
             continue;

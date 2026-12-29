@@ -57,7 +57,7 @@ export function parseShape<T extends TSchema>(
   input: unknown,
   res: Response
 ): Static<T> | null {
-  const converted: unknown = Value.Convert(schema, input);
+  const converted = Value.Convert(schema, input);
   if (Value.Check(schema, converted)) {
     return converted;
   }
