@@ -59,7 +59,7 @@ function resolveBudget(preset: CpuBudgetPreset, cpus: number): ResolvedBudget {
   }
 }
 
-let current: ResolvedBudget = resolveBudget('half', cpuCount());
+let current = resolveBudget('half', cpuCount());
 
 /** Apply a budget preset. Called from the plugin's start() with the user's setting. */
 export function setCpuBudget(preset: CpuBudgetPreset | undefined | null): void {

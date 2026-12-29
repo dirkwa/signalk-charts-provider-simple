@@ -35,8 +35,8 @@ export function detectContainerHints(): ContainerHints {
   // tooling consumers shouldn't have to handle "key sometimes absent" on
   // platforms where the value can't be obtained (Windows lacks
   // `process.getuid`; `$HOME` may be unset in stripped environments).
-  const uid: number | null = typeof process.getuid === 'function' ? process.getuid() : null;
-  const homeEnv: string | null = process.env.HOME ?? null;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : null;
+  const homeEnv = process.env.HOME ?? null;
   return {
     isLikelyContainer,
     homeEnv,

@@ -130,11 +130,15 @@ export async function extractTarArchive(
   let nextName: string | null = null;
   let ended = false;
 
-  const closeEntry = (): void => {
+  const closeFile = (): void => {
     if (fd !== null) {
       fs.closeSync(fd);
       fd = null;
     }
+  };
+
+  const closeEntry = (): void => {
+    closeFile();
     if (meta && metaKind) {
       const data = Buffer.concat(meta);
       nextName =
@@ -257,9 +261,7 @@ export async function extractTarArchive(
     }
   } finally {
     stream.destroy();
-    if (fd !== null) {
-      fs.closeSync(fd);
-    }
+    closeFile();
   }
   return written;
 }

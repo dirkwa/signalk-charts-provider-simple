@@ -577,7 +577,7 @@ async function parseTilemapResource(tilemapResource: string): Promise<Partial<Ch
 
 /** `vector_layers` of a metadata.json: top level (mb-util) or inside its `json` string (tippecanoe). */
 function metadataVectorLayers(metadata: Record<string, unknown>): VectorLayer[] | undefined {
-  let layers: unknown = metadata.vector_layers;
+  let layers = metadata.vector_layers;
   if (layers === undefined && typeof metadata.json === 'string') {
     try {
       layers = (JSON.parse(metadata.json) as { vector_layers?: unknown }).vector_layers;
