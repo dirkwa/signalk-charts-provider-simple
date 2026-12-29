@@ -87,6 +87,20 @@ function coveragePolygons(feature: CoverageFeature): CoveragePolygon[] {
 }
 
 /**
+ * The coverage areas (`M_COVR`, `CATCOV` 1) of each cell under `exportRoot`
+ * that the export marked complete. A cell missing a layer GDAL failed on may
+ * leave gaps inside its coverage, so the others are left out.
+ */
+export function coverageByCell(
+  exportRoot: string
+): { cell: string | null; polygons: CoveragePolygon[] }[] {
+  return coverageExports(exportRoot).map(({ file, cell }) => ({
+    cell,
+    polygons: readFeatures(file).flatMap(coveragePolygons)
+  }));
+}
+
+/**
  * The chart's coverage from the `M_COVR` exports of its cells anywhere under
  * `exportRoot`, of each cell the export marked complete: per zoom range the cells are tiled at (cellZoomRange), the
  * tiles their coverage areas fill together. Inside its `M_COVR`, an S-57
@@ -105,8 +119,7 @@ export function encCoverage(
     string,
     { minzoom: number; maxzoom: number; polygons: CoveragePolygon[] }
   >();
-  for (const { file, cell } of coverageExports(exportRoot)) {
-    const polygons = readFeatures(file).flatMap(coveragePolygons);
+  for (const { cell, polygons } of coverageByCell(exportRoot)) {
     if (polygons.length === 0) {
       continue;
     }

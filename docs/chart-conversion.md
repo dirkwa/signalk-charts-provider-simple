@@ -113,6 +113,18 @@ and band, each shown at that band's zooms within the user's range
 (`planTileSources`, with each band's zooms in `s57-band.ts`). The
 tiler builds the whole bundle in one pass, with no per-band runs to join.
 
+Adjacent bands share zooms (band 3 reaches z12, band 4 starts at z10), so
+where both are tiled, only the finer band is kept at each spot
+(`s57-band-overlap.ts`). A coarser cell's export is split into the zoom
+ranges where the same finer bands are tiled, and in each range its
+features are cut away inside those bands' coverage (`M_COVR` of the cells
+exported completely): areas lose the covered part, lines end at its edge,
+points inside it are left out. Otherwise a tile would hold both bands'
+depth areas, land and marks on top of each other, and a plotter could draw
+the coarser chart's deeper water or land over the finer chart's channel.
+A feature with a `SCAMIN` still starts at the same zoom. The container
+toolchain tiles each band in a run of its own and does not cut them.
+
 Within its band's zooms, a feature with an S-57 `SCAMIN` starts only at the
 zoom where S-52 would show it (`s57-scamin.ts`): below that scale no client
 draws it, so overview tiles would only carry it, soundings above all. The
