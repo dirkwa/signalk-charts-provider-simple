@@ -462,7 +462,8 @@ describe('OnlineTileStore and OnlineTileProxy', () => {
       kept && { fetchedAt: kept.fetchedAt, checkedAt: kept.checkedAt, etag: kept.etag },
       { fetchedAt: 500, checkedAt: 500, etag: undefined }
     );
-    store.confirm('depths', 2, 1, 0, 900);
+    assert.ok(kept);
+    store.confirm('depths', 2, 1, 0, kept, 900);
     assert.strictEqual(store.get('depths', 2, 1, 0)?.checkedAt, 900);
   });
 
@@ -772,6 +773,35 @@ describe('OnlineTileProxy for area downloads', () => {
     store.setLimit(1);
     store.evict();
     assert.strictEqual(store.get('depths', 5, 1, 1)?.checkedAt, now);
+  });
+
+  it('writes back a confirmed tile that eviction removed while it was asked about', async () => {
+    let now = 1000;
+    let release: ((answer: 'unchanged') => void) | null = null;
+    const proxy = new OnlineTileProxy(
+      store,
+      (_url, kept) =>
+        kept?.etag === '"v1"'
+          ? new Promise((resolve) => {
+              release = resolve;
+            })
+          : Promise.resolve({ data: PNG, etag: '"v1"' }),
+      () => now
+    );
+    await proxy.getTile('depths', source, 5, 1, 1);
+    now += TILE_REFRESH_MS + 1;
+    const ensuring = proxy.ensureTile('depths', source, 5, 1, 1);
+    await new Promise((r) => setImmediate(r));
+    store.setLimit(1);
+    store.evict();
+    assert.strictEqual(store.get('depths', 5, 1, 1), null);
+    (release as ((answer: 'unchanged') => void) | null)?.('unchanged');
+    assert.strictEqual(await ensuring, 'kept');
+    store.evict();
+    const kept = store.get('depths', 5, 1, 1);
+    assert.deepStrictEqual(kept && [...kept.data], [...PNG]);
+    assert.strictEqual(kept?.fetchedAt, 1000);
+    assert.strictEqual(kept?.checkedAt, now);
   });
 
   it('pins an old kept tile of the area even when its refresh fails', async () => {

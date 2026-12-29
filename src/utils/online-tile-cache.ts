@@ -192,7 +192,6 @@ export function tileImageType(data: Uint8Array): string | null {
   return null;
 }
 
-/** What a provider said identifies a tile's version, for asking it later whether it changed. */
 export interface TileValidators {
   etag?: string;
   lastModified?: string;
@@ -363,8 +362,14 @@ export class OnlineTileStore {
         pin: db.prepare(
           'UPDATE tiles SET pinned = 1 WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?'
         ),
+        // The confirmed copy is written back in case eviction removed it meanwhile.
         confirm: db.prepare(
-          'UPDATE tiles SET checked_at = ? WHERE zoom_level = ? AND tile_column = ? AND tile_row = ?'
+          `INSERT INTO tiles
+             (zoom_level, tile_column, tile_row, tile_data, fetched_at, checked_at, etag, last_modified, pinned)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (zoom_level, tile_column, tile_row) DO UPDATE SET
+             checked_at = excluded.checked_at,
+             pinned = MAX(pinned, excluded.pinned)`
         )
       };
       this.statements.set(catalogId, statements);
@@ -427,11 +432,29 @@ export class OnlineTileStore {
   }
 
   /** The provider said a kept tile has not changed: it is fresh again from `now`. */
-  confirm(catalogId: string, z: number, x: number, y: number, now: number): void {
+  confirm(
+    catalogId: string,
+    z: number,
+    x: number,
+    y: number,
+    kept: CachedTile,
+    now: number,
+    pinned = false
+  ): void {
     if (this.closed) {
       return;
     }
-    this.tileStatements(catalogId).confirm.run(now, z, x, 2 ** z - 1 - y);
+    this.tileStatements(catalogId).confirm.run(
+      z,
+      x,
+      2 ** z - 1 - y,
+      kept.data,
+      kept.fetchedAt,
+      now,
+      kept.etag ?? null,
+      kept.lastModified ?? null,
+      pinned ? 1 : 0
+    );
   }
 
   /** Keep a tile out of the limit's reach, for an area download. */
@@ -685,7 +708,6 @@ const MAX_TILE_BYTES = 10 * 1024 * 1024;
 /** An OWS exception report is a few hundred bytes; a larger error body is not read. */
 const MAX_ERROR_BYTES = 64 * 1024;
 
-/** A tile's bytes, with what identifies their version when the provider says. */
 export interface FetchedTile extends TileValidators {
   data: Uint8Array;
 }
@@ -920,10 +942,6 @@ export class OnlineTileProxy {
     this.store.clear(catalogId);
   }
 
-  /**
-   * The provider's tile, kept on the way through; `kept`, checked now, when
-   * the provider confirms it; null when it can't be had.
-   */
   private fetchAndKeep(
     catalogId: string,
     source: OnlineTileSource,
@@ -960,7 +978,7 @@ export class OnlineTileProxy {
           const checkedAt = this.now();
           if (current) {
             try {
-              this.store.confirm(catalogId, z, x, y, checkedAt);
+              this.store.confirm(catalogId, z, x, y, kept, checkedAt, pinned);
             } catch {
               // Not confirmed, the tile is only asked about again next time.
             }
