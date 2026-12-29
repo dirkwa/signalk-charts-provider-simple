@@ -4,7 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { Cover, bandPieces, clipExportFile, clipGeometry } from '../dist/utils/s57-band-overlap.js';
+import {
+  Cover,
+  bandPieces,
+  clipExportFile,
+  clipGeometry,
+  writeCoverFile
+} from '../dist/utils/s57-band-overlap.js';
 import { SCAMIN_ZOOM_KEY } from '../dist/utils/vector-tile-shard.js';
 import { planTileSources, splitOverlappingBands } from '../dist/utils/s57-converter.js';
 import { withWorkerPool } from '../dist/utils/worker-pool.js';
@@ -43,7 +49,7 @@ function readFC(file: string): Feature[] {
   return (JSON.parse(fs.readFileSync(file, 'utf8')) as { features: Feature[] }).features;
 }
 
-const cover = new Cover([[square(1, 1, 3, 3)]]);
+const cover = Cover.fromLonLat([[square(1, 1, 3, 3)]]);
 
 describe('bandPieces', () => {
   it('splits a coarser band where finer bands start within its zooms', () => {
@@ -110,7 +116,7 @@ describe('clipGeometry', () => {
   });
 
   it('treats a hole in the cover as uncovered', () => {
-    const holed = new Cover([[square(0, 0, 4, 4), square(1, 1, 3, 3)]]);
+    const holed = Cover.fromLonLat([[square(0, 0, 4, 4), square(1, 1, 3, 3)]]);
     const p = { type: 'Point', coordinates: [2, 2] };
     assert.strictEqual(clipGeometry(p, holed), p);
   });
@@ -161,7 +167,7 @@ describe('clipGeometry on lines', () => {
   it('cuts along the edge the tiles draw, straight in Web Mercator', () => {
     // A diagonal from (0, 50) to (2, 52): straight in Web Mercator, it
     // crosses longitude 1 north of latitude 51.
-    const diagonal = new Cover([
+    const diagonal = Cover.fromLonLat([
       [
         [
           [0, 50],
@@ -173,6 +179,33 @@ describe('clipGeometry on lines', () => {
     ]);
     assert.ok(clipGeometry({ type: 'Point', coordinates: [1, 51.005] }, diagonal));
     assert.strictEqual(clipGeometry({ type: 'Point', coordinates: [1, 51.02] }, diagonal), null);
+  });
+
+  it('joins covers where the tiles draw their edges crossing', () => {
+    // Two triangles whose diagonals cross at longitude 1: straight in Web
+    // Mercator they cross north of latitude 51, so the union's lowest point
+    // there lies north of it too.
+    const crossing = Cover.fromLonLat([
+      [
+        [
+          [0, 50],
+          [2, 52],
+          [0, 52],
+          [0, 50]
+        ]
+      ],
+      [
+        [
+          [2, 50],
+          [2, 52],
+          [0, 52],
+          [2, 50]
+        ]
+      ]
+    ]);
+    assert.strictEqual(crossing.polygons.length, 1);
+    assert.ok(clipGeometry({ type: 'Point', coordinates: [1, 51.005] }, crossing));
+    assert.strictEqual(clipGeometry({ type: 'Point', coordinates: [1, 51.02] }, crossing), null);
   });
 });
 
@@ -189,7 +222,7 @@ describe('clipExportFile', () => {
 
   it('cuts each piece by its covers and keeps SCAMIN starts', () => {
     const coverFile = path.join(tmp, 'cover-4.json');
-    fs.writeFileSync(coverFile, JSON.stringify([[square(1, 1, 3, 3)]]));
+    writeCoverFile(coverFile, [[square(1, 1, 3, 3)]]);
     const file = path.join(tmp, 'BOYLAT__US3XX000.geojson');
     writeFC(file, [
       {
@@ -232,7 +265,7 @@ describe('clipExportFile', () => {
 
   it('keeps the SCAMIN zoom of the whole feature on what is left of it', () => {
     const coverFile = path.join(tmp, 'cover-north.json');
-    fs.writeFileSync(coverFile, JSON.stringify([[square(-1, 1, 1, 61)]]));
+    writeCoverFile(coverFile, [[square(-1, 1, 1, 61)]]);
     const file = path.join(tmp, 'COALNE__US3YY000.geojson');
     writeFC(file, [
       {

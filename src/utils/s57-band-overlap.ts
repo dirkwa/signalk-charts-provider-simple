@@ -102,17 +102,23 @@ function mapPositions(coordinates: unknown, f: (p: Position) => Position): unkno
   return coordinates.map((c) => mapPositions(c, f));
 }
 
-/** The covered area of several bands, in Web Mercator, indexed for clipping. */
+function projectPolygons(polygons: CoveragePolygon[]): CoveragePolygon[] {
+  return polygons.map((p) => mapPositions(p, toMercator) as CoveragePolygon);
+}
+
+/**
+ * The covered area of several bands, in Web Mercator, indexed for clipping.
+ * Unions are taken in Web Mercator too: the vertices a union adds where edges
+ * cross then lie where the tiler draws those edges crossing.
+ */
 export class Cover {
   readonly polygons: CoveragePolygon[];
   readonly boxes: Box[];
   readonly box: Box;
 
-  /** `polygons` in longitude and latitude. */
+  /** `polygons` already in Web Mercator. */
   constructor(polygons: CoveragePolygon[]) {
-    this.polygons = polygons
-      .filter((p) => p.length > 0 && p[0].length >= 4)
-      .map((p) => mapPositions(p, toMercator) as CoveragePolygon);
+    this.polygons = polygons.filter((p) => p.length > 0 && p[0].length >= 4);
     this.boxes = this.polygons.map((p) => ringsBox(p));
     this.box = this.boxes.reduce<Box>(
       (all, b) => [
@@ -130,8 +136,8 @@ export class Cover {
    * only makes the cover smaller and faster to test, so a union that fails
    * keeps the polygons as they are.
    */
-  static union(polygons: CoveragePolygon[]): Cover {
-    return new Cover(unionPolygons(polygons));
+  static fromLonLat(polygons: CoveragePolygon[]): Cover {
+    return new Cover(unionPolygons(projectPolygons(polygons)));
   }
 
   contains(p: Position): boolean {
@@ -397,7 +403,7 @@ function readCover(files: readonly string[]): Cover {
     const polygons = files.flatMap(
       (f) => JSON.parse(fs.readFileSync(f, 'utf8')) as CoveragePolygon[]
     );
-    cover = Cover.union(polygons);
+    cover = new Cover(unionPolygons(polygons));
     coverCache.set(key, cover);
   }
   return cover;
@@ -478,10 +484,15 @@ export function writeBandCovers(exportDir: string, outDir: string): number[] {
     if (polygons.length === 0) {
       continue;
     }
-    fs.writeFileSync(bandCoverFile(outDir, band), JSON.stringify(unionPolygons(polygons)));
+    writeCoverFile(bandCoverFile(outDir, band), polygons);
     bands.push(band);
   }
   return bands.sort((a, b) => a - b);
+}
+
+/** Covers are kept on disk in Web Mercator, as `Cover` works on them. */
+export function writeCoverFile(file: string, polygons: CoveragePolygon[]): void {
+  fs.writeFileSync(file, JSON.stringify(unionPolygons(projectPolygons(polygons))));
 }
 
 export function bandCoverFile(dir: string, band: number): string {
