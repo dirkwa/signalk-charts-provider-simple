@@ -4,13 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import {
-  Cover,
-  bandPieces,
-  clipExportFile,
-  clipGeometry,
-  clipLine
-} from '../dist/utils/s57-band-overlap.js';
+import { Cover, bandPieces, clipExportFile, clipGeometry } from '../dist/utils/s57-band-overlap.js';
+import { SCAMIN_ZOOM_KEY } from '../dist/utils/vector-tile-shard.js';
 import { planTileSources, splitOverlappingBands } from '../dist/utils/s57-converter.js';
 import { withWorkerPool } from '../dist/utils/worker-pool.js';
 
@@ -82,7 +77,7 @@ describe('clipGeometry', () => {
     assert.ok(left);
     assert.strictEqual(left.type, 'Polygon');
     const [outer] = left.coordinates as Ring[];
-    assert.strictEqual(ringArea(outer), 3);
+    assert.ok(Math.abs(ringArea(outer) - 3) < 1e-9);
   });
 
   it('drops an area inside the cover', () => {
@@ -121,16 +116,23 @@ describe('clipGeometry', () => {
   });
 });
 
-describe('clipLine', () => {
+describe('clipGeometry on lines', () => {
   it('keeps the parts of a line outside the cover', () => {
-    assert.deepStrictEqual(
-      clipLine(
-        [
+    const left = clipGeometry(
+      {
+        type: 'LineString',
+        coordinates: [
           [0, 2],
           [4, 2]
-        ],
-        cover
-      ),
+        ]
+      },
+      cover
+    );
+    assert.ok(left);
+    assert.strictEqual(left.type, 'MultiLineString');
+    const parts = left.coordinates as [number, number][][];
+    assert.deepStrictEqual(
+      parts.map((part) => part.map(([lon, lat]) => [lon, Math.round(lat * 1e9) / 1e9])),
       [
         [
           [0, 2],
@@ -145,12 +147,32 @@ describe('clipLine', () => {
   });
 
   it('keeps a line that never enters the cover whole', () => {
-    const line: [number, number][] = [
-      [0, 0],
-      [0, 4],
-      [4, 4]
-    ];
-    assert.deepStrictEqual(clipLine(line, cover), [line]);
+    const line = {
+      type: 'LineString',
+      coordinates: [
+        [0, 0],
+        [0, 4],
+        [4, 4]
+      ]
+    };
+    assert.strictEqual(clipGeometry(line, cover), line);
+  });
+
+  it('cuts along the edge the tiles draw, straight in Web Mercator', () => {
+    // A diagonal from (0, 50) to (2, 52): straight in Web Mercator, it
+    // crosses longitude 1 north of latitude 51.
+    const diagonal = new Cover([
+      [
+        [
+          [0, 50],
+          [2, 52],
+          [0, 52],
+          [0, 50]
+        ]
+      ]
+    ]);
+    assert.ok(clipGeometry({ type: 'Point', coordinates: [1, 51.005] }, diagonal));
+    assert.strictEqual(clipGeometry({ type: 'Point', coordinates: [1, 51.02] }, diagonal), null);
   });
 });
 
@@ -205,6 +227,48 @@ describe('clipExportFile', () => {
     assert.deepStrictEqual(
       readFC(high).map((f) => f.properties.n),
       ['out', 'late']
+    );
+  });
+
+  it('keeps the SCAMIN zoom of the whole feature on what is left of it', () => {
+    const coverFile = path.join(tmp, 'cover-north.json');
+    fs.writeFileSync(coverFile, JSON.stringify([[square(-1, 1, 1, 61)]]));
+    const file = path.join(tmp, 'COALNE__US3YY000.geojson');
+    writeFC(file, [
+      {
+        type: 'Feature',
+        properties: { SCAMIN: 300000 },
+        geometry: {
+          type: 'LineString',
+          coordinates: [
+            [0, 0],
+            [0, 60]
+          ]
+        }
+      }
+    ]);
+    const out = path.join(tmp, 'z10-12', 'COALNE__US3YY000.geojson');
+    clipExportFile({
+      file,
+      bandMaxzoom: 12,
+      pieces: [{ minzoom: 10, maxzoom: 12, covers: [coverFile], out }]
+    });
+    const [left] = readFC(out);
+    // At 60° the line starts at z10; the part left near the equator alone
+    // would start at z11.
+    assert.strictEqual(left.properties[SCAMIN_ZOOM_KEY], 10);
+  });
+
+  it('leaves an export it cannot read to the tiler', () => {
+    const file = path.join(tmp, 'DEPARE__US3ZZ000.geojson');
+    fs.writeFileSync(file, '{"type":"FeatureCollection","features":[{"type":');
+    assert.strictEqual(
+      clipExportFile({
+        file,
+        bandMaxzoom: 12,
+        pieces: [{ minzoom: 9, maxzoom: 9, covers: [], out: path.join(tmp, 'broken.geojson') }]
+      }),
+      null
     );
   });
 });
@@ -265,6 +329,6 @@ describe('splitOverlappingBands', () => {
     const rings = clipped.geometry.coordinates as Ring[];
     // The 4x4 area with the finer cell's 2x2 cut out: an outer ring and a hole.
     assert.strictEqual(rings.length, 2);
-    assert.strictEqual(ringArea(rings[0]) - ringArea(rings[1]), 12);
+    assert.ok(Math.abs(ringArea(rings[0]) - ringArea(rings[1]) - 12) < 1e-9);
   });
 });

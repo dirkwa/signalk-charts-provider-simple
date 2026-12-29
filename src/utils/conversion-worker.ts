@@ -133,7 +133,7 @@ export type TaskResult =
   | { op: 'raster-downsample'; tile: Uint8Array | null }
   | { op: 'enc-coverage'; coverage: ChartCoverage | null }
   | { op: 'band-covers'; bands: number[] }
-  | { op: 'band-clip'; features: number[] };
+  | { op: 'band-clip'; features: number[] | null };
 
 export type TaskEvent = { kind: 'tiles'; tiles: EncodedTile[] };
 

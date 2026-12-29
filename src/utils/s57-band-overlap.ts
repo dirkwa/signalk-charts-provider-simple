@@ -20,6 +20,7 @@ import { difference, union, type Geom } from 'polyclip-ts';
 import { BAND_MAX_ZOOM, bandZoomRange, detectEncBand } from './s57-band.js';
 import { coverageByCell } from './s57-coverage.js';
 import { scaminMinzoom } from './s57-scamin.js';
+import { SCAMIN_ZOOM_KEY } from './vector-tile-shard.js';
 import type { CoveragePolygon } from './chart-coverage.js';
 
 type Position = [number, number];
@@ -62,14 +63,56 @@ export function bandPieces(
   return pieces;
 }
 
-/** The covered area of several bands, indexed for clipping. */
+export function unionPolygons(polygons: CoveragePolygon[]): CoveragePolygon[] {
+  if (polygons.length < 2) {
+    return polygons;
+  }
+  try {
+    const [first, ...rest] = polygons;
+    return union(first, ...(rest as Geom[]));
+  } catch {
+    return polygons;
+  }
+}
+
+const DEG = Math.PI / 180;
+const MAX_MERCATOR_LAT = 85.0511287798066;
+
+/**
+ * Latitude to Web Mercator's y, in degrees. Clipping works on these: the
+ * tiler draws every edge straight in Web Mercator, so a cut made there runs
+ * where the finer band's tiles draw its coverage edge.
+ */
+function toMercator(p: Position): Position {
+  const lat = Math.max(-MAX_MERCATOR_LAT, Math.min(MAX_MERCATOR_LAT, p[1]));
+  return [p[0], Math.log(Math.tan(Math.PI / 4 + (lat * DEG) / 2)) / DEG];
+}
+
+function fromMercator(p: Position): Position {
+  return [p[0], (2 * Math.atan(Math.exp(p[1] * DEG)) - Math.PI / 2) / DEG];
+}
+
+function mapPositions(coordinates: unknown, f: (p: Position) => Position): unknown {
+  if (!Array.isArray(coordinates)) {
+    return coordinates;
+  }
+  if (typeof coordinates[0] === 'number') {
+    return f(coordinates as Position);
+  }
+  return coordinates.map((c) => mapPositions(c, f));
+}
+
+/** The covered area of several bands, in Web Mercator, indexed for clipping. */
 export class Cover {
   readonly polygons: CoveragePolygon[];
   readonly boxes: Box[];
   readonly box: Box;
 
+  /** `polygons` in longitude and latitude. */
   constructor(polygons: CoveragePolygon[]) {
-    this.polygons = polygons.filter((p) => p.length > 0 && p[0].length >= 4);
+    this.polygons = polygons
+      .filter((p) => p.length > 0 && p[0].length >= 4)
+      .map((p) => mapPositions(p, toMercator) as CoveragePolygon);
     this.boxes = this.polygons.map((p) => ringsBox(p));
     this.box = this.boxes.reduce<Box>(
       (all, b) => [
@@ -82,17 +125,13 @@ export class Cover {
     );
   }
 
-  /** The union of `polygons`, or the polygons as they are when the union fails. */
+  /**
+   * Overlapping polygons cut a feature just as their union does; the union
+   * only makes the cover smaller and faster to test, so a union that fails
+   * keeps the polygons as they are.
+   */
   static union(polygons: CoveragePolygon[]): Cover {
-    if (polygons.length < 2) {
-      return new Cover(polygons);
-    }
-    try {
-      const [first, ...rest] = polygons;
-      return new Cover(union(first, ...(rest as Geom[])));
-    } catch {
-      return new Cover(polygons);
-    }
+    return new Cover(unionPolygons(polygons));
   }
 
   contains(p: Position): boolean {
@@ -178,9 +217,10 @@ function lerp(a: Position, b: Position, t: number): Position {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 }
 
-/** The parts of `line` outside `cover`. */
-export function clipLine(line: readonly Position[], cover: Cover): Position[][] {
+/** The parts of `line`, in Web Mercator, outside `cover`; null when it is all outside. */
+function clipLine(line: readonly Position[], cover: Cover): Position[][] | null {
   const out: Position[][] = [];
+  let cut = false;
   let current: Position[] | null = null;
   for (let i = 0; i + 1 < line.length; i++) {
     const a = line[i];
@@ -192,6 +232,7 @@ export function clipLine(line: readonly Position[], cover: Cover): Position[][] 
           const t = crossing(a, b, ring[k], ring[k + 1]);
           if (t !== null) {
             cuts.push(t);
+            cut = true;
           }
         }
       }
@@ -205,16 +246,19 @@ export function clipLine(line: readonly Position[], cover: Cover): Position[][] 
       if (outside) {
         current ??= [lerp(a, b, cuts[k])];
         current.push(lerp(a, b, cuts[k + 1]));
-      } else if (current) {
-        out.push(current);
-        current = null;
+      } else {
+        cut = true;
+        if (current) {
+          out.push(current);
+          current = null;
+        }
       }
     }
   }
   if (current) {
     out.push(current);
   }
-  return out;
+  return cut ? out : null;
 }
 
 interface Geometry {
@@ -258,25 +302,42 @@ function multi(type: string, parts: unknown[]): Geometry | null {
  * than a hole.
  */
 export function clipGeometry(geometry: Geometry, cover: Cover): Geometry | null {
-  const box = geometryBox(geometry);
+  const projected: Geometry = {
+    type: geometry.type,
+    coordinates: mapPositions(geometry.coordinates, toMercator)
+  };
+  const box = geometryBox(projected);
   if (!box || !boxesMeet(box, cover.box)) {
     return geometry;
   }
+  const back = (g: Geometry | null): Geometry | null =>
+    g && { type: g.type, coordinates: mapPositions(g.coordinates, fromMercator) };
+  const outside = (p: Position): boolean => !cover.contains(toMercator(p));
   switch (geometry.type) {
     case 'Point':
-      return cover.contains(geometry.coordinates as Position) ? null : geometry;
-    case 'MultiPoint':
-      return multi(
-        'Point',
-        (geometry.coordinates as Position[]).filter((p) => !cover.contains(p))
-      );
+      return outside(geometry.coordinates as Position) ? geometry : null;
+    case 'MultiPoint': {
+      const points = geometry.coordinates as Position[];
+      const left = points.filter(outside);
+      return left.length === points.length ? geometry : multi('Point', left);
+    }
     case 'LineString':
-      return multi('LineString', clipLine(geometry.coordinates as Position[], cover));
-    case 'MultiLineString':
-      return multi(
-        'LineString',
-        (geometry.coordinates as Position[][]).flatMap((l) => clipLine(l, cover))
+    case 'MultiLineString': {
+      const lines =
+        geometry.type === 'LineString'
+          ? [projected.coordinates as Position[]]
+          : (projected.coordinates as Position[][]);
+      const clipped = lines.map((l) => clipLine(l, cover));
+      if (clipped.every((c) => c === null)) {
+        return geometry;
+      }
+      return back(
+        multi(
+          'LineString',
+          clipped.flatMap((c, k) => c ?? [lines[k]])
+        )
       );
+    }
     case 'Polygon':
     case 'MultiPolygon': {
       const near = cover.near(box);
@@ -285,10 +346,10 @@ export function clipGeometry(geometry: Geometry, cover: Cover): Geometry | null 
       }
       try {
         const left = difference(
-          geometry.coordinates as Geom,
+          projected.coordinates as Geom,
           ...near.map((i) => cover.polygons[i] as Geom)
         );
-        return multi('Polygon', left);
+        return back(multi('Polygon', left));
       } catch {
         return geometry;
       }
@@ -313,6 +374,20 @@ interface ExportFeature {
   geometry?: Geometry | null;
 }
 
+/**
+ * The features of a GDAL export, or null when it cannot be read: a cell
+ * whose export failed part-way may leave a broken file, which the tiler skips.
+ */
+function readExport(file: string): ExportFeature[] | null {
+  try {
+    const bytes = fs.readFileSync(file);
+    const text = (file.endsWith('.gz') ? gunzipSync(bytes) : bytes).toString('utf8');
+    return (JSON.parse(text) as { features?: ExportFeature[] }).features ?? [];
+  } catch {
+    return null;
+  }
+}
+
 const coverCache = new Map<string, Cover>();
 
 function readCover(files: readonly string[]): Cover {
@@ -322,7 +397,7 @@ function readCover(files: readonly string[]): Cover {
     const polygons = files.flatMap(
       (f) => JSON.parse(fs.readFileSync(f, 'utf8')) as CoveragePolygon[]
     );
-    cover = files.length > 1 ? Cover.union(polygons) : new Cover(polygons);
+    cover = Cover.union(polygons);
     coverCache.set(key, cover);
   }
   return cover;
@@ -332,12 +407,14 @@ function readCover(files: readonly string[]): Cover {
  * Write each piece of `task.file`: its features, cut away inside the
  * piece's covers. A feature whose SCAMIN keeps it out of a piece's zooms is
  * left out of that piece, so it still appears from the same zoom. Returns
- * the number of features written to each piece.
+ * the number of features written to each piece, or null when the export
+ * cannot be read.
  */
-export function clipExportFile(task: BandClipTask): number[] {
-  const bytes = fs.readFileSync(task.file);
-  const text = (task.file.endsWith('.gz') ? gunzipSync(bytes) : bytes).toString('utf8');
-  const features = (JSON.parse(text) as { features?: ExportFeature[] }).features ?? [];
+export function clipExportFile(task: BandClipTask): number[] | null {
+  const features = readExport(task.file);
+  if (!features) {
+    return null;
+  }
   const scamins = features.map((f) => {
     const z = scaminMinzoom(f);
     return z === null ? null : Math.min(task.bandMaxzoom, z);
@@ -354,16 +431,20 @@ export function clipExportFile(task: BandClipTask): number[] {
         if (scamin !== null && scamin > piece.maxzoom) {
           return;
         }
-        let geometry = feature.geometry ?? null;
-        if (geometry && cover) {
-          geometry = clipGeometry(geometry, cover);
-          if (!geometry) {
-            return;
-          }
+        const whole = feature.geometry ?? null;
+        const geometry = whole && cover ? clipGeometry(whole, cover) : whole;
+        if (whole && !geometry) {
+          return;
         }
+        // What is left of a feature may lie nearer the equator than the
+        // whole, which would start it at a later zoom.
+        const properties =
+          geometry !== whole && scamin !== null
+            ? { ...feature.properties, [SCAMIN_ZOOM_KEY]: scamin }
+            : feature.properties;
         fs.writeSync(
           handle,
-          `${written > 0 ? ',\n' : ''}${JSON.stringify({ ...feature, geometry })}`
+          `${written > 0 ? ',\n' : ''}${JSON.stringify({ ...feature, properties, geometry })}`
         );
         written++;
       });
@@ -397,7 +478,7 @@ export function writeBandCovers(exportDir: string, outDir: string): number[] {
     if (polygons.length === 0) {
       continue;
     }
-    fs.writeFileSync(bandCoverFile(outDir, band), JSON.stringify(Cover.union(polygons).polygons));
+    fs.writeFileSync(bandCoverFile(outDir, band), JSON.stringify(unionPolygons(polygons)));
     bands.push(band);
   }
   return bands.sort((a, b) => a - b);

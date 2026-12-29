@@ -419,7 +419,7 @@ export function planTileSources(
   return [...sources.values()];
 }
 
-/** The non-empty GDAL exports in `geojsonDir`, sorted. */
+/** The GDAL exports in `geojsonDir` with features: an empty FeatureCollection is about 100 bytes. */
 function exportFiles(geojsonDir: string): string[] {
   return fs
     .readdirSync(geojsonDir)
@@ -455,7 +455,7 @@ export async function splitOverlappingBands(
   const result = new Map<string, ExportPiece[]>();
   const coverDir = path.join(scratchDir, 'covers');
   const { bands } = await pool.run({ op: 'band-covers', exportDir: geojsonDir, outDir: coverDir });
-  if (bands.length < 2) {
+  if (bands.length === 0) {
     return result;
   }
   const piecesByBand = new Map<number, BandPiece[]>();
@@ -488,6 +488,9 @@ export async function splitOverlappingBands(
   }
   await forEachConcurrent(tasks, pool.size, async (task) => {
     const { features } = await pool.run({ op: 'band-clip', clip: task });
+    if (!features) {
+      return;
+    }
     result.set(
       task.file,
       task.pieces
