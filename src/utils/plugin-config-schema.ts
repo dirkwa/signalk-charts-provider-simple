@@ -26,6 +26,7 @@ export const PluginConfigSchema = Type.Object({
   cpuBudget: Type.Optional(CpuBudgetPresetSchema),
   conversionEngine: Type.Optional(ConversionEngineSchema),
   onlineCacheLimitMB: Type.Optional(Type.Integer({ minimum: 0 })),
+  onlineTileRefreshDays: Type.Optional(Type.Integer({ minimum: 1, maximum: 365 })),
   maskedCacheLimitMB: Type.Optional(Type.Integer({ minimum: 0 })),
   disableUpdateNotifications: Type.Optional(Type.Boolean()),
   allowMeteredChartDownloads: Type.Optional(Type.Boolean()),

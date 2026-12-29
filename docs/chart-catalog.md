@@ -82,8 +82,13 @@ its tiles. The plugin serves it as a plain tile layer through its own tile
 route instead of handing the plotter the provider's URL: each tile a plotter
 asks for is fetched once and kept in `<dataDir>/online-tile-cache/<catalogId>.mbtiles`,
 so every area the boat has already looked at keeps working with no internet. A
-kept tile is fetched again after 30 days when the provider answers, and served
-however old it is when it does not. WMS layers are requested tile by tile as
+kept tile is asked for again once the provider has not confirmed it for the
+plugin's "Check kept online chart tiles after" setting, and served however old
+it is when the provider does not answer. The plugin keeps
+each tile's `ETag` and `Last-Modified` and sends them as `If-None-Match` and
+`If-Modified-Since`; a `304 Not Modified` keeps the tile and makes it fresh
+again, so only tiles that changed are downloaded. A provider that sends neither
+header has its due tiles downloaded again. WMS layers are requested tile by tile as
 256 px EPSG:3857 `GetMap` images; a WMTS service needs a `tileUrl` pointing at a
 plain `{z}/{x}/{y}` tile cache for the same chart (`{-y}` and `{z-N}` are
 substituted too). Time-varying charts are never kept. A provider that answers
