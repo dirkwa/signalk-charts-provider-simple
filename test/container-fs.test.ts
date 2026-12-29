@@ -20,8 +20,8 @@ describe('withOutputChmod (container output becomes host-writable)', () => {
     assert.strictEqual(cmd[0], 'bash');
     assert.strictEqual(cmd[1], '-c');
     const lines = cmd[2].split('\n');
-    const argvLine = lines.findIndex((l: string) => l.includes('gdaladdo'));
-    const chmodLine = lines.findIndex((l: string) => l.includes('chmod 666'));
+    const argvLine = lines.findIndex((l) => l.includes('gdaladdo'));
+    const chmodLine = lines.findIndex((l) => l.includes('chmod 666'));
     assert.ok(argvLine >= 0 && chmodLine >= 0);
     assert.ok(chmodLine > argvLine, 'chmod must run after the original command, not before');
   });

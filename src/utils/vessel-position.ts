@@ -11,8 +11,7 @@ export interface VesselPosition {
  * position.
  */
 export function readVesselPosition(node: unknown): VesselPosition | null {
-  const value: unknown =
-    node !== null && typeof node === 'object' && 'value' in node ? node.value : node;
+  const value = node !== null && typeof node === 'object' && 'value' in node ? node.value : node;
   if (value === null || typeof value !== 'object') {
     return null;
   }

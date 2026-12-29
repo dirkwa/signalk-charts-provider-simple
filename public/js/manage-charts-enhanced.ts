@@ -157,7 +157,7 @@ let folderStatesData: Record<string, FolderStateInfo> = {};
 let basePath = '';
 let selectedFolder: string | null = null; // null means show all folders
 const VIEW_MODE_STORAGE_KEY = 'manageChartsViewMode';
-let viewMode: 'grid' | 'list' = loadViewMode();
+let viewMode = loadViewMode();
 let refreshInterval: ReturnType<typeof setInterval> | null = null;
 let isUploadInProgress = false;
 
