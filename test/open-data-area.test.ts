@@ -120,7 +120,7 @@ describe('open data area requests', () => {
     );
   });
 
-  it('leaves a newer version of a unit to the user', () => {
+  it('starts nothing for a newer version alone', () => {
     const request = createOpenDataAreaRequest(deps);
     request(IN_WEST, 'x');
     status = 'update_available';

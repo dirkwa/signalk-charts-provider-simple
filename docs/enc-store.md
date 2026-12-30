@@ -130,7 +130,8 @@ A reader checks that these members exist before calling them
   `accepted` is true when either source took the request, `retryAfterMs` is
   the shorter of the two, and `reason` ends in what became of the Open Data
   Charts, as in "no free ENC covers the area; Open Data Charts: downloading
-  the area".
+  the area". A newer version of a unit alone starts no download; it comes
+  with the next unit added, or when the user updates the set.
 
 Compatibility: `apiVersion` changes only with a change readers must know
 about, and a reader should not use an API of a version it does not know.

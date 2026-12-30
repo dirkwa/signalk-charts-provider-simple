@@ -135,7 +135,8 @@ export function createOpenDataAreaRequest(deps: OpenDataAreaDeps): OpenDataAreaR
       );
     } else {
       const { status } = charts.decorate(set);
-      // A newer version of a unit is the user's to download, as for every set.
+      // A newer version alone starts nothing: it comes with the next unit added, or when the
+      // user updates the set.
       if (status === 'up_to_date' || status === 'update_available') {
         return { accepted: true, started: false, reason: 'the area is downloaded', setId: set.id };
       }
