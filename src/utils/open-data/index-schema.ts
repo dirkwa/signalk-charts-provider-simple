@@ -8,7 +8,7 @@
  */
 
 import { Type, type Static } from 'typebox';
-import { Value } from 'typebox/value';
+import { Compile } from 'typebox/compile';
 import { parseUnitId, UNIT_ZOOM, unitId } from './tiles.js';
 
 export const OPEN_DATA_INDEX_SCHEMA_VERSION = 1;
@@ -150,6 +150,15 @@ const UnitSchema = Type.Object({
   s122: Type.Optional(S122Schema)
 });
 
+// Compiled: the index is over 100 MB, and interpreting the schemas for it held the event loop,
+// and with it the whole server, for more than ten seconds on a Raspberry Pi 5.
+const isRegion = Compile(RegionSchema);
+const isUnit = Compile(UnitSchema);
+const isHillshade = Compile(HillshadeSchema);
+const isS101 = Compile(S101Schema);
+const isS102 = Compile(S102Schema);
+const isS122 = Compile(S122Schema);
+
 export type OpenDataOverview = Static<typeof OverviewSchema>;
 export type OpenDataRegion = Static<typeof RegionSchema>;
 export type OpenDataUnit = Static<typeof UnitSchema>;
@@ -185,14 +194,14 @@ function withoutUnreadableExtras(item: unknown): unknown {
   const { hillshade, s101Cells, s102Tiles, s122, ...unit } = item as Record<string, unknown>;
   return {
     ...unit,
-    ...(Value.Check(HillshadeSchema, hillshade) &&
+    ...(isHillshade.Check(hillshade) &&
     hillshade.minzoom >= UNIT_ZOOM &&
     hillshade.minzoom <= hillshade.maxzoom
       ? { hillshade }
       : {}),
-    ...(Value.Check(S101Schema, s101Cells) ? { s101Cells } : {}),
-    ...(Value.Check(S102Schema, s102Tiles) ? { s102Tiles } : {}),
-    ...(Value.Check(S122Schema, s122) ? { s122 } : {})
+    ...(isS101.Check(s101Cells) ? { s101Cells } : {}),
+    ...(isS102.Check(s102Tiles) ? { s102Tiles } : {}),
+    ...(isS122.Check(s122) ? { s122 } : {})
   };
 }
 
@@ -257,7 +266,7 @@ export function interpretOpenDataIndex(raw: unknown): InterpretedOpenDataIndex {
   const regions: OpenDataRegion[] = [];
   const regionIds = new Set<string>();
   for (const item of obj.regions as unknown[]) {
-    if (Value.Check(RegionSchema, item) && !regionIds.has(item.id)) {
+    if (isRegion.Check(item) && !regionIds.has(item.id)) {
       regionIds.add(item.id);
       regions.push(item);
     } else {
@@ -268,7 +277,7 @@ export function interpretOpenDataIndex(raw: unknown): InterpretedOpenDataIndex {
   const unitIds = new Set<string>();
   for (const raw of obj.units as unknown[]) {
     const item = withoutUnreadableExtras(raw);
-    if (Value.Check(UnitSchema, item) && isUsableUnit(item) && !unitIds.has(item.id)) {
+    if (isUnit.Check(item) && isUsableUnit(item) && !unitIds.has(item.id)) {
       unitIds.add(item.id);
       const { s101Cells, s102Tiles, s122, ...rest } = item;
       units.push({
