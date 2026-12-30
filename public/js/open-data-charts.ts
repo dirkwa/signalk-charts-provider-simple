@@ -50,6 +50,8 @@ interface OdcIndexResponse {
   status: { status: string; message: string | null };
   fetchedAt: string | null;
   acknowledged: boolean;
+  /** Whether the settings let other plugins' requests download charts around the vessel. */
+  areaDownloads: boolean;
   index: {
     generated: string | null;
     disclaimer: string | null;
@@ -127,6 +129,7 @@ let odcSets: OdcSet[] = [];
 let odcKind: OdcKind = 'mbtiles';
 let odcActiveId: string | null = null;
 let odcAcknowledged = false;
+let odcAreaDownloads = false;
 let odcPanMode = false;
 let odcPoll: ReturnType<typeof setInterval> | null = null;
 let odcLoadError: string | null = null;
@@ -175,6 +178,14 @@ function odcRenderKind(): void {
   odcRenderLegend();
 }
 
+/** A set built by hand asks for the confirmation; downloads around the vessel have nobody to ask. */
+function odcRenderAreaNote(): void {
+  const note = document.getElementById('odcAreaNote');
+  if (note) {
+    note.hidden = !odcAreaDownloads || odcAcknowledged;
+  }
+}
+
 /** The sets of the tab that is open. */
 function odcKindSets(): OdcSet[] {
   return odcSets.filter((s) => s.kind === odcKind);
@@ -188,6 +199,11 @@ async function odcInit(): Promise<void> {
   }
   output.innerHTML = `
     <div class="odc-banner" id="odcBanner">${ODC_BANNERS[odcKind]}</div>
+    <div class="odc-banner" id="odcAreaNote" hidden>
+      The charts around the vessel are turned on in the settings. They are downloaded once you
+      confirm that these charts are not for navigation.
+      <button class="cc-btn cc-btn-primary" data-needs="readwrite" data-odc-action="acknowledge">Confirm…</button>
+    </div>
     <div class="cc-container">
       <div class="cc-left">
         <div class="cc-list-header">Chart sets</div>
@@ -299,6 +315,8 @@ async function odcLoadIndex(refresh = false): Promise<void> {
     return;
   }
   odcAcknowledged = data.acknowledged;
+  odcAreaDownloads = data.areaDownloads;
+  odcRenderAreaNote();
   if (data.index) {
     odcQualities = data.index.qualities;
     odcUnits.clear();
@@ -1055,22 +1073,31 @@ function odcAcknowledge(): Promise<boolean> {
   });
 }
 
+async function odcEnsureAcknowledged(): Promise<boolean> {
+  if (odcAcknowledged) {
+    return true;
+  }
+  if (!(await odcAcknowledge())) {
+    return false;
+  }
+  try {
+    await odcRequest(`${ODC_API}/acknowledge`, { method: 'POST' });
+  } catch (error) {
+    alert(error instanceof Error ? error.message : String(error));
+    return false;
+  }
+  odcAcknowledged = true;
+  odcRenderAreaNote();
+  return true;
+}
+
 async function odcBuild(): Promise<void> {
   const set = odcActive();
   if (!set) {
     return;
   }
-  if (!odcAcknowledged) {
-    if (!(await odcAcknowledge())) {
-      return;
-    }
-    try {
-      await odcRequest(`${ODC_API}/acknowledge`, { method: 'POST' });
-      odcAcknowledged = true;
-    } catch (error) {
-      alert(error instanceof Error ? error.message : String(error));
-      return;
-    }
+  if (!(await odcEnsureAcknowledged())) {
+    return;
   }
   // A selection change still being saved would otherwise reach the server
   // after the build has started, and be refused while the set is busy.
@@ -1124,6 +1151,9 @@ function odcWireHandlers(output: HTMLElement): void {
         break;
       case 'build':
         void odcBuild();
+        break;
+      case 'acknowledge':
+        void odcEnsureAcknowledged();
         break;
       case 'rename':
         if (set) {

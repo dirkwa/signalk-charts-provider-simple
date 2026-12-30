@@ -5525,7 +5525,13 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       );
     });
 
-    registerOpenDataRoutes(() => openData, readonly, readwrite, router);
+    registerOpenDataRoutes(
+      () => openData,
+      readonly,
+      readwrite,
+      router,
+      () => props.odcAreaDownloads === true
+    );
     registerWfsRoutes(
       {
         sources: wfsSources,
