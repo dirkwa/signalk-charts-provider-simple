@@ -95,7 +95,7 @@ export function validBbox(bbox: unknown): bbox is AreaBbox {
   return lon(w) && lat(s) && lon(e) && lat(n) && (s as number) <= (n as number);
 }
 
-function readSetId(file: string): string | null {
+export function readSetId(file: string): string | null {
   try {
     const json = JSON.parse(fs.readFileSync(file, 'utf8')) as { setId?: unknown };
     return typeof json.setId === 'string' ? json.setId : null;
@@ -104,7 +104,7 @@ function readSetId(file: string): string | null {
   }
 }
 
-function writeSetId(file: string, setId: string): void {
+export function writeSetId(file: string, setId: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${String(process.pid)}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify({ setId }));

@@ -120,6 +120,18 @@ A reader checks that these members exist before calling them
   Ask again when the area changes, and after `retryAfterMs` when the
   answer has one.
 
+  With **Download the Open Data Charts around the vessel** on, the same
+  request also adds the Open Data Charts units reaching the area to the set
+  "Open Data Charts around the vessel", kept by its id in
+  `<dataDir>/open-data-area.json`, and downloads it once the user has
+  confirmed in the Open Data Charts tab that these charts are not for
+  navigation. They are not ENC cells: they reach other plugins as chart
+  tiles (`chartTiles`), so `started` and `setId` stay about the ENC cells.
+  `accepted` is true when either source took the request, `retryAfterMs` is
+  the shorter of the two, and `reason` ends in what became of the Open Data
+  Charts, as in "no free ENC covers the area; Open Data Charts: downloading
+  the area".
+
 Compatibility: `apiVersion` changes only with a change readers must know
 about, and a reader should not use an API of a version it does not know.
 Everything else grows by addition: new fields and methods, never a changed

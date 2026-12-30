@@ -112,6 +112,8 @@ enc-store/<collection>/<CELL>/<CELL>.000, <CELL>.001, …
 
 **ENC around the vessel.** With **Download the ENC cells around the vessel** on (off by default), a plugin can ask for the cells of the area the vessel is in: Under-Keel Awareness does when its **Ask Charts Provider for the ENC around the vessel** is on. The free ENC units reaching that area from the ENC index are added to one chart set, **Around the vessel**, which is downloaded and converted like any other, so its cells are shared and its chart is served. The set only grows along the voyage; edit or delete it in the ENC Charts tab. On a metered, offline or captive connection (see signalk-internet) the download waits until the connection allows.
 
+**Open Data Charts around the vessel.** For waters with no free official ENC, **Download the Open Data Charts around the vessel (not for navigation)** (off by default) does the same with the [Open Data Charts](https://github.com/dirkwa/open-data-charts): the units reaching the area go to one set, **Open Data Charts around the vessel**. Confirm once in the Open Data Charts tab that these charts are not for navigation; until then nothing is downloaded. Under-Keel Awareness reads them with its **Open Data Charts depths** on.
+
 ### Chart tiles
 
 Other plugins read the tiles of the charts served here in-process, through the `chartTiles` PropertyValue, so a secured server needs no token for them. [Collision Alerts](https://www.npmjs.com/package/@signalk/collision-alerts) 0.10 or later uses it: it reads the land areas (`LNDARE`) of your S-57 charts, and a boat whose course to you crosses enough land raises no alarm until its course runs clear. There is nothing to set up: once both plugins run, it is on.
