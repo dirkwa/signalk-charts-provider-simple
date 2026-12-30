@@ -200,6 +200,20 @@ describe('open data area requests', () => {
     assert.strictEqual(started.length, 2);
   });
 
+  it('answers with the error when the set cannot be written', () => {
+    const file = path.join(root, String(n - 1), 'file');
+    fs.writeFileSync(file, '');
+    const request = createOpenDataAreaRequest({
+      ...deps,
+      stateFile: () => path.join(file, 'open-data-area.json')
+    });
+    const failed = request(IN_WEST, 'x');
+    assert.strictEqual(failed?.accepted, false);
+    assert.match(failed.reason, /ENOTDIR|EEXIST|ENOENT/);
+    assert.strictEqual(failed.retryAfterMs, BUSY_RETRY_MS);
+    assert.deepStrictEqual(started, []);
+  });
+
   it('joins both answers, with the ENC download the one a peer reads as started', () => {
     const enc: EncAreaRequestResult = {
       accepted: false,

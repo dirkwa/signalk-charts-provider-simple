@@ -148,6 +148,10 @@ window.handleOpenDataTabActive = function (kind: OdcKind = 'mbtiles'): void {
     return;
   }
   odcRenderKind();
+  if (!odcAcknowledged) {
+    // The settings may have been changed since: the note about the area downloads follows them.
+    void odcLoadIndex();
+  }
   if (changed) {
     // The cached sets of this tab show at once; the request below brings them up to date.
     odcActiveId = odcKindSets()[0]?.id ?? null;

@@ -74,10 +74,7 @@ export function createOpenDataAreaRequest(deps: OpenDataAreaDeps): OpenDataAreaR
     retryAfterMs
   });
 
-  return (bbox, requester) => {
-    if (!deps.enabled()) {
-      return null;
-    }
+  const request = (bbox: unknown, requester: string): EncAreaRequestResult => {
     const charts = deps.charts();
     if (!charts) {
       return { accepted: false, started: false, reason: 'the plugin is not running' };
@@ -166,6 +163,24 @@ export function createOpenDataAreaRequest(deps: OpenDataAreaDeps): OpenDataAreaR
       setId: set.id,
       retryAfterMs: AREA_RETRY_MS
     };
+  };
+
+  return (bbox, requester) => {
+    if (!deps.enabled()) {
+      return null;
+    }
+    try {
+      return request(bbox, requester);
+    } catch (error) {
+      // As on a full disk. The ENC download asked for beside it may be running already, and
+      // its answer must still reach the peer.
+      return {
+        accepted: false,
+        started: false,
+        reason: error instanceof Error ? error.message : String(error),
+        retryAfterMs: BUSY_RETRY_MS
+      };
+    }
   };
 }
 
