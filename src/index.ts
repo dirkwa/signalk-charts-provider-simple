@@ -787,7 +787,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             'For waters with no free official ENC: when another plugin such as signalk-underkeel asks for the charts around the vessel, ' +
             `add the Open Data Charts reaching that area to the set "${OPEN_DATA_AREA_SET_NAME}" and download it. ` +
             'Confirm once in the Open Data Charts tab that these charts are not for navigation; until then nothing is downloaded. ' +
-            'Each unit covers about 40 to 80 km and takes about 50 MB, some up to 300 MB. ' +
+            'A unit covers about 40 to 80 km and takes about 50 MB, some up to 300 MB; ' +
+            'the first one of a region also brings its overview, up to 180 MB. ' +
             'The set only grows along the voyage; edit or delete it in that tab. ' +
             'On a metered, offline or captive internet connection the download waits.',
           default: false
