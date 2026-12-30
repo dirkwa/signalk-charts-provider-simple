@@ -177,6 +177,11 @@ import { serialQueue } from './utils/serial-queue.js';
 import { parseBody, parseShape } from './utils/rest-validation.js';
 import { surfaceChartsToAnnounce } from './utils/open-data/surface-deltas.js';
 import { DEFAULT_OPEN_DATA_INDEX_URL } from './utils/open-data/index-manager.js';
+import {
+  createOpenDataAreaRequest,
+  joinAreaAnswers,
+  OPEN_DATA_AREA_SET_NAME
+} from './utils/open-data/area-request.js';
 import { OpenDataCharts, registerOpenDataRoutes } from './utils/open-data/service.js';
 import {
   getAllConversionProgress as getAllRncProgress,
@@ -772,6 +777,19 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             'When another plugin such as signalk-underkeel asks for the ENC cells around the vessel, add the free ENC units ' +
             'reaching that area to the chart set "Around the vessel" and download it, so its cells are shared and its chart served. ' +
             'The set only grows along the voyage; edit or delete it in the ENC Charts tab. ' +
+            'On a metered, offline or captive internet connection the download waits.',
+          default: false
+        },
+        odcAreaDownloads: {
+          type: 'boolean',
+          title: 'Download the Open Data Charts around the vessel (not for navigation)',
+          description:
+            'For waters with no free official ENC: when another plugin such as signalk-underkeel asks for the charts around the vessel, ' +
+            `add the Open Data Charts reaching that area to the set "${OPEN_DATA_AREA_SET_NAME}" and download it. ` +
+            'Confirm once in the Open Data Charts tab that these charts are not for navigation; until then nothing is downloaded. ' +
+            'A unit covers about 40 to 80 km and takes about 50 MB, some up to 300 MB; ' +
+            'the first one of a region also brings its overview, up to 180 MB. ' +
+            'The set only grows along the voyage; edit or delete it in that tab. ' +
             'On a metered, offline or captive internet connection the download waits.',
           default: false
         },
@@ -5507,7 +5525,13 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       );
     });
 
-    registerOpenDataRoutes(() => openData, readonly, readwrite, router);
+    registerOpenDataRoutes(
+      () => openData,
+      readonly,
+      readwrite,
+      router,
+      () => props.odcAreaDownloads === true
+    );
     registerWfsRoutes(
       {
         sources: wfsSources,
@@ -6383,22 +6407,28 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     return cellsIn(collections, bbox, index ? (extentsOf?.extents ?? new Map()) : new Map());
   }
 
+  // A peer's request is background work: neither an index nor the area's charts are
+  // downloaded while the link's state is still being worked out, as on a metered,
+  // offline or captive link.
+  const mayDownloadArea = (): true | string => {
+    if (internet === null) {
+      return true;
+    }
+    if (internet.deciding()) {
+      return 'the connection is not known yet';
+    }
+    return internet.mayRunBackground() ? true : `it is ${internet.state() ?? 'not known yet'}`;
+  };
+
+  const logArea = (message: string): void => {
+    console.log(`[charts-provider] ${message}`);
+  };
+
   const { request: requestAnyArea, reset: resetAreaRequests } = createAreaRequester({
     enabled: () => props.encAreaDownloads === true,
     index: getEncIndex,
     refreshIndex: refreshEncIndexIfStale,
-    // A peer's request is background work: neither the index nor the area's cells are
-    // downloaded while the link's state is still being worked out, as on a metered,
-    // offline or captive link.
-    mayDownload: () => {
-      if (internet === null) {
-        return true;
-      }
-      if (internet.deciding()) {
-        return 'the connection is not known yet';
-      }
-      return internet.mayRunBackground() ? true : `it is ${internet.state() ?? 'not known yet'}`;
-    },
+    mayDownload: mayDownloadArea,
     // The task asks mayDownload again, so a state that does not allow it waits once more.
     whenAllowed: (task) => {
       const gate = internet;
@@ -6447,9 +6477,16 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     // The data dir is the server's to give from start() on, not while the plugin is built.
     stateFile: () => path.join(app.getDataDirPath(), 'enc-area.json'),
     now: Date.now,
-    log: (message) => {
-      console.log(`[charts-provider] ${message}`);
-    }
+    log: logArea
+  });
+
+  const requestOpenDataArea = createOpenDataAreaRequest({
+    enabled: () => props.odcAreaDownloads === true,
+    charts: () => openData,
+    mayDownload: mayDownloadArea,
+    stateFile: () => path.join(app.getDataDirPath(), 'open-data-area.json'),
+    now: Date.now,
+    log: logArea
   });
 
   // A stopped plugin starts no download, though its routes stay mounted and a peer may
@@ -6458,7 +6495,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     if (stopped) {
       return { accepted: false, started: false, reason: 'Charts Provider is stopped' };
     }
-    return requestAnyArea(bbox, requester);
+    return joinAreaAnswers(requestAnyArea(bbox, requester), requestOpenDataArea(bbox, requester));
   }
 
   // Share a chart set's kept cells in the ENC store, hard linked from its

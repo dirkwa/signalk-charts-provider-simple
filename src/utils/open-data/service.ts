@@ -1275,7 +1275,8 @@ export function registerOpenDataRoutes(
   current: () => OpenDataCharts | null,
   readonly: RouteRegistrar,
   readwrite: RouteRegistrar,
-  admin: RouteRegistrar
+  admin: RouteRegistrar,
+  areaDownloads: () => boolean
 ): void {
   const fail = (res: Response, error: unknown): void => {
     const status = error instanceof UserError ? error.status : 500;
@@ -1331,6 +1332,7 @@ export function registerOpenDataRoutes(
         status,
         fetchedAt: index?.fetchedAt ?? null,
         acknowledged: odc.sets.acknowledged(),
+        areaDownloads: areaDownloads(),
         index: index ? odc.mapPayload(index) : null
       });
     })
