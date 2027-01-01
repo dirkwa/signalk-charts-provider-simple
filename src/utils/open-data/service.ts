@@ -49,6 +49,7 @@ import {
 } from './surfaces.js';
 import { parseUnitId, type UnitTile } from './tiles.js';
 import { UnitCache, type CacheKind } from './unit-cache.js';
+import { formatBytes } from '../format-bytes.js';
 
 export type RunPhase = 'downloading' | 'building' | 'completed' | 'failed' | 'cancelled';
 
@@ -1236,13 +1237,6 @@ function unitTile(id: string): UnitTile {
     throw new Error(`Not a unit id: ${id}`);
   }
   return tile;
-}
-
-export function formatBytes(bytes: number): string {
-  if (bytes >= 1024 ** 3) {
-    return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  }
-  return `${String(Math.max(1, Math.round(bytes / 1024 ** 2)))} MB`;
 }
 
 /** What the routes are registered on; the plugin root router serves the admin-only ones. */

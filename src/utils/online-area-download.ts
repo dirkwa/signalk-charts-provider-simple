@@ -12,7 +12,7 @@ import type {
   OnlineTileSource,
   OnlineTileStore
 } from './online-tile-cache.js';
-import { formatBytes } from './open-data/service.js';
+import { formatBytes } from './format-bytes.js';
 
 /** [west, south, east, north] in degrees; west > east crosses the antimeridian. */
 export type AreaBbox = [number, number, number, number];
