@@ -41,14 +41,16 @@ export function versionedTileUrl(url: string, version: string | undefined): stri
   return `${url}${url.includes('?') ? '&' : '?'}v=${version}`;
 }
 
+// An entity tag is quoted and may itself hold commas or `*`, so the tags are matched, not
+// split. If-None-Match compares weakly, so a `W/` before a tag does not matter.
 function matchesEtag(ifNoneMatch: string | undefined, etag: string): boolean {
   if (!ifNoneMatch) {
     return false;
   }
-  return ifNoneMatch
-    .split(',')
-    .map((tag) => tag.trim().replace(/^W\//, ''))
-    .some((tag) => tag === '*' || tag === etag);
+  if (ifNoneMatch.trim() === '*') {
+    return true;
+  }
+  return ifNoneMatch.match(/"[^"]*"/g)?.includes(etag) ?? false;
 }
 
 // Without a version there is no ETag here: `res.sendFile` gives a tile file its own, and its own 304.

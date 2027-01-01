@@ -77,7 +77,8 @@ describe('tileCaching()', () => {
     for (const ifNoneMatch of [etag, `W/${etag}`, `"other", ${etag}`, '*']) {
       assert.strictEqual(tileCaching('abc', { ifNoneMatch }).notModified, true, ifNoneMatch);
     }
-    for (const ifNoneMatch of ['"other"', '', 'abc']) {
+    // A `*` inside another quoted tag is part of that tag.
+    for (const ifNoneMatch of ['"other"', '', 'abc', '"old,*,tag"']) {
       assert.strictEqual(tileCaching('abc', { ifNoneMatch }).notModified, false, ifNoneMatch);
     }
   });
