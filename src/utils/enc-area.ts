@@ -15,7 +15,7 @@
 import path from 'node:path';
 
 import type { EncIndexUnitRead, EncOutline } from '../catalog/enc-index-schema.js';
-import { OUTLINE_TOLERANCE } from '../catalog/enc-outline.js';
+import { OUTLINE_DECIMALS, OUTLINE_TOLERANCE } from '../catalog/enc-outline.js';
 import type { EncIndexLookup } from './enc-chart-set.js';
 import { parseCellVersion } from './enc-chart-set.js';
 import type { EncCollection } from './enc-store.js';
@@ -69,9 +69,33 @@ function union(a: AreaBbox | undefined, b: AreaBbox): AreaBbox {
 type Position = readonly [number, number];
 type Box = readonly [number, number, number, number];
 
-/** The area as boxes west <= east, two when it crosses the antimeridian. */
-function boxes(bbox: AreaBbox): Box[] {
-  return spans(bbox).map(([west, east]) => [west, bbox[1], east, bbox[3]] as const);
+/**
+ * How far a published outline can lie inside the coverage it stands for:
+ * the simplification tolerance, plus half a unit of the last decimal kept.
+ */
+const OUTLINE_MARGIN = OUTLINE_TOLERANCE + 0.5 / 10 ** OUTLINE_DECIMALS;
+
+/**
+ * The area grown by `OUTLINE_MARGIN`, as boxes west <= east. It is split at
+ * the antimeridian before it grows, so growing never closes the gap of an
+ * area across it, and a side grown past ±180° goes on at the other side.
+ */
+function grownBoxes(bbox: AreaBbox): Box[] {
+  const south = Math.max(-90, bbox[1] - OUTLINE_MARGIN);
+  const north = Math.min(90, bbox[3] + OUTLINE_MARGIN);
+  const out: Box[] = [];
+  for (const [w, e] of spans(bbox)) {
+    const west = w - OUTLINE_MARGIN;
+    const east = e + OUTLINE_MARGIN;
+    out.push([Math.max(-180, west), south, Math.min(180, east), north]);
+    if (west < -180) {
+      out.push([west + 360, south, 180, north]);
+    }
+    if (east > 180) {
+      out.push([-180, south, east - 360, north]);
+    }
+  }
+  return out;
 }
 
 function inBox([lon, lat]: Position, [west, south, east, north]: Box): boolean {
@@ -94,11 +118,20 @@ function cross(o: Position, a: Position, b: Position): number {
   return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
 }
 
+function spansOverlap(a1: number, a2: number, b1: number, b2: number): boolean {
+  return (
+    Math.max(Math.min(a1, a2), Math.min(b1, b2)) <= Math.min(Math.max(a1, a2), Math.max(b1, b2))
+  );
+}
+
 function segmentsMeet(a: Position, b: Position, c: Position, d: Position): boolean {
   const d1 = cross(c, d, a);
   const d2 = cross(c, d, b);
   const d3 = cross(a, b, c);
   const d4 = cross(a, b, d);
+  if (d1 === 0 && d2 === 0 && d3 === 0 && d4 === 0) {
+    return spansOverlap(a[0], b[0], c[0], d[0]) && spansOverlap(a[1], b[1], c[1], d[1]);
+  }
   return (
     ((d1 >= 0 && d2 <= 0) || (d1 <= 0 && d2 >= 0)) && ((d3 >= 0 && d4 <= 0) || (d3 <= 0 && d4 >= 0))
   );
@@ -125,24 +158,21 @@ function ringMeetsBox(ring: readonly Position[], box: Box): boolean {
   return false;
 }
 
-/**
- * Whether an outline reaches `bbox`. The area is grown by the outline's
- * simplification tolerance first, since a simplified outline can lie that
- * far inside the coverage it stands for.
- */
-export function outlineMeets(outline: EncOutline, bbox: AreaBbox): boolean {
-  const grown: AreaBbox = [
-    bbox[0] - OUTLINE_TOLERANCE,
-    bbox[1] - OUTLINE_TOLERANCE,
-    bbox[2] + OUTLINE_TOLERANCE,
-    bbox[3] + OUTLINE_TOLERANCE
-  ];
+function outlineMeetsBoxes(outline: EncOutline, areaBoxes: readonly Box[]): boolean {
   const polygons = outline.type === 'Polygon' ? [outline.coordinates] : outline.coordinates;
-  return boxes(grown).some((box) => polygons.some(([ring]) => ringMeetsBox(ring, box)));
+  return areaBoxes.some((box) => polygons.some(([ring]) => ringMeetsBox(ring, box)));
 }
 
-function unitMeets(unit: EncIndexUnitRead, bbox: AreaBbox): boolean {
-  return bboxesMeet(unit.bbox, bbox) && outlineMeets(unit.outline, bbox);
+/** Whether an outline reaches `bbox`, allowing for `OUTLINE_MARGIN`. */
+export function outlineMeets(outline: EncOutline, bbox: AreaBbox): boolean {
+  return outlineMeetsBoxes(outline, grownBoxes(bbox));
+}
+
+function unitMeets(unit: EncIndexUnitRead, areaBoxes: readonly Box[]): boolean {
+  return (
+    areaBoxes.some((box) => bboxesMeet(unit.bbox, box)) &&
+    outlineMeetsBoxes(unit.outline, areaBoxes)
+  );
 }
 
 /** A cell's extent: its box, and the outlines of the units that list it. */
@@ -151,8 +181,11 @@ export interface CellExtent {
   outlines: EncOutline[];
 }
 
-function meets(extent: CellExtent, bbox: AreaBbox): boolean {
-  return bboxesMeet(extent.bbox, bbox) && extent.outlines.some((o) => outlineMeets(o, bbox));
+function meets(extent: CellExtent, areaBoxes: readonly Box[]): boolean {
+  return (
+    areaBoxes.some((box) => bboxesMeet(extent.bbox, box)) &&
+    extent.outlines.some((o) => outlineMeetsBoxes(o, areaBoxes))
+  );
 }
 
 /** Each cell's extent as the ENC index gives it. */
@@ -172,8 +205,9 @@ export function cellExtents(lookup: Lookup): Map<string, CellExtent> {
 
 /** The units whose outline reaches `bbox`, NOAA's apart, as a chart set selects them. */
 export function unitsIn(lookup: Lookup, bbox: AreaBbox): { noaa: string[]; other: string[] } {
+  const areaBoxes = grownBoxes(bbox);
   const pick = (units: Lookup['noaaUnits']): string[] =>
-    [...units.values()].filter((u) => unitMeets(u, bbox)).map((u) => u.id);
+    [...units.values()].filter((u) => unitMeets(u, areaBoxes)).map((u) => u.id);
   return { noaa: pick(lookup.noaaUnits), other: pick(lookup.otherUnits) };
 }
 
@@ -193,13 +227,14 @@ export function cellsIn(
   bbox: AreaBbox,
   extents: ReadonlyMap<string, CellExtent>
 ): EncAreaCell[] {
+  const areaBoxes = grownBoxes(bbox);
   const best = new Map<string, EncAreaCell>();
   const sorted = [...collections].sort((a, b) => a.id.localeCompare(b.id));
   for (const collection of sorted) {
     for (const cell of collection.cells) {
       const extent = extents.get(cell.name);
       const base = cell.files[0];
-      if ((extent && !meets(extent, bbox)) || !base?.name.endsWith('.000')) {
+      if ((extent && !meets(extent, areaBoxes)) || !base?.name.endsWith('.000')) {
         continue;
       }
       const found: EncAreaCell = {

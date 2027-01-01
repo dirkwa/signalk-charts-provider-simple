@@ -180,6 +180,31 @@ describe('enc-area', () => {
     assert.strictEqual(outlineMeets(east, [-179.9, -17.5, -179.5, -17.2]), false);
   });
 
+  it('allows for rounding besides simplification at an outline edge', () => {
+    const square = unit('fi', 'FI5AAAAA', [20, 59, 21, 60], ['FI5AAAAA']).outline;
+    // 0.0001 simplification plus half of the fifth decimal.
+    assert.strictEqual(outlineMeets(square, [20.5, 60.000104, 20.6, 60.1]), true);
+    assert.strictEqual(outlineMeets(square, [20.5, 60.00011, 20.6, 60.1]), false);
+  });
+
+  it('keeps every longitude of an area across the antimeridian as it grows', () => {
+    const index = lookup([unit('ca', 'CA5AAAAA', [-80, 59, -79, 60], ['CA5AAAAA'])]);
+    assert.deepStrictEqual(unitsIn(index, [20.00005, 59.2, 20, 59.8]), {
+      noaa: [],
+      other: ['CA5AAAAA']
+    });
+    // Grown past 180°, an area goes on at -180°.
+    const west = unit('nz', 'NZ5AAAAA', [-179.9999, -18, -179, -17], ['NZ5AAAAA']).outline;
+    assert.strictEqual(outlineMeets(west, [179.99995, -17.5, 180, -17.2]), true);
+  });
+
+  it('does not take an outline edge in line with an area edge but apart from it', () => {
+    // The outline's east edge lies on 180°, as the area's split edge does, north of the area.
+    const square = unit('fj', 'FJ5AAAAA', [179.9, 10, 180, 11], ['FJ5AAAAA']).outline;
+    assert.strictEqual(outlineMeets(square, [170, -5, -170, 5]), false);
+    assert.strictEqual(outlineMeets(square, [170, 9, -170, 10.5]), true);
+  });
+
   it('finds the stored cells reaching an area, one of each, the newest first', () => {
     const index = lookup([
       unit('fi', 'FI5AAAAA', [20, 59, 21, 60], ['FI5AAAAA']),
