@@ -298,13 +298,17 @@ async function refreshKeptStats(): Promise<void> {
     const { tiles, bytes, tileBytes, usableBytes } = (await res.json()) as {
       tiles: number;
       bytes: number;
-      tileBytes: number;
-      usableBytes: number | null;
+      tileBytes?: number;
+      usableBytes?: number | null;
     };
     if (areaDialog !== dialog) {
       return;
     }
-    dialog.space = usableBytes === null ? null : { tileBytes, usableBytes };
+    // A server that does not report the space leaves the size out of the estimate.
+    dialog.space =
+      typeof tileBytes === 'number' && typeof usableBytes === 'number'
+        ? { tileBytes, usableBytes }
+        : null;
     updateAreaEstimate();
     el.textContent =
       tiles > 0
