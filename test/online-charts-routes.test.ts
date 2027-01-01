@@ -406,6 +406,22 @@ describe('online chart routes', () => {
     const stats = await call(statsRoute, { params: { chartId: 'test-depths' } });
     assert.ok((stats.body as { tiles: number }).tiles >= job.total);
 
+    const coverageRoute = handlers.get('get /online-charts/:chartId/offline/coverage');
+    const coverage = await call(coverageRoute, {
+      params: { chartId: 'test-depths' },
+      query: { zoom: '7', bbox: '177,-18.5,178.5,-17' }
+    });
+    assert.strictEqual(coverage.statusCode, 200);
+    const { cells, cellZoom } = coverage.body as { cells: number[][]; cellZoom: number };
+    assert.strictEqual(cellZoom, 7);
+    assert.ok(cells.length > 0);
+    assert.ok(cells.every(([, , pinned, browsed]) => pinned === 1 && browsed === 0));
+    const invalid = await call(coverageRoute, {
+      params: { chartId: 'test-depths' },
+      query: { zoom: '7', bbox: '177,-17,178.5' }
+    });
+    assert.strictEqual(invalid.statusCode, 400);
+
     const cleared = await call(handlers.get('delete /online-charts/:chartId/offline'), {
       params: { chartId: 'test-depths' }
     });
