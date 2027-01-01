@@ -191,25 +191,28 @@ function drawKeptCoverage(coverage: KeptCoverage): void {
   }
   dialog.keptLayer.clearLayers();
   const perCell = 4 ** (coverage.zoom - coverage.cellZoom);
-  const centre = dialog.map.getCenter().lng;
+  const view = dialog.map.getBounds();
   for (const [x, y, pinned, browsed] of coverage.cells) {
     const west = areaTileLon(x, coverage.cellZoom);
     const east = areaTileLon(x + 1, coverage.cellZoom);
-    // Drawn on the copy of the world the map is looking at.
-    const shift = Math.round((centre - (west + east) / 2) / 360) * 360;
     const share = Math.min(1, (pinned + browsed) / perCell);
-    L.rectangle(
-      [
-        [areaTileLat(y + 1, coverage.cellZoom), west + shift],
-        [areaTileLat(y, coverage.cellZoom), east + shift]
-      ],
-      {
-        stroke: false,
-        fillColor: pinned >= browsed ? '#2e7d32' : '#1565c0',
-        fillOpacity: 0.15 + 0.45 * share,
-        interactive: false
-      }
-    ).addTo(dialog.keptLayer);
+    // A map zoomed far out shows the world more than once.
+    const first = Math.ceil((view.getWest() - east) / 360);
+    const last = Math.floor((view.getEast() - west) / 360);
+    for (let copy = first; copy <= last; copy++) {
+      L.rectangle(
+        [
+          [areaTileLat(y + 1, coverage.cellZoom), west + copy * 360],
+          [areaTileLat(y, coverage.cellZoom), east + copy * 360]
+        ],
+        {
+          stroke: false,
+          fillColor: pinned >= browsed ? '#2e7d32' : '#1565c0',
+          fillOpacity: 0.15 + 0.45 * share,
+          interactive: false
+        }
+      ).addTo(dialog.keptLayer);
+    }
   }
 }
 
@@ -509,9 +512,12 @@ async function showOfflineArea(
     referrerPolicy: 'origin',
     attribution: '&copy; OpenStreetMap contributors'
   }).addTo(map);
+  // Showing a tile keeps it, so the overlay is due again once they have arrived.
   L.tileLayer(`${AREA_TILE_BASE}/${encodeURIComponent(chartId)}/{z}/{x}/{y}`, {
     maxZoom: 18
-  }).addTo(map);
+  })
+    .on('load', queueKeptCoverage)
+    .addTo(map);
   areaDialog = {
     chartId,
     minzoom: lowest,
