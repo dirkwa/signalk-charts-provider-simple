@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+  AREA_RESERVE_BYTES,
   AreaDownloadError,
   AreaDownloader,
   MAX_AREA_TILES,
   MAX_COVERAGE_CELLS,
   areaTiles,
   countAreaTiles,
+  expectedTileBytes,
   keptCoverage,
   type AreaBbox,
   type AreaDownloadJob
@@ -74,10 +76,11 @@ describe('AreaDownloader', () => {
     }
   });
 
-  function setup(fetchTile: TileFetcher): AreaDownloader {
+  function setup(fetchTile: TileFetcher, freeBytes?: () => number | null): AreaDownloader {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'area-'));
     store = new OnlineTileStore(dir);
-    return new AreaDownloader(new OnlineTileProxy(store, fetchTile), 2);
+    const disk = freeBytes && { store, freeBytes };
+    return new AreaDownloader(new OnlineTileProxy(store, fetchTile), 2, disk);
   }
 
   async function finished(downloader: AreaDownloader, id: string): Promise<AreaDownloadJob> {
@@ -275,6 +278,85 @@ describe('AreaDownloader', () => {
     );
     downloader.start({ ...request, minzoom: 6, maxzoom: 9, limits: { maxTiles: total } });
     downloader.cancelAll();
+  });
+
+  const outOfSpace = (err: unknown) => err instanceof AreaDownloadError && err.status === 507;
+
+  it('refuses an area that would eat into the space left for the server', () => {
+    const needed = countAreaTiles(FIJI, 6, 9) * expectedTileBytes({ tiles: 0, bytes: 0 });
+    let free = AREA_RESERVE_BYTES + needed - 1;
+    const downloader = setup(
+      () => new Promise(() => {}),
+      () => free
+    );
+    assert.throws(() => downloader.start({ ...request, minzoom: 6, maxzoom: 9 }), outOfSpace);
+    assert.deepStrictEqual(downloader.list(), []);
+    free++;
+    downloader.start({ ...request, minzoom: 6, maxzoom: 9 });
+    downloader.cancelAll();
+  });
+
+  it('checks the space against a new file when the kept one is damaged', () => {
+    const downloader = setup(
+      () => new Promise(() => {}),
+      () => Number.MAX_SAFE_INTEGER
+    );
+    const file = path.join(dir ?? '', 'depths.mbtiles');
+    fs.writeFileSync(file, 'not a database');
+    const job = downloader.start({ ...request, minzoom: 6, maxzoom: 9 });
+    assert.strictEqual(job.status, 'running');
+    assert.strictEqual(fs.readFileSync(`${file}.damaged`, 'utf8'), 'not a database');
+    downloader.cancelAll();
+  });
+
+  it('refuses nothing when the free space cannot be told', () => {
+    const downloader = setup(
+      () => new Promise(() => {}),
+      () => null
+    );
+    downloader.start({ ...request, minzoom: 6, maxzoom: 9 });
+    downloader.cancelAll();
+  });
+
+  it('needs no space for tiles kept already, also across the antimeridian', async () => {
+    let free = Number.MAX_SAFE_INTEGER;
+    const downloader = setup(
+      () => Promise.resolve({ data: PNG }),
+      () => free
+    );
+    const area = { ...request, bbox: [178, -18, -178, -16] as AreaBbox, minzoom: 6 };
+    await finished(downloader, downloader.start({ ...area, maxzoom: 9 }).id);
+    free = 0;
+    const again = await finished(downloader, downloader.start({ ...area, maxzoom: 9 }).id);
+    assert.strictEqual(again.status, 'completed');
+    assert.throws(() => downloader.start({ ...area, maxzoom: 10 }), outOfSpace);
+  });
+
+  it('stops a running download once the disk runs low, and keeps its tiles', async () => {
+    let free = Number.MAX_SAFE_INTEGER;
+    const downloader = setup(
+      () => {
+        free = AREA_RESERVE_BYTES - 1;
+        return Promise.resolve({ data: PNG });
+      },
+      () => free
+    );
+    const job = await finished(
+      downloader,
+      downloader.start({ ...request, minzoom: 8, maxzoom: 12 }).id
+    );
+    assert.strictEqual(job.status, 'failed');
+    assert.match(job.error ?? '', /free on the server's disk/);
+    assert.ok(job.fetched >= 200 && job.fetched < job.total);
+    assert.strictEqual(store?.stats('depths').tiles, job.fetched);
+  });
+
+  it("judges a tile's size by the chart's own once enough are kept", () => {
+    assert.strictEqual(expectedTileBytes({ tiles: 100, bytes: 1_000_000 }), 10_000);
+    assert.strictEqual(
+      expectedTileBytes({ tiles: 2, bytes: 2 }),
+      expectedTileBytes({ tiles: 0, bytes: 0 })
+    );
   });
 
   it('counts levels a service does not offer as done, not failed', async () => {

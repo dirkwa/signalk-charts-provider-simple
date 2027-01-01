@@ -12,12 +12,23 @@ import type {
   OnlineTileSource,
   OnlineTileStore
 } from './online-tile-cache.js';
+import { formatBytes } from './open-data/service.js';
 
 /** [west, south, east, north] in degrees; west > east crosses the antimeridian. */
 export type AreaBbox = [number, number, number, number];
 
-/** The most tiles one download may ask for: a few gigabytes of chart at most. */
-export const MAX_AREA_TILES = 100_000;
+/**
+ * The most tiles one download may ask for. The free space bounds what fits;
+ * this keeps one click from asking a provider for so much that it locks the boat out.
+ */
+export const MAX_AREA_TILES = 250_000;
+/** Left free on the disk, which the Signal K server runs on as well. */
+export const AREA_RESERVE_BYTES = 2 * 1024 ** 3;
+/** What a tile is taken to need until enough of the chart's own are kept to tell. */
+const ASSUMED_TILE_BYTES = 50 * 1024;
+const TILES_TO_TELL = 50;
+/** Downloaded tiles between two looks at the free space. */
+const SPACE_CHECK_EVERY = 200;
 const CONCURRENCY = 4;
 /** Consecutive failures after which the provider is taken to be unreachable. */
 const GIVE_UP_AFTER = 25;
@@ -137,6 +148,35 @@ export function* areaTiles(
   }
 }
 
+/** How many tiles of an area are kept already, so downloading it again needs no space for them. */
+function countKeptAreaTiles(
+  store: OnlineTileStore,
+  catalogId: string,
+  bbox: AreaBbox,
+  minzoom: number,
+  maxzoom: number
+): number {
+  let total = 0;
+  for (let z = minzoom; z <= maxzoom; z++) {
+    for (const columns of columnRanges(bbox, z)) {
+      total += store.countKept(catalogId, z, columns, rowRange(bbox, z));
+    }
+  }
+  return total;
+}
+
+/** The space a chart's tile takes, from the ones kept already. */
+export function expectedTileBytes({ tiles, bytes }: { tiles: number; bytes: number }): number {
+  return tiles >= TILES_TO_TELL ? bytes / tiles : ASSUMED_TILE_BYTES;
+}
+
+/** The disk kept tiles land on. */
+export interface AreaDisk {
+  store: OnlineTileStore;
+  /** Null when the free space cannot be told; nothing is refused for it then. */
+  freeBytes: () => number | null;
+}
+
 export type AreaDownloadStatus = 'running' | 'completed' | 'cancelled' | 'failed';
 
 export interface AreaDownloadJob {
@@ -168,7 +208,14 @@ export interface AreaDownloadRequest {
   limits?: AreaDownloadLimits;
 }
 
-export class AreaDownloadError extends Error {}
+export class AreaDownloadError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400
+  ) {
+    super(message);
+  }
+}
 
 /** Runs area downloads, one at a time per chart, a few tiles at a time. */
 export class AreaDownloader {
@@ -178,7 +225,8 @@ export class AreaDownloader {
 
   constructor(
     private readonly proxy: OnlineTileProxy,
-    private readonly concurrency = CONCURRENCY
+    private readonly concurrency = CONCURRENCY,
+    private readonly disk?: AreaDisk
   ) {}
 
   start(req: AreaDownloadRequest): AreaDownloadJob {
@@ -203,6 +251,7 @@ export class AreaDownloader {
     ) {
       throw new AreaDownloadError('An area of this chart is already downloading');
     }
+    this.checkSpace(req, total);
     const job: AreaDownloadJob = {
       id: randomUUID(),
       chartId: req.chartId,
@@ -224,6 +273,48 @@ export class AreaDownloader {
     );
     this.runs.set(job.id, run);
     return job;
+  }
+
+  private checkSpace(
+    { catalogId, bbox, minzoom, maxzoom }: AreaDownloadRequest,
+    total: number
+  ): void {
+    const free = this.disk?.freeBytes() ?? null;
+    if (!this.disk || free === null) {
+      return;
+    }
+    const { store } = this.disk;
+    const read = () => ({
+      kept: countKeptAreaTiles(store, catalogId, bbox, minzoom, maxzoom),
+      stats: store.stats(catalogId)
+    });
+    let cache: ReturnType<typeof read>;
+    try {
+      cache = read();
+    } catch {
+      // A damaged file is moved aside as it is read, so a second read sees its
+      // replacement. One that still cannot be read counts as empty, which only
+      // makes the estimate larger.
+      try {
+        cache = read();
+      } catch {
+        cache = { kept: 0, stats: { tiles: 0, bytes: 0 } };
+      }
+    }
+    const missing = total - cache.kept;
+    const needed = missing * expectedTileBytes(cache.stats);
+    if (missing > 0 && free - needed < AREA_RESERVE_BYTES) {
+      throw new AreaDownloadError(
+        `This area needs about ${formatBytes(needed)}, but the server's disk has ${formatBytes(free)} free and ${formatBytes(AREA_RESERVE_BYTES)} of that is kept for the server; choose a smaller area or a lower zoom level, or free some space.`,
+        507
+      );
+    }
+  }
+
+  /** The estimate can be off and other downloads fill the disk too, so a running one keeps looking. */
+  private diskIsFull(): boolean {
+    const free = this.disk?.freeBytes() ?? null;
+    return free !== null && free < AREA_RESERVE_BYTES;
   }
 
   cancel(id: string): boolean {
@@ -305,11 +396,17 @@ export class AreaDownloader {
           consecutiveFailures++;
           if (consecutiveFailures >= GIVE_UP_AFTER) {
             gaveUp = true;
+            job.error =
+              'The chart provider stopped answering: check the internet connection, or pick a lower highest zoom if the chart has no tiles that close';
           }
         } else {
           consecutiveFailures = 0;
           if (outcome === 'fetched') {
             job.fetched++;
+            if (job.fetched % SPACE_CHECK_EVERY === 0 && this.diskIsFull()) {
+              gaveUp = true;
+              job.error = `Stopped with less than ${formatBytes(AREA_RESERVE_BYTES)} free on the server's disk; the tiles downloaded so far are kept`;
+            }
           }
         }
       }
@@ -319,8 +416,6 @@ export class AreaDownloader {
     await Promise.all(Array.from({ length: workers }, () => worker()));
     if (gaveUp) {
       job.status = 'failed';
-      job.error =
-        'The chart provider stopped answering: check the internet connection, or pick a lower highest zoom if the chart has no tiles that close';
     } else {
       job.status = this.cancelled.has(job.id) ? 'cancelled' : 'completed';
     }

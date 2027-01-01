@@ -8,7 +8,7 @@
 const AREA_API_BASE = '/plugins/signalk-charts-provider-simple';
 const AREA_TILE_BASE = '/signalk/v1/api/resources/charts';
 /** Matches MAX_AREA_TILES on the server, which has the final say. */
-const AREA_MAX_TILES = 100_000;
+const AREA_MAX_TILES = 250_000;
 const AREA_MAX_LAT = 85.0511287798066;
 
 type AreaBbox = [number, number, number, number];
@@ -39,6 +39,8 @@ interface AreaDialogState {
   jobId: string | null;
   /** The download on show, kept after it ends so its outcome stays visible. */
   shownJobId: string | null;
+  /** What a tile of this chart takes on the server's disk, and what a download may fill there. */
+  space: { tileBytes: number; usableBytes: number } | null;
   /** Where the kept tiles are drawn on the map. */
   keptLayer: L.LayerGroup | null;
   keptTimer: ReturnType<typeof setTimeout> | null;
@@ -146,6 +148,25 @@ function selectedZooms(): { from: number; to: number } {
   return { from, to };
 }
 
+/**
+ * What the tiles take on the server's disk. Tiles kept already need nothing
+ * more, which only the server counts, so a tight disk warns here and the
+ * server decides.
+ */
+function areaSpace(count: number, space: AreaDialogState['space']): { text: string; full: boolean } {
+  if (!space) {
+    return { text: '.', full: false };
+  }
+  const bytes = count * space.tileBytes;
+  const size = `, up to about ${areaFormatBytes(bytes)}.`;
+  return bytes > space.usableBytes
+    ? {
+        text: `${size} The server's disk has room for ${areaFormatBytes(space.usableBytes)}, so this fits only if enough of it is kept already.`,
+        full: true
+      }
+    : { text: size, full: false };
+}
+
 function updateAreaEstimate(): void {
   if (!areaDialog?.map) {
     return;
@@ -168,10 +189,11 @@ function updateAreaEstimate(): void {
     requestsPerSecond === null
       ? ''
       : ` This provider asks for downloads to go slowly, so it takes about ${areaFormatDuration(count / requestsPerSecond)}.`;
+  const { text: size, full } = areaSpace(count, areaDialog.space);
   estimate.textContent = tooMany
     ? `${count.toLocaleString()} tiles: too many. Zoom the map in or lower the last zoom level (at most ${maxTiles.toLocaleString()}).`
-    : `${count === 1 ? '1 tile' : `${count.toLocaleString()} tiles`} in the visible area.${pace}`;
-  estimate.classList.toggle('area-too-many', tooMany);
+    : `${count === 1 ? '1 tile' : `${count.toLocaleString()} tiles`} in the visible area${size}${pace}`;
+  estimate.classList.toggle('area-too-many', tooMany || full);
   start.disabled = tooMany || areaDialog.jobId !== null;
 }
 
@@ -261,25 +283,40 @@ function queueKeptCoverage(): void {
 }
 
 async function refreshKeptStats(): Promise<void> {
-  if (!areaDialog) {
+  const dialog = areaDialog;
+  if (!dialog) {
     return;
   }
   const el = areaEl('areaKept');
   try {
     const res = await fetch(
-      `${AREA_API_BASE}/online-charts/${encodeURIComponent(areaDialog.chartId)}/offline`
+      `${AREA_API_BASE}/online-charts/${encodeURIComponent(dialog.chartId)}/offline`
     );
     if (!res.ok || !el) {
       return;
     }
-    const { tiles, bytes } = (await res.json()) as { tiles: number; bytes: number };
+    const { tiles, bytes, tileBytes, usableBytes } = (await res.json()) as {
+      tiles: number;
+      bytes: number;
+      tileBytes?: number;
+      usableBytes?: number | null;
+    };
+    if (areaDialog !== dialog) {
+      return;
+    }
+    // A server that does not report the space leaves the size out of the estimate.
+    dialog.space =
+      typeof tileBytes === 'number' && typeof usableBytes === 'number'
+        ? { tileBytes, usableBytes }
+        : null;
+    updateAreaEstimate();
     el.textContent =
       tiles > 0
         ? `Kept on the server: ${tiles.toLocaleString()} tiles (${areaFormatBytes(bytes)}).`
         : 'No tiles kept on the server yet.';
     const clear = (areaEl('areaClear') as HTMLButtonElement | null);
     if (clear) {
-      clear.disabled = tiles === 0 || areaDialog.jobId !== null;
+      clear.disabled = tiles === 0 || dialog.jobId !== null;
     }
   } catch {
     // The stats line is informational only.
@@ -528,6 +565,7 @@ async function showOfflineArea(
     poll: null,
     jobId: null,
     shownJobId: null,
+    space: null,
     keptLayer: L.layerGroup().addTo(map),
     keptTimer: null,
     keptRequest: 0,
@@ -591,6 +629,7 @@ function showKeptTiles(chartId: string, name: string, minzoom: number, maxzoom: 
     poll: null,
     jobId: null,
     shownJobId: null,
+    space: null,
     keptLayer: null,
     keptTimer: null,
     keptRequest: 0,

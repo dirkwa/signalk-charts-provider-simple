@@ -427,7 +427,15 @@ describe('online chart routes', () => {
     });
     assert.strictEqual(cleared.statusCode, 200);
     const after = await call(statsRoute, { params: { chartId: 'test-depths' } });
-    assert.deepStrictEqual(after.body, { tiles: 0, bytes: 0 });
+    const { tiles, bytes, tileBytes, usableBytes } = after.body as {
+      tiles: number;
+      bytes: number;
+      tileBytes: number;
+      usableBytes: number | null;
+    };
+    assert.deepStrictEqual([tiles, bytes], [0, 0]);
+    assert.ok(tileBytes > 0);
+    assert.ok(usableBytes === null || usableBytes >= 0);
   });
 
   it('downloads areas only of charts kept offline', async () => {

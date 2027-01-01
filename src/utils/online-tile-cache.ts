@@ -492,6 +492,26 @@ export class OnlineTileStore {
     return { tiles: row.tiles, bytes: row.bytes };
   }
 
+  /** How many tiles of one zoom level are kept within a block of columns and rows (XYZ). */
+  countKept(
+    catalogId: string,
+    zoom: number,
+    columns: [number, number],
+    rows: [number, number]
+  ): number {
+    if (this.closed || !CATALOG_ID.test(catalogId) || !fs.existsSync(this.file(catalogId))) {
+      return 0;
+    }
+    const last = 2 ** zoom - 1;
+    const row = this.db(catalogId)
+      .prepare(
+        `SELECT COUNT(*) AS kept FROM tiles
+         WHERE zoom_level = ? AND tile_column BETWEEN ? AND ? AND tile_row BETWEEN ? AND ?`
+      )
+      .get(zoom, columns[0], columns[1], last - rows[1], last - rows[0]) as { kept: number };
+    return row.kept;
+  }
+
   /**
    * The kept tiles of one zoom level within a block of columns and rows (XYZ),
    * counted per cell of `2^shift` tiles a side; cells are in XYZ at `zoom - shift`.
