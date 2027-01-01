@@ -296,6 +296,19 @@ describe('AreaDownloader', () => {
     downloader.cancelAll();
   });
 
+  it('checks the space against a new file when the kept one is damaged', () => {
+    const downloader = setup(
+      () => new Promise(() => {}),
+      () => Number.MAX_SAFE_INTEGER
+    );
+    const file = path.join(dir ?? '', 'depths.mbtiles');
+    fs.writeFileSync(file, 'not a database');
+    const job = downloader.start({ ...request, minzoom: 6, maxzoom: 9 });
+    assert.strictEqual(job.status, 'running');
+    assert.strictEqual(fs.readFileSync(`${file}.damaged`, 'utf8'), 'not a database');
+    downloader.cancelAll();
+  });
+
   it('refuses nothing when the free space cannot be told', () => {
     const downloader = setup(
       () => new Promise(() => {}),

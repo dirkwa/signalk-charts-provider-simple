@@ -284,8 +284,25 @@ export class AreaDownloader {
       return;
     }
     const { store } = this.disk;
-    const missing = total - countKeptAreaTiles(store, catalogId, bbox, minzoom, maxzoom);
-    const needed = missing * expectedTileBytes(store.stats(catalogId));
+    const read = () => ({
+      kept: countKeptAreaTiles(store, catalogId, bbox, minzoom, maxzoom),
+      stats: store.stats(catalogId)
+    });
+    let cache: ReturnType<typeof read>;
+    try {
+      cache = read();
+    } catch {
+      // A damaged file is moved aside as it is read, so a second read sees its
+      // replacement. One that still cannot be read counts as empty, which only
+      // makes the estimate larger.
+      try {
+        cache = read();
+      } catch {
+        cache = { kept: 0, stats: { tiles: 0, bytes: 0 } };
+      }
+    }
+    const missing = total - cache.kept;
+    const needed = missing * expectedTileBytes(cache.stats);
     if (missing > 0 && free - needed < AREA_RESERVE_BYTES) {
       throw new AreaDownloadError(
         `This area needs about ${formatBytes(needed)}, but the server's disk has ${formatBytes(free)} free and ${formatBytes(AREA_RESERVE_BYTES)} of that is kept for the server; choose a smaller area or a lower zoom level, or free some space.`,
