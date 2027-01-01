@@ -128,5 +128,8 @@
     "vite": "^8.3.4",
     "vite-plugin-checker": "^1.0.0",
     "vite-plugin-dts": "^5.1.2"
+  },
+  "overrides": {
+    "@types/express": "$@types/express"
   }
 }

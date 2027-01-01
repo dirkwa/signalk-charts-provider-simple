@@ -157,7 +157,8 @@ import {
   AREA_RESERVE_BYTES,
   AreaDownloader,
   AreaDownloadError,
-  expectedTileBytes
+  expectedTileBytes,
+  keptCoverage
 } from './utils/online-area-download.js';
 import { extractMbtilesFromZip, ZipLimitError } from './utils/zip-extract.js';
 import {
@@ -4641,6 +4642,29 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         // What a download may fill; null when the free space cannot be told.
         usableBytes: free === null ? null : Math.max(0, free - AREA_RESERVE_BYTES)
       });
+    });
+
+    // Which tiles of ?zoom= are kept within ?bbox=west,south,east,north.
+    readonly.get('/online-charts/:chartId/offline/coverage', (req: Request, res: Response) => {
+      const raw = typeof req.query.bbox === 'string' ? req.query.bbox.split(',') : [];
+      const bbox = raw.map((part) => (part.trim() === '' ? NaN : Number(part)));
+      const zoom = typeof req.query.zoom === 'string' ? Number(req.query.zoom) : NaN;
+      if (!validBbox(bbox) || !Number.isInteger(zoom) || zoom < 0 || zoom > 24) {
+        res.status(400).json({
+          success: false,
+          error: 'bbox must be west,south,east,north in degrees and zoom a level from 0 to 24'
+        });
+        return;
+      }
+      const chart = offlineChart(String(req.params.chartId), res);
+      if (!chart) {
+        return;
+      }
+      res.json(
+        onlineTileStore
+          ? keptCoverage(onlineTileStore, chart.catalogId, bbox, zoom)
+          : { zoom, cellZoom: zoom, cells: [] }
+      );
     });
 
     router.delete('/online-charts/:chartId/offline', (req: Request, res: Response) => {
