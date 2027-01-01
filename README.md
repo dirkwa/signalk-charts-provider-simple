@@ -33,7 +33,7 @@ In the admin interface, under **Server → Plugin Config → Charts Provider Sim
 ## Requirements
 
 - Signal K on **Node.js 24** or newer.
-- **Not supported on Cerbo GX**: Venus OS ships Node.js 20. Use version 1.6.x there.
+- Venus OS (Cerbo GX, Ekrano GX) ships Node.js 24 since v3.80.
 - Nothing else to install: charts convert inside Signal K. On a computer with little RAM, conversion can run in a helper container instead; see [Chart conversion](docs/advanced.md#chart-conversion).
 
 ## Compatible chart plotters
