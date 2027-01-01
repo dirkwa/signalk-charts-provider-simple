@@ -132,7 +132,7 @@ const CATALOG = {
       license: 'Public domain',
       licenseUrl: 'https://example.com/license',
       chart: { type: 'WMS', url: 'https://depths.example.com/ows', layers: ['depth'] },
-      offline: {},
+      offline: { export: true },
       use: 'stream',
       format: 'wms'
     },
@@ -284,6 +284,53 @@ describe('online chart routes', () => {
   const add = (body: unknown) => call(handlers.get('post /online-charts'), { body });
   const addCustom = (body: unknown) => call(handlers.get('post /online-charts/custom'), { body });
 
+  /** Export every kept tile and download the file as a browser does. */
+  const exportArea = async (chartId: string, kept: { tiles: number }) => {
+    const started = await call(handlers.get('post /online-charts/:chartId/export'), {
+      params: { chartId },
+      body: { bbox: [-180, -85, 180, 85], minzoom: 0, maxzoom: 24 }
+    });
+    assert.strictEqual(started.statusCode, 202);
+    const { id, tiles } = (started.body as { job: { id: string; tiles: number } }).job;
+    assert.strictEqual(tiles, kept.tiles);
+    const follow = () =>
+      call(handlers.get('get /online-exports/:exportId'), { params: { exportId: id } });
+    const deadline = Date.now() + 10_000;
+    let status = 'building';
+    while (status === 'building' && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+      status = ((await follow()).body as { job: { status: string } }).job.status;
+    }
+    assert.strictEqual(status, 'ready');
+
+    const server = http.createServer(
+      express().get('/:exportId', handlers.get('get /online-exports/:exportId/file')!)
+    );
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = server.address() as AddressInfo;
+      // fetch is mocked here.
+      const file = await new Promise<{ headers: http.IncomingHttpHeaders; body: Buffer }>(
+        (resolve, reject) => {
+          http
+            .get({ port, host: '127.0.0.1', path: `/${id}`, agent: false }, (res) => {
+              const parts: Buffer[] = [];
+              res.on('data', (part: Buffer) => parts.push(part));
+              res.on('end', () => {
+                resolve({ headers: res.headers, body: Buffer.concat(parts) });
+              });
+            })
+            .on('error', reject);
+        }
+      );
+      assert.match(file.headers['content-disposition'] ?? '', /test-depths-z0-24\.mbtiles/);
+      assert.strictEqual(file.body.subarray(0, 15).toString(), 'SQLite format 3');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+    assert.strictEqual((await follow()).statusCode, 404);
+  };
+
   type ServedTile = { status: number; body?: Buffer; type?: string };
   const serveTile = async (identifier: string, z: number, x: number, y: number) => {
     const tile = v1Handlers.get(
@@ -422,12 +469,14 @@ describe('online chart routes', () => {
     });
     assert.strictEqual(invalid.statusCode, 400);
 
+    await exportArea('test-depths', stats.body as { tiles: number });
+
     const cleared = await call(handlers.get('delete /online-charts/:chartId/offline'), {
       params: { chartId: 'test-depths' }
     });
     assert.strictEqual(cleared.statusCode, 200);
     const after = await call(statsRoute, { params: { chartId: 'test-depths' } });
-    assert.deepStrictEqual(after.body, { tiles: 0, bytes: 0 });
+    assert.deepStrictEqual(after.body, { tiles: 0, bytes: 0, exportable: true });
     const space = await call(handlers.get('get /online-charts/:chartId/offline/space'), {
       params: { chartId: 'test-depths' }
     });
@@ -479,6 +528,12 @@ describe('online chart routes', () => {
       params: { chartId: 'test-imagery' }
     });
     assert.strictEqual((stats.body as { tiles: number }).tiles, 1);
+    assert.strictEqual((stats.body as { exportable: boolean }).exportable, false);
+    const refused = await call(handlers.get('post /online-charts/:chartId/export'), {
+      params: { chartId: 'test-imagery' },
+      body: { bbox: [-180, -85, 180, 85], minzoom: 0, maxzoom: 9 }
+    });
+    assert.strictEqual(refused.statusCode, 403);
 
     const listed = await call(handlers.get('get /local-charts'), {});
     type Listed = {

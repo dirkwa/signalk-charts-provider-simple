@@ -158,6 +158,7 @@ import {
   areaDownloadLimits,
   tileImageType,
   type AreaDownloadLimits,
+  type ExportTerms,
   type OnlineTileSource
 } from './utils/online-tile-cache.js';
 import {
@@ -167,6 +168,7 @@ import {
   expectedTileBytes,
   keptCoverage
 } from './utils/online-area-download.js';
+import { AreaExporter, AreaExportError } from './utils/online-area-export.js';
 import { extractMbtilesFromZip, ZipLimitError } from './utils/zip-extract.js';
 import {
   arePairWithinBase,
@@ -616,6 +618,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   let onlineTileProxy: OnlineTileProxy | null = null;
   let maskedTiles: MaskedTiles | null = null;
   let areaDownloader: AreaDownloader | null = null;
+  let areaExporter: AreaExporter | null = null;
   let wfsProxy: WfsProxyRunning | null = null;
   let wfsSourceList: WfsSourceList | null = null;
   // The sources outlive a start: the WFS Data tab edits them in the data dir.
@@ -932,6 +935,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       s100Changes.notify();
       areaDownloader?.cancelAll();
       areaDownloader = null;
+      void areaExporter?.stop();
+      areaExporter = null;
       stopLandIndex();
       maskedTiles = null;
       onlineTileProxy = null;
@@ -1498,6 +1503,13 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       freeBytes: () => freeDiskBytes(dataDir),
       sizeBytes: () => diskSizeBytes(dataDir)
     });
+    void areaExporter?.stop();
+    areaExporter = new AreaExporter(
+      onlineTileStore,
+      path.join(dataDir, 'online-tile-exports'),
+      () => freeDiskBytes(dataDir),
+      () => diskSizeBytes(dataDir)
+    );
     maskedTiles = new MaskedTiles(onlineTileProxy, maskedTileCache, getLandIndex);
     // Masked chart versions appear once the land index is built, and go if it is deleted.
     const landIndexOptions: Parameters<typeof initLandIndex>[1] = {
@@ -2775,6 +2787,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           return;
         }
         await areaDownloader?.stop(catalogId);
+        await areaExporter?.stop(catalogId);
         onlineTileProxy.forget(catalogId);
       } catch (err) {
         app.error(
@@ -4562,6 +4575,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     ): {
       catalogId: string;
       source: OnlineTileSource;
+      name: string;
+      description: string;
+      exportTerms: ExportTerms | undefined;
       areaDownload: boolean;
       limits: AreaDownloadLimits;
       minzoom: number | undefined;
@@ -4575,6 +4591,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       return {
         catalogId: provider._catalogId,
         source: provider._offlineSource,
+        name: provider.name,
+        description: provider.description,
+        exportTerms: provider._exportTerms,
         areaDownload: provider._areaDownload !== false,
         limits: provider._areaDownloadLimits ?? {},
         minzoom: provider.minzoom,
@@ -4647,7 +4666,91 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       if (!chart) {
         return;
       }
-      res.json(onlineTileStore?.stats(chart.catalogId) ?? { tiles: 0, bytes: 0 });
+      res.json({
+        ...(onlineTileStore?.stats(chart.catalogId) ?? { tiles: 0, bytes: 0 }),
+        exportable: chart.exportTerms !== undefined
+      });
+    });
+
+    // An area of the kept tiles as an MBTiles file: asked for here, then
+    // followed and fetched under /online-exports/.
+    readwrite.post('/online-charts/:chartId/export', (req: Request, res: Response) => {
+      const body = parseBody(AreaDownloadBody, req, res);
+      if (!body) {
+        return;
+      }
+      const chart = offlineChart(String(req.params.chartId), res);
+      if (!chart) {
+        return;
+      }
+      if (!chart.exportTerms) {
+        res.status(403).json({
+          success: false,
+          error: "This chart's tiles are kept for use on this server only; they cannot be exported"
+        });
+        return;
+      }
+      if (!areaExporter) {
+        res.status(503).json({ success: false, error: 'The plugin is not running' });
+        return;
+      }
+      if (body.bbox[1] >= body.bbox[3] || body.minzoom > body.maxzoom) {
+        res.status(400).json({ success: false, error: 'The area or its zoom levels are reversed' });
+        return;
+      }
+      try {
+        const job = areaExporter.start({
+          catalogId: chart.catalogId,
+          name: chart.name,
+          description: chart.description,
+          terms: chart.exportTerms,
+          bbox: body.bbox,
+          minzoom: body.minzoom,
+          maxzoom: body.maxzoom
+        });
+        res.status(202).json({ success: true, job });
+      } catch (err) {
+        if (err instanceof AreaExportError) {
+          res.status(err.status).json({ success: false, error: err.message });
+          return;
+        }
+        throw err;
+      }
+    });
+
+    readonly.get('/online-exports/:exportId', (req: Request, res: Response) => {
+      const job = areaExporter?.get(String(req.params.exportId));
+      if (!job) {
+        res.status(404).json({ success: false, error: 'This export is gone; start it again' });
+        return;
+      }
+      res.json({ job });
+    });
+
+    readonly.get('/online-exports/:exportId/file', (req: Request, res: Response) => {
+      const exporter = areaExporter;
+      const id = String(req.params.exportId);
+      const file = exporter?.file(id);
+      const job = exporter?.get(id);
+      if (!exporter || !file || !job) {
+        res.status(404).send('This export is gone; start it again');
+        return;
+      }
+      // See /chart-file: the data dir sits under a dotfile folder too.
+      res.download(file, job.fileName, { dotfiles: 'allow' }, (err?: Error) => {
+        if (err) {
+          if (res.headersSent) {
+            res.destroy();
+          } else {
+            res.status(404).send('This export is gone; start it again');
+          }
+          return;
+        }
+        // A part of the file, as a resumed download asks for, may not be the last.
+        if (req.headers.range === undefined) {
+          exporter.finished(id);
+        }
+      });
     });
 
     // Only for those who may download: the free space says something about the server.
@@ -4699,6 +4802,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         .some((j) => j.catalogId === chart.catalogId && j.status === 'running');
       if (running) {
         res.status(409).json({ success: false, error: 'Stop the area download first' });
+        return;
+      }
+      if (areaExporter?.isBuilding(chart.catalogId)) {
+        res.status(409).json({ success: false, error: 'Wait for the export to be prepared first' });
         return;
       }
       onlineTileProxy?.forget(chart.catalogId);
@@ -7595,6 +7702,7 @@ const sanitizeProvider = (provider: ChartProvider, version: 1 | 2 = 1): Sanitize
     _keepTiles,
     _mask,
     _areaDownload,
+    _exportTerms,
     _areaDownloadLimits,
     _vectorLayers,
     _attribution,

@@ -322,7 +322,11 @@ async function refreshKeptStats(): Promise<void> {
     if (!res.ok || !el) {
       return;
     }
-    const { tiles, bytes } = (await res.json()) as { tiles: number; bytes: number };
+    const { tiles, bytes, exportable } = (await res.json()) as {
+      tiles: number;
+      bytes: number;
+      exportable: boolean;
+    };
     if (areaDialog !== dialog) {
       return;
     }
@@ -331,6 +335,10 @@ async function refreshKeptStats(): Promise<void> {
       tiles > 0
         ? `Kept on the server: ${tiles.toLocaleString()} tiles (${areaFormatBytes(bytes)}).`
         : 'No tiles kept on the server yet.';
+    const exportButton = (areaEl('areaExport') as HTMLButtonElement | null);
+    if (exportButton) {
+      exportButton.hidden = !exportable || tiles === 0;
+    }
     const clear = (areaEl('areaClear') as HTMLButtonElement | null);
     if (clear) {
       clear.disabled = tiles === 0 || dialog.jobId !== null;
@@ -486,6 +494,92 @@ async function clearKeptTiles(): Promise<void> {
   void refreshKeptCoverage();
 }
 
+interface AreaExportJob {
+  id: string;
+  status: 'building' | 'ready' | 'failed';
+  fileName: string;
+  tiles: number;
+  bytes: number;
+  error?: string;
+}
+
+/** Asks for an export and waits until its file is written. */
+async function prepareExport(
+  dialog: AreaDialogState,
+  map: L.Map,
+  show: (text: string) => void
+): Promise<AreaExportJob | null> {
+  const { from, to } = selectedZooms();
+  let res = await fetch(
+    `${AREA_API_BASE}/online-charts/${encodeURIComponent(dialog.chartId)}/export`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bbox: areaFromMap(map), minzoom: from, maxzoom: to })
+    }
+  );
+  for (;;) {
+    const body = (await res.json().catch(() => ({}))) as { job?: AreaExportJob; error?: string };
+    if (!res.ok || !body.job) {
+      throw new Error(body.error ?? `Could not export the area (HTTP ${String(res.status)})`);
+    }
+    const { job } = body;
+    if (job.status === 'failed') {
+      throw new Error(job.error ?? 'Could not export the area');
+    }
+    if (job.status === 'ready') {
+      return job;
+    }
+    show(`Preparing ${job.tiles.toLocaleString()} tiles (${areaFormatBytes(job.bytes)})…`);
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    if (areaDialog !== dialog) {
+      return null;
+    }
+    res = await fetch(`${AREA_API_BASE}/online-exports/${encodeURIComponent(job.id)}`);
+  }
+}
+
+async function exportArea(): Promise<void> {
+  const dialog = areaDialog;
+  const button = (areaEl('areaExport') as HTMLButtonElement | null);
+  const status = areaEl('areaExportStatus');
+  if (!dialog?.map || !button || !status) {
+    return;
+  }
+  button.disabled = true;
+  status.classList.remove('area-too-many');
+  const { from, to } = selectedZooms();
+  const wanted = areaTileCount(areaFromMap(dialog.map), from, to);
+  try {
+    const job = await prepareExport(dialog, dialog.map, (text) => {
+      status.textContent = text;
+    });
+    // Closing the dialog means the file is no longer wanted.
+    if (!job || areaDialog !== dialog) {
+      return;
+    }
+    const missing =
+      job.tiles < wanted
+        ? ` The area has ${wanted.toLocaleString()} tiles; download it first to export all of them.`
+        : '';
+    status.textContent = `${job.tiles.toLocaleString()} kept tiles exported as ${job.fileName}.${missing} Not for navigation.`;
+    const link = document.createElement('a');
+    link.href = `${AREA_API_BASE}/online-exports/${encodeURIComponent(job.id)}/file`;
+    link.download = job.fileName;
+    link.click();
+  } catch (error) {
+    status.textContent =
+      error instanceof TypeError
+        ? 'Could not reach the server to export the area.'
+        : error instanceof Error
+          ? error.message
+          : String(error);
+    status.classList.add('area-too-many');
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function closeAreaDialog(event?: Event): void {
   if (event && (event.target as HTMLElement).id !== 'areaModal') {
     return;
@@ -543,7 +637,9 @@ async function showOfflineArea(
           </div>
           <div id="areaEstimate" class="area-estimate"></div>
           <div id="areaProgress"></div>
+          <div id="areaExportStatus" class="area-estimate"></div>
           <div class="area-kept"><span id="areaKept"></span>
+            <button class="btn btn-sm btn-secondary" data-needs="readwrite" id="areaExport" onclick="exportArea()" title="Save the kept tiles of the visible area and the chosen zoom levels as an MBTiles file, for a chart plotter without internet. Not for navigation." hidden>Export as MBTiles</button>
             <button class="btn btn-sm btn-danger" data-needs="admin" id="areaClear" onclick="clearKeptTiles()" disabled>Delete kept tiles</button>
           </div>
         </div>
@@ -660,3 +756,4 @@ window.closeAreaDialog = closeAreaDialog;
 window.startAreaDownload = startAreaDownload;
 window.cancelAreaDownload = cancelAreaDownload;
 window.clearKeptTiles = clearKeptTiles;
+window.exportArea = exportArea;

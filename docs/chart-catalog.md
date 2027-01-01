@@ -110,6 +110,16 @@ a free service that rate-limits heavy use, gets `areaDownloadLimits` instead:
 `maxTiles` caps one download, and `requestsPerSecond` makes it fetch one tile at
 a time at that pace, so the area dialog shows how long it will take.
 
+Set `"export": true` in the `offline` block when the license also allows
+passing copies on, as public-domain and open-licence data do. The area dialog then offers
+**Export as MBTiles**: the kept tiles of the area and zoom levels on show, in a
+file the browser downloads. Its metadata names the attribution, the license and that
+it is not for navigation. Without the field nothing can be exported, and
+neither can a chart added by URL or a masked version. `POST /online-charts/<chart>/export`
+starts one (a worker thread writes it to `<dataDir>/online-tile-exports/`),
+`GET /online-exports/<id>` follows it and `GET /online-exports/<id>/file` hands it out
+once; a file nobody fetches is deleted after an hour.
+
 Add `offline` only when the terms allow storing the data, not merely viewing it.
 Public-domain and open-licence data (CC BY, Open Government Licence) qualify;
 commercial chart viewers whose terms forbid caching never do.
