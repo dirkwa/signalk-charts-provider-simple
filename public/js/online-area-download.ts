@@ -282,6 +282,33 @@ function queueKeptCoverage(): void {
   }, 250);
 }
 
+/** Only users who may download are told the free space; for others the estimate leaves it out. */
+async function refreshAreaSpace(dialog: AreaDialogState): Promise<void> {
+  let space: AreaDialogState['space'] = null;
+  try {
+    const res = await fetch(
+      `${AREA_API_BASE}/online-charts/${encodeURIComponent(dialog.chartId)}/offline/space`
+    );
+    if (res.ok) {
+      const { tileBytes, usableBytes } = (await res.json()) as {
+        tileBytes?: number;
+        usableBytes?: number | null;
+      };
+      // A server that does not report the space leaves the size out of the estimate.
+      space =
+        typeof tileBytes === 'number' && typeof usableBytes === 'number'
+          ? { tileBytes, usableBytes }
+          : null;
+    }
+  } catch {
+    // Without it the estimate shows no size.
+  }
+  if (areaDialog === dialog) {
+    dialog.space = space;
+    updateAreaEstimate();
+  }
+}
+
 async function refreshKeptStats(): Promise<void> {
   const dialog = areaDialog;
   if (!dialog) {
@@ -295,21 +322,11 @@ async function refreshKeptStats(): Promise<void> {
     if (!res.ok || !el) {
       return;
     }
-    const { tiles, bytes, tileBytes, usableBytes } = (await res.json()) as {
-      tiles: number;
-      bytes: number;
-      tileBytes?: number;
-      usableBytes?: number | null;
-    };
+    const { tiles, bytes } = (await res.json()) as { tiles: number; bytes: number };
     if (areaDialog !== dialog) {
       return;
     }
-    // A server that does not report the space leaves the size out of the estimate.
-    dialog.space =
-      typeof tileBytes === 'number' && typeof usableBytes === 'number'
-        ? { tileBytes, usableBytes }
-        : null;
-    updateAreaEstimate();
+    void refreshAreaSpace(dialog);
     el.textContent =
       tiles > 0
         ? `Kept on the server: ${tiles.toLocaleString()} tiles (${areaFormatBytes(bytes)}).`

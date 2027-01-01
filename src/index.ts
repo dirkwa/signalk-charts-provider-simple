@@ -154,9 +154,9 @@ import {
   type OnlineTileSource
 } from './utils/online-tile-cache.js';
 import {
-  AREA_RESERVE_BYTES,
   AreaDownloader,
   AreaDownloadError,
+  areaReserveBytes,
   expectedTileBytes,
   keptCoverage
 } from './utils/online-area-download.js';
@@ -233,6 +233,7 @@ import {
   cachedGeojsonFor,
   cellsDir,
   createStagingDir,
+  diskSizeBytes,
   formatMegabytes,
   freeDiskBytes,
   initChartSetCache,
@@ -1484,7 +1485,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     areaDownloader?.cancelAll();
     areaDownloader = new AreaDownloader(onlineTileProxy, undefined, {
       store: onlineTileStore,
-      freeBytes: () => freeDiskBytes(dataDir)
+      freeBytes: () => freeDiskBytes(dataDir),
+      sizeBytes: () => diskSizeBytes(dataDir)
     });
     maskedTiles = new MaskedTiles(onlineTileProxy, maskedTileCache, getLandIndex);
     // Masked chart versions appear once the land index is built, and go if it is deleted.
@@ -4634,13 +4636,22 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       if (!chart) {
         return;
       }
+      res.json(onlineTileStore?.stats(chart.catalogId) ?? { tiles: 0, bytes: 0 });
+    });
+
+    // Only for those who may download: the free space says something about the server.
+    readwrite.get('/online-charts/:chartId/offline/space', (req: Request, res: Response) => {
+      const chart = offlineChart(String(req.params.chartId), res);
+      if (!chart) {
+        return;
+      }
       const stats = onlineTileStore?.stats(chart.catalogId) ?? { tiles: 0, bytes: 0 };
       const free = freeDiskBytes(pluginDataDir);
+      const reserve = areaReserveBytes(diskSizeBytes(pluginDataDir));
       res.json({
-        ...stats,
         tileBytes: expectedTileBytes(stats),
         // What a download may fill; null when the free space cannot be told.
-        usableBytes: free === null ? null : Math.max(0, free - AREA_RESERVE_BYTES)
+        usableBytes: free === null ? null : Math.max(0, free - reserve)
       });
     });
 

@@ -422,6 +422,16 @@ export function freeDiskBytes(dir: string): number | null {
   }
 }
 
+/** The size of the filesystem holding `dir`, or null when unknown. */
+export function diskSizeBytes(dir: string): number | null {
+  try {
+    const stats = fs.statfsSync(dir);
+    return stats.blocks * stats.bsize;
+  } catch {
+    return null;
+  }
+}
+
 /** Bytes a set's cached cells take on disk, as recorded when each was cached. */
 export function setCacheBytes(setId: string): number {
   let total = 0;

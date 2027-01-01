@@ -22,8 +22,24 @@ export type AreaBbox = [number, number, number, number];
  * this keeps one click from asking a provider for so much that it locks the boat out.
  */
 export const MAX_AREA_TILES = 250_000;
-/** Left free on the disk, which the Signal K server runs on as well. */
-export const AREA_RESERVE_BYTES = 2 * 1024 ** 3;
+/**
+ * Left free on the disk, which the Signal K server runs on as well: a share of
+ * the disk, so a small SD card that is nearly full still takes a small area.
+ */
+const RESERVE_SHARE = 0.05;
+export const MIN_AREA_RESERVE_BYTES = 256 * 1024 ** 2;
+export const MAX_AREA_RESERVE_BYTES = 2 * 1024 ** 3;
+
+/** What an area download leaves free on a disk of `diskBytes`; the most when its size is unknown. */
+export function areaReserveBytes(diskBytes: number | null): number {
+  if (diskBytes === null) {
+    return MAX_AREA_RESERVE_BYTES;
+  }
+  return Math.min(
+    MAX_AREA_RESERVE_BYTES,
+    Math.max(MIN_AREA_RESERVE_BYTES, diskBytes * RESERVE_SHARE)
+  );
+}
 /** What a tile is taken to need until enough of the chart's own are kept to tell. */
 const ASSUMED_TILE_BYTES = 50 * 1024;
 const TILES_TO_TELL = 50;
@@ -175,6 +191,8 @@ export interface AreaDisk {
   store: OnlineTileStore;
   /** Null when the free space cannot be told; nothing is refused for it then. */
   freeBytes: () => number | null;
+  /** The size of the disk; none or null leaves the most free. */
+  sizeBytes?: () => number | null;
 }
 
 export type AreaDownloadStatus = 'running' | 'completed' | 'cancelled' | 'failed';
@@ -284,6 +302,7 @@ export class AreaDownloader {
       return;
     }
     const { store } = this.disk;
+    const reserve = this.reserveBytes();
     const read = () => ({
       kept: countKeptAreaTiles(store, catalogId, bbox, minzoom, maxzoom),
       stats: store.stats(catalogId)
@@ -303,9 +322,9 @@ export class AreaDownloader {
     }
     const missing = total - cache.kept;
     const needed = missing * expectedTileBytes(cache.stats);
-    if (missing > 0 && free - needed < AREA_RESERVE_BYTES) {
+    if (missing > 0 && free - needed < reserve) {
       throw new AreaDownloadError(
-        `This area needs about ${formatBytes(needed)}, but the server's disk has ${formatBytes(free)} free and ${formatBytes(AREA_RESERVE_BYTES)} of that is kept for the server; choose a smaller area or a lower zoom level, or free some space.`,
+        `This area needs about ${formatBytes(needed)}, but the server's disk has ${formatBytes(free)} free and ${formatBytes(reserve)} of that is kept for the server; choose a smaller area or a lower zoom level, or free some space.`,
         507
       );
     }
@@ -314,7 +333,11 @@ export class AreaDownloader {
   /** The estimate can be off and other downloads fill the disk too, so a running one keeps looking. */
   private diskIsFull(): boolean {
     const free = this.disk?.freeBytes() ?? null;
-    return free !== null && free < AREA_RESERVE_BYTES;
+    return free !== null && free < this.reserveBytes();
+  }
+
+  private reserveBytes(): number {
+    return areaReserveBytes(this.disk?.sizeBytes?.() ?? null);
   }
 
   cancel(id: string): boolean {
@@ -405,7 +428,7 @@ export class AreaDownloader {
             job.fetched++;
             if (job.fetched % SPACE_CHECK_EVERY === 0 && this.diskIsFull()) {
               gaveUp = true;
-              job.error = `Stopped with less than ${formatBytes(AREA_RESERVE_BYTES)} free on the server's disk; the tiles downloaded so far are kept`;
+              job.error = `Stopped with less than ${formatBytes(this.reserveBytes())} free on the server's disk; the tiles downloaded so far are kept`;
             }
           }
         }

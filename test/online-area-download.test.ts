@@ -5,11 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
-  AREA_RESERVE_BYTES,
   AreaDownloadError,
   AreaDownloader,
+  MAX_AREA_RESERVE_BYTES,
   MAX_AREA_TILES,
   MAX_COVERAGE_CELLS,
+  MIN_AREA_RESERVE_BYTES,
+  areaReserveBytes,
   areaTiles,
   countAreaTiles,
   expectedTileBytes,
@@ -76,10 +78,14 @@ describe('AreaDownloader', () => {
     }
   });
 
-  function setup(fetchTile: TileFetcher, freeBytes?: () => number | null): AreaDownloader {
+  function setup(
+    fetchTile: TileFetcher,
+    freeBytes?: () => number | null,
+    sizeBytes?: () => number | null
+  ): AreaDownloader {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'area-'));
     store = new OnlineTileStore(dir);
-    const disk = freeBytes && { store, freeBytes };
+    const disk = freeBytes && { store, freeBytes, sizeBytes };
     return new AreaDownloader(new OnlineTileProxy(store, fetchTile), 2, disk);
   }
 
@@ -284,7 +290,7 @@ describe('AreaDownloader', () => {
 
   it('refuses an area that would eat into the space left for the server', () => {
     const needed = countAreaTiles(FIJI, 6, 9) * expectedTileBytes({ tiles: 0, bytes: 0 });
-    let free = AREA_RESERVE_BYTES + needed - 1;
+    let free = MAX_AREA_RESERVE_BYTES + needed - 1;
     const downloader = setup(
       () => new Promise(() => {}),
       () => free
@@ -306,6 +312,30 @@ describe('AreaDownloader', () => {
     const job = downloader.start({ ...request, minzoom: 6, maxzoom: 9 });
     assert.strictEqual(job.status, 'running');
     assert.strictEqual(fs.readFileSync(`${file}.damaged`, 'utf8'), 'not a database');
+    downloader.cancelAll();
+  });
+
+  it('leaves a share of the disk free, within bounds', () => {
+    const GB = 1024 ** 3;
+    assert.strictEqual(areaReserveBytes(null), MAX_AREA_RESERVE_BYTES);
+    assert.strictEqual(areaReserveBytes(2 * GB), MIN_AREA_RESERVE_BYTES);
+    assert.strictEqual(areaReserveBytes(16 * GB), 0.05 * 16 * GB);
+    assert.strictEqual(areaReserveBytes(256 * GB), MAX_AREA_RESERVE_BYTES);
+  });
+
+  it('takes a small area on a nearly full small disk', () => {
+    const disk = 16 * 1024 ** 3;
+    const needed = countAreaTiles(FIJI, 6, 9) * expectedTileBytes({ tiles: 0, bytes: 0 });
+    let free = areaReserveBytes(disk) + needed - 1;
+    const downloader = setup(
+      () => new Promise(() => {}),
+      () => free,
+      () => disk
+    );
+    assert.ok(free < MAX_AREA_RESERVE_BYTES);
+    assert.throws(() => downloader.start({ ...request, minzoom: 6, maxzoom: 9 }), outOfSpace);
+    free++;
+    downloader.start({ ...request, minzoom: 6, maxzoom: 9 });
     downloader.cancelAll();
   });
 
@@ -336,7 +366,7 @@ describe('AreaDownloader', () => {
     let free = Number.MAX_SAFE_INTEGER;
     const downloader = setup(
       () => {
-        free = AREA_RESERVE_BYTES - 1;
+        free = MAX_AREA_RESERVE_BYTES - 1;
         return Promise.resolve({ data: PNG });
       },
       () => free
