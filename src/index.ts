@@ -292,7 +292,7 @@ import {
   setCatalogProgress
 } from './utils/custom-catalog-manager.js';
 import { downloadAndExtractEncs } from './utils/custom-catalog-download.js';
-import { type AreaBbox, cellBboxes, cellsIn, type EncAreaCell } from './utils/enc-area.js';
+import { type CellExtent, cellExtents, cellsIn, type EncAreaCell } from './utils/enc-area.js';
 import {
   createAreaRequester,
   type EncAreaRequestResult,
@@ -6416,7 +6416,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
   // The cells' extents from the ENC index, worked out again only when the
   // index changes.
-  let extentsOf: { hash: string; extents: Map<string, AreaBbox> } | null = null;
+  let extentsOf: { hash: string; extents: Map<string, CellExtent> } | null = null;
   function storedCellsIn(bbox: readonly [number, number, number, number]): EncAreaCell[] {
     // A peer's NaN, out-of-range or upside-down box would quietly leave cells out.
     if (!validBbox(bbox)) {
@@ -6424,7 +6424,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }
     const index = getEncIndex();
     if (index && extentsOf?.hash !== index.contentHash) {
-      extentsOf = { hash: index.contentHash, extents: cellBboxes(index) };
+      extentsOf = { hash: index.contentHash, extents: cellExtents(index) };
     }
     const collections = listCollectionsWithCells();
     return cellsIn(collections, bbox, index ? (extentsOf?.extents ?? new Map()) : new Map());

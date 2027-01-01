@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import type { EncIndexUnitRead } from '../dist/catalog/enc-index-schema.js';
-import { bboxesMeet, cellBboxes, cellsIn, unitsIn } from '../dist/utils/enc-area.js';
+import { bboxesMeet, cellExtents, cellsIn, outlineMeets, unitsIn } from '../dist/utils/enc-area.js';
 import {
   AREA_RETRY_MS,
   BUSY_RETRY_MS,
@@ -39,6 +39,7 @@ function unit(source: string, id: string, bbox: Bbox, cells: string[]): EncIndex
           [bbox[0], bbox[1]],
           [bbox[2], bbox[1]],
           [bbox[2], bbox[3]],
+          [bbox[0], bbox[3]],
           [bbox[0], bbox[1]]
         ]
       ]
@@ -92,17 +93,18 @@ describe('enc-area', () => {
       unit('noaa', 'US4FL2EP', [-80, 25, -79, 26], ['US4FL2EP', 'US3EAST1']),
       unit('fi', 'FI5AAAAA', [20, 59, 21, 60], ['FI5AAAAA'])
     ]);
-    const extents = cellBboxes(index);
-    assert.deepStrictEqual(extents.get('US3EAST1'), [-81, 25, -79, 26]);
-    assert.deepStrictEqual(extents.get('FI5AAAAA'), [20, 59, 21, 60]);
+    const extents = cellExtents(index);
+    assert.deepStrictEqual(extents.get('US3EAST1')?.bbox, [-81, 25, -79, 26]);
+    assert.strictEqual(extents.get('US3EAST1')?.outlines.length, 2);
+    assert.deepStrictEqual(extents.get('FI5AAAAA')?.bbox, [20, 59, 21, 60]);
     // A cell listed by a box across the antimeridian keeps every longitude.
-    const across = cellBboxes(
+    const across = cellExtents(
       lookup([
         unit('noaa', 'US4AK1', [178, 51, 179, 52], ['US4AK1', 'US3ALEUT']),
         unit('noaa', 'US4AK2', [179.5, 51, -179.5, 52], ['US4AK2', 'US3ALEUT'])
       ])
     );
-    assert.deepStrictEqual(across.get('US3ALEUT'), [-180, 51, 180, 52]);
+    assert.deepStrictEqual(across.get('US3ALEUT')?.bbox, [-180, 51, 180, 52]);
     assert.deepStrictEqual(unitsIn(index, [-79.5, 25.5, -79.4, 25.6]), {
       noaa: ['US4FL2EP'],
       other: []
@@ -113,11 +115,77 @@ describe('enc-area', () => {
     });
   });
 
+  it('takes a unit by its outline, not its box, as with scattered buoys across a river system', () => {
+    const buoys: EncIndexUnitRead = {
+      ...unit('ienc', '3UABUOYS', [-95.8, 29.7, -79.6, 45], ['3UABUOYS']),
+      outline: {
+        type: 'MultiPolygon',
+        coordinates: [
+          [
+            [
+              [-91, 30],
+              [-90.9, 30],
+              [-90.9, 30.1],
+              [-91, 30.1],
+              [-91, 30]
+            ]
+          ],
+          [
+            [
+              [-80, 40],
+              [-79.7, 40],
+              [-79.7, 40.2],
+              [-80, 40]
+            ]
+          ]
+        ]
+      }
+    };
+    const index = lookup([buoys]);
+    const detroit = [-83.2, 42.2, -82.8, 42.5] as const;
+    assert.deepStrictEqual(unitsIn(index, detroit), { noaa: [], other: [] });
+    assert.deepStrictEqual(unitsIn(index, [-90.95, 30.05, -90.94, 30.06]), {
+      noaa: [],
+      other: ['3UABUOYS']
+    });
+    assert.deepStrictEqual(
+      cellsIn([collection('area', [{ name: '3UABUOYS' }])], detroit, cellExtents(index)),
+      []
+    );
+  });
+
+  it('meets an outline inside the area, around it, across an edge or at a simplified edge', () => {
+    const square = unit('fi', 'FI5AAAAA', [20, 59, 21, 60], ['FI5AAAAA']).outline;
+    assert.strictEqual(outlineMeets(square, [19, 58, 22, 61]), true);
+    assert.strictEqual(outlineMeets(square, [20.4, 59.4, 20.6, 59.6]), true);
+    assert.strictEqual(outlineMeets(square, [20.5, 58, 20.6, 61]), true);
+    assert.strictEqual(outlineMeets(square, [21.00005, 59.5, 21.5, 59.6]), true);
+    assert.strictEqual(outlineMeets(square, [21.1, 59.5, 21.5, 59.6]), false);
+    // A triangle whose box reaches the area while the triangle does not.
+    const triangle = {
+      type: 'Polygon' as const,
+      coordinates: [
+        [
+          [20, 59],
+          [21, 59],
+          [20, 60],
+          [20, 59]
+        ] as [number, number][]
+      ]
+    };
+    assert.strictEqual(outlineMeets(triangle, [20.8, 59.8, 20.9, 59.9]), false);
+    // An area across the antimeridian.
+    const east = unit('nz', 'NZ5AAAAA', [179, -18, 180, -17], ['NZ5AAAAA']).outline;
+    assert.strictEqual(outlineMeets(east, [179.5, -17.5, -179.5, -17.2]), true);
+    assert.strictEqual(outlineMeets(east, [-179.9, -17.5, -179.5, -17.2]), false);
+  });
+
   it('finds the stored cells reaching an area, one of each, the newest first', () => {
-    const extents = new Map<string, readonly [number, number, number, number]>([
-      ['FI5AAAAA', [20, 59, 21, 60]],
-      ['FI5BBBBB', [24, 59, 25, 60]]
+    const index = lookup([
+      unit('fi', 'FI5AAAAA', [20, 59, 21, 60], ['FI5AAAAA']),
+      unit('fi', 'FI5BBBBB', [24, 59, 25, 60], ['FI5BBBBB'])
     ]);
+    const extents = cellExtents(index);
     const found = cellsIn(
       [
         collection('B_set', [{ name: 'FI5AAAAA', version: 'FI5AAAAA_ED002_UP001' }]),

@@ -81,8 +81,9 @@ A reader checks that these members exist before calling them
   update is chosen. A copy whose version is not known ranks below any whose
   version is, so it is the newest only as far as versions say; ties,
   unversioned copies among them, go to the first collection in id order. A
-  cell's extent comes from the ENC index (its unit's box, or for a NOAA cell
-  the union of the band-4 boxes listing it); a cell the index does not know,
+  cell's extent comes from the ENC index (its unit's outline, the cell's
+  `M_COVR` coverage, or for a NOAA cell the band-4 boxes listing it; the
+  cell's `bbox` in the answer is their union); a cell the index does not know,
   or every cell while the index is not loaded, is taken to reach every
   area. A box that is not an area (a `NaN`, out of range, or south above
   north, as from a lost position fix) throws a `TypeError`, where
@@ -94,8 +95,8 @@ A reader checks that these members exist before calling them
   answer also asks again now and then, every few hours say.
 - `requestArea`, given an area as west, south, east, north and the name of
   the asking plugin: with **Download the ENC cells around the vessel** on,
-  adds the ENC index units reaching the area to the chart set "Around the
-  vessel", kept by its id in `<dataDir>/enc-area.json`, and downloads it.
+  adds the ENC index units whose outline reaches the area to the chart set
+  "Around the vessel", kept by its id in `<dataDir>/enc-area.json`, and downloads it.
   The answer has `accepted`, `started` and a `reason`, and `setId` and
   `retryAfterMs` where they apply:
   - `accepted: false`: refused, and nothing changes; `reason` says why.
