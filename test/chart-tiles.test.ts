@@ -11,7 +11,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
-import type { Plugin } from '@signalk/server-api';
+import type { Plugin, PluginRouter } from '@signalk/server-api';
 import type { ChartProvider, ChartTiles, ExtendedServerAPI } from '../dist/types.js';
 import pluginFactoryDefault, {
   chartTilesOf,
@@ -20,12 +20,55 @@ import pluginFactoryDefault, {
 } from '../dist/index.js';
 import { MBTilesReader } from '../dist/utils/mbtiles-reader.js';
 import { downloadManager } from '../dist/utils/download-manager.js';
+import { tileVersion } from '../dist/utils/tile-cache.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pluginFactory = pluginFactoryDefault as unknown as (app: ExtendedServerAPI) => Plugin;
 const FIXTURES = path.join(__dirname, '..', 'test', 'fixtures');
 const VECTOR_MBTILES = path.join(FIXTURES, 'test-vector-chart.mbtiles');
 const RASTER_MBTILES = path.join(FIXTURES, 'test-chart.mbtiles');
+const PLUGIN_VERSION = (
+  JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8')) as {
+    version: string;
+  }
+).version;
+
+type Handler = (req: unknown, res: unknown) => void;
+
+function call(
+  handler: Handler | undefined,
+  req: object
+): Promise<{ status: number; headers: Record<string, string>; body: unknown }> {
+  assert.ok(handler, 'route registered');
+  return new Promise((resolve) => {
+    let status = 200;
+    let headers: Record<string, string> = {};
+    const res = {
+      status: (code: number) => {
+        status = code;
+        return res;
+      },
+      send: (body?: unknown) => {
+        resolve({ status, headers, body });
+      },
+      json: (body: unknown) => {
+        resolve({ status, headers, body });
+      },
+      sendStatus: (code: number) => {
+        resolve({ status: code, headers, body: undefined });
+      },
+      writeHead: (code: number, sent?: Record<string, string>) => {
+        status = code;
+        headers = sent ?? {};
+        return res;
+      },
+      end: (body?: unknown) => {
+        resolve({ status, headers, body });
+      }
+    };
+    handler(req, res);
+  });
+}
 
 after(() => {
   downloadManager.removeAllListeners();
@@ -239,6 +282,7 @@ describe('chartTiles PropertyValue', () => {
     fs.mkdirSync(dataDir, { recursive: true });
 
     const offered: { name: string; value: unknown }[] = [];
+    const deltas: unknown[] = [];
     let resources:
       { methods: { listResources: (q: object) => Promise<Record<string, object>> } } | undefined;
     const app = {
@@ -251,7 +295,9 @@ describe('chartTiles PropertyValue', () => {
       registerResourceProvider: (p: typeof resources) => {
         resources = p;
       },
-      handleMessage: () => {},
+      handleMessage: (_id: string, delta: unknown) => {
+        deltas.push(delta);
+      },
       emitPropertyValue: (name: string, value: unknown) => {
         offered.push({ name, value });
       },
@@ -292,6 +338,81 @@ describe('chartTiles PropertyValue', () => {
       assert.ok(odcResource);
       assert.ok(!('_openDataSet' in odcResource));
       assert.ok(!('_revision' in odcResource));
+      // Its tile URL names the file's version, so a set downloaded again gets new URLs.
+      const version = tileVersion(`${PLUGIN_VERSION}\0${revision ?? ''}`) ?? '';
+      const template = `/signalk/v1/api/resources/charts/odc/{z}/{x}/{y}?v=${version}`;
+      assert.strictEqual((odcResource as { url?: string }).url, template);
+
+      // The v1 API gives the same URL, and its tile route keeps a tile asked for with it for good.
+      const v1 = new Map<string, Handler>();
+      const register = (routePath: string, handler: Handler) => {
+        v1.set(routePath, handler);
+        return {} as PluginRouter;
+      };
+      (plugin as unknown as { signalKApiRoutes: (r: PluginRouter) => void }).signalKApiRoutes({
+        get: register,
+        post: register,
+        put: register,
+        delete: register
+      } as unknown as PluginRouter);
+      const v1Chart = await call(v1.get('/resources/charts/:identifier'), {
+        params: { identifier: 'odc' }
+      });
+      assert.strictEqual((v1Chart.body as { tilemapUrl?: string }).tilemapUrl, template);
+      const tileRoute = v1.get('/resources/charts/:identifier/:z([0-9]+)/:x([0-9]+)/:y([0-9]+)');
+      const tile = (query: object, ifNoneMatch?: string) =>
+        call(tileRoute, {
+          params: { identifier: 'odc', z: '2', x: '0', y: '1' },
+          query,
+          get: (name: string) => (name === 'if-none-match' ? ifNoneMatch : undefined)
+        });
+      const kept = await tile({ v: version });
+      assert.strictEqual(kept.status, 200);
+      assert.strictEqual(kept.headers['Cache-Control'], 'public, max-age=31536000, immutable');
+      assert.strictEqual(kept.headers.ETag, `"${version}"`);
+      assert.strictEqual((await tile({})).headers['Cache-Control'], 'no-cache');
+      assert.strictEqual(
+        (await tile({ v: [version, version] })).headers['Cache-Control'],
+        'no-cache'
+      );
+      assert.strictEqual((await tile({}, `"${version}"`)).status, 304);
+      const tileJsonDoc = await call(v1.get('/resources/charts/:identifier/tiles.json'), {
+        params: { identifier: 'odc' },
+        protocol: 'http',
+        get: () => undefined
+      });
+      assert.deepStrictEqual((tileJsonDoc.body as { tiles?: string[] }).tiles, [
+        `http://localhost${template}`
+      ]);
+
+      // A file replaced in place is announced with its new tile URL, without a caller asking.
+      const odcPath = path.join(chartPath, 'odc.mbtiles');
+      fs.copyFileSync(VECTOR_MBTILES, `${odcPath}.new`);
+      fs.renameSync(`${odcPath}.new`, odcPath);
+      const refresh = (globalThis as { __signalk_chartsProviderRefresh?: () => Promise<number> })
+        .__signalk_chartsProviderRefresh;
+      assert.ok(refresh, 'the refresh hook is published');
+      deltas.length = 0;
+      await refresh();
+      const announced = deltas.flatMap(
+        (d) =>
+          (d as { updates: { values: { path: string; value: { url?: string } | null }[] }[] })
+            .updates[0]?.values ?? []
+      );
+      const replaced = fs.statSync(odcPath, { bigint: true });
+      const newVersion =
+        tileVersion(`${PLUGIN_VERSION}\0${replaced.ino}-${replaced.size}-${replaced.mtimeNs}`) ??
+        '';
+      assert.notStrictEqual(newVersion, version);
+      assert.deepStrictEqual(
+        announced.map((v) => [v.path, v.value?.url]),
+        [
+          [
+            'resources.charts.odc',
+            `/signalk/v1/api/resources/charts/odc/{z}/{x}/{y}?v=${newVersion}`
+          ]
+        ]
+      );
 
       await plugin.stop?.();
       assert.strictEqual(await stored(), undefined);

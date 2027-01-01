@@ -1,5 +1,5 @@
 import path from 'path';
-import { promises as fs } from 'fs';
+import { promises as fs, statSync, type BigIntStats } from 'fs';
 import { parseStringPromise } from 'xml2js';
 import { open as openMbtiles } from './utils/mbtiles-reader.js';
 import { PMTilesReader, pmtilesBounds } from './utils/pmtiles-reader.js';
@@ -203,11 +203,19 @@ async function findChartsRecursive(
 /**
  * The file's inode, size and modification time: what `ChartTilesChart.revision` gives. A set
  * downloaded again is renamed into place, so it has a new inode even if it kept the old time.
+ * Nanoseconds, as the file system keeps them: a millisecond would hide an overwrite within it.
  */
+const revisionOf = (stat: BigIntStats): string => `${stat.ino}-${stat.size}-${stat.mtimeNs}`;
+
 async function fileRevision(file: string): Promise<string> {
-  // Nanoseconds, as the file system keeps them: a millisecond would hide an overwrite within it.
-  const stat = await fs.stat(file, { bigint: true });
-  return `${stat.ino}-${stat.size}-${stat.mtimeNs}`;
+  return revisionOf(await fs.stat(file, { bigint: true }));
+}
+
+// The revision read before opening, if the file still has it: a file replaced while it was
+// opened may be either file in the reader, so it gets none (no tile version) until its next
+// load. Synchronous: no I/O turn between opening the reader and returning it.
+function keptRevision(file: string, before: string): string | undefined {
+  return revisionOf(statSync(file, { bigint: true })) === before ? before : undefined;
 }
 
 async function openMbtilesFile(file: string, filename: string): Promise<ChartProvider | null> {
@@ -220,9 +228,9 @@ async function openMbtilesFile(file: string, filename: string): Promise<ChartPro
   // because an unclosed handle locks the .mbtiles on Windows.
   let reader: MBTilesReader | undefined;
   try {
-    // Read before opening: a file replaced in between then gets a new revision on its next load.
-    const revision = await fileRevision(file);
+    const before = await fileRevision(file);
     reader = await openMbtiles(file);
+    const revision = keptRevision(file, before);
     const metadata = reader.getInfo();
 
     if (!metadata || Object.keys(metadata).length === 0 || metadata.bounds === undefined) {
@@ -290,8 +298,9 @@ async function openMbtilesFile(file: string, filename: string): Promise<ChartPro
 async function openPmtilesFile(file: string, filename: string): Promise<ChartProvider | null> {
   let reader: PMTilesReader | undefined;
   try {
-    const revision = await fileRevision(file);
+    const before = await fileRevision(file);
     reader = await PMTilesReader.open(file);
+    const revision = keptRevision(file, before);
     const { header, metadata, format } = reader;
     const identifier = filename.replace(/\.pmtiles$/i, '');
     const vectorLayers = Array.isArray(metadata.vector_layers)

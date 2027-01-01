@@ -127,6 +127,13 @@ import { repairMbtilesMetadata, setMbtilesDisplayName } from './utils/mbtiles-me
 import { open as openMbtilesReader, type MBTilesReader } from './utils/mbtiles-reader.js';
 import { PMTilesReader, pmtilesBounds } from './utils/pmtiles-reader.js';
 import { writeChartPathMarker } from './utils/path-marker.js';
+import {
+  tileCaching,
+  tileVersion,
+  versionedTileUrl,
+  type TileCaching,
+  type TileRequest
+} from './utils/tile-cache.js';
 import { tileJson } from './utils/tilejson.js';
 import { getBlankTileReplacement, getOverzoomedTile } from './utils/tile-overzoom.js';
 import { getRasterOverzoomedTile } from './utils/raster-overzoom.js';
@@ -955,13 +962,13 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           }
           switch (provider._fileFormat) {
             case 'directory':
-              serveTileFromFilesystem(res, provider, iz, ix, iy);
+              serveTileFromFilesystem(res, provider, iz, ix, iy, tileRequestOf(req));
               return;
             case 'mbtiles':
-              serveTileFromMbtiles(res, provider, iz, ix, iy);
+              serveTileFromMbtiles(res, provider, iz, ix, iy, tileRequestOf(req));
               return;
             case 'pmtiles':
-              void serveTileFromPmtiles(res, provider, iz, ix, iy);
+              void serveTileFromPmtiles(res, provider, iz, ix, iy, tileRequestOf(req));
               return;
             case 'online':
               // Streamed online charts are fetched from their provider by
@@ -1015,7 +1022,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         const doc = provider
           ? tileJson(
               provider,
-              `${req.protocol}://${req.get('host') ?? 'localhost'}${chartTilesPath}/${encodeURIComponent(identifier)}/{z}/{x}/{y}`
+              versionedTileUrl(
+                `${req.protocol}://${req.get('host') ?? 'localhost'}${chartTilesPath}/${encodeURIComponent(identifier)}/{z}/{x}/{y}`,
+                chartTileVersion(provider)
+              )
             )
           : null;
         if (doc) {
@@ -1900,6 +1910,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       );
       const previous = chartProviders;
       chartProviders = enabledCharts;
+      announceReplacedFiles(previous);
       closeProviderHandles(Object.values(previous));
       syncOnlineTime();
       syncCatalogues();
@@ -7343,6 +7354,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // every chart, so the old provider objects would otherwise leak.
       const previous = chartProviders;
       chartProviders = partitionVisibleCharts(chartPath, charts);
+      announceReplacedFiles(previous);
       closeProviderHandles(Object.values(previous));
       syncOnlineTime();
       syncCatalogues();
@@ -7429,6 +7441,17 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }
   };
 
+  // A file replaced in place keeps its id and path but gets new tile URLs. The callers of a
+  // reload announce only what they changed, so the reload announces these itself.
+  const announceReplacedFiles = (previous: Record<string, ChartProvider>): void => {
+    for (const [id, provider] of Object.entries(chartProviders)) {
+      const was = Object.hasOwn(previous, id) ? previous[id] : undefined;
+      if (was && was._filePath === provider._filePath && was._revision !== provider._revision) {
+        emitChartDelta(id, sanitizeProvider(provider, 2));
+      }
+    }
+  };
+
   /**
    * Announces what a refresh of the providers changed: a removal for each chart gone, and the
    * chart for each one new or now read from another place (moved). Returns how many deltas
@@ -7494,12 +7517,6 @@ const CHART_TILES_PROPERTY = 'chartTiles';
 // What `res.sendFile` answers 404 for: no such tile file.
 const MISSING_FILE_CODES = new Set(['ENOENT', 'ENOTDIR', 'ENAMETOOLONG', 'EISDIR']);
 
-const responseHttpOptions = {
-  headers: {
-    'Cache-Control': 'public, max-age=7776000'
-  }
-};
-
 /** Charts whose tiles this plugin has: not online charts, nor S-100 datasets. */
 const hasTiles = (provider: ChartProvider): boolean =>
   provider._fileFormat !== 'online' &&
@@ -7541,17 +7558,18 @@ const datasetList = (set: DatasetExchangeSet, runtime: S100Runtime | undefined):
 });
 
 const sanitizeProvider = (provider: ChartProvider, version: 1 | 2 = 1): SanitizedChart => {
+  const urlVersion = chartTileVersion(provider);
   let v: Record<string, unknown>;
   if (version === 1) {
     v = { ...provider.v1 };
-    (v as { tilemapUrl: string }).tilemapUrl = (v.tilemapUrl as string).replace(
-      '~tilePath~',
-      chartTilesPath
+    (v as { tilemapUrl: string }).tilemapUrl = versionedTileUrl(
+      (v.tilemapUrl as string).replace('~tilePath~', chartTilesPath),
+      urlVersion
     );
   } else {
     v = { ...provider.v2 };
     (v as { url: string }).url = (v.url as string | undefined)
-      ? (v.url as string).replace('~tilePath~', chartTilesPath)
+      ? versionedTileUrl((v.url as string).replace('~tilePath~', chartTilesPath), urlVersion)
       : '';
   }
 
@@ -7644,15 +7662,47 @@ const tileFilePath = (provider: ChartProvider, z: number, x: number, y: number):
   return _filePath ? path.resolve(_filePath, `${z}/${x}/${_flipY ? flippedY : y}.${format}`) : '';
 };
 
+// A plugin update can change what is served from the same file (overzoomed and blank
+// vector tiles), so the plugin's version is part of the tiles' version too.
+const chartTileVersion = (provider: ChartProvider): string | undefined =>
+  hasTiles(provider) && provider._revision !== undefined
+    ? tileVersion(`${pluginVersion}\0${provider._revision}`)
+    : undefined;
+
+const tileRequestOf = (req: Request): TileRequest => ({
+  version: typeof req.query.v === 'string' ? req.query.v : undefined,
+  ifNoneMatch: req.get('if-none-match')
+});
+
+// A tile that exists, or a 304 when the client's copy of it is current. Only a tile
+// found gets a 304: a missing one stays a 404 whatever the client sends.
+const sendTile = (
+  res: Response,
+  caching: TileCaching,
+  headers: Record<string, string>,
+  data: Uint8Array
+): void => {
+  if (caching.notModified) {
+    res.writeHead(304, caching.headers);
+    res.end();
+    return;
+  }
+  res.writeHead(200, { ...headers, ...caching.headers });
+  res.end(data);
+};
+
 const serveTileFromFilesystem = (
   res: Response,
   provider: ChartProvider,
   z: number,
   x: number,
-  y: number
+  y: number,
+  request: TileRequest = {}
 ): void => {
+  // `res.sendFile` answers a conditional request itself, once it has found the file.
+  const { headers } = tileCaching(chartTileVersion(provider), request);
   const file = tileFilePath(provider, z, x, y);
-  res.sendFile(file, responseHttpOptions, (err?: Error) => {
+  res.sendFile(file, { headers }, (err?: Error) => {
     if (err && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
       res.sendStatus(404);
     } else if (err) {
@@ -7754,23 +7804,23 @@ export const serveTileFromMbtiles = (
   provider: ChartProvider,
   z: number,
   x: number,
-  y: number
+  y: number,
+  request: TileRequest = {}
 ): void => {
   try {
+    const caching = tileCaching(chartTileVersion(provider), request);
     if (provider.format === 'pbf' && provider._mbtilesHandle) {
       const tile = mbtilesVectorTile(provider._mbtilesHandle, z, x, y);
       if (!tile) {
         res.sendStatus(404);
         return;
       }
-      res.writeHead(200, {
-        ...(tile.headers ?? {
-          'Content-Type': 'application/x-protobuf',
-          'Content-Encoding': 'gzip'
-        }),
-        'Cache-Control': responseHttpOptions.headers['Cache-Control']
-      });
-      res.end(tile.data);
+      sendTile(
+        res,
+        caching,
+        tile.headers ?? { 'Content-Type': 'application/x-protobuf', 'Content-Encoding': 'gzip' },
+        tile.data
+      );
       return;
     }
     const result = provider._mbtilesHandle?.getTile(z, x, y) ?? null;
@@ -7784,22 +7834,13 @@ export const serveTileFromMbtiles = (
             res.sendStatus(404);
             return;
           }
-          res.writeHead(200, {
-            'Content-Type': synthesized.contentType,
-            'Cache-Control': responseHttpOptions.headers['Cache-Control']
-          });
-          res.end(synthesized.data);
+          sendTile(res, caching, { 'Content-Type': synthesized.contentType }, synthesized.data);
         });
         return;
       }
       res.sendStatus(404);
     } else {
-      const headers = {
-        ...result.headers,
-        'Cache-Control': responseHttpOptions.headers['Cache-Control']
-      };
-      res.writeHead(200, headers);
-      res.end(result.data);
+      sendTile(res, caching, result.headers, result.data);
     }
   } catch (err) {
     console.error(`Error fetching tile ${provider.identifier}/${z}/${x}/${y}:`, err);
@@ -7838,19 +7879,17 @@ export const serveTileFromPmtiles = async (
   provider: ChartProvider,
   z: number,
   x: number,
-  y: number
+  y: number,
+  request: TileRequest = {}
 ): Promise<void> => {
   try {
+    const caching = tileCaching(chartTileVersion(provider), request);
     const result = (await provider._pmtilesHandle?.getTile(z, x, y)) ?? null;
     if (!result) {
       res.sendStatus(404);
       return;
     }
-    res.writeHead(200, {
-      ...result.headers,
-      'Cache-Control': responseHttpOptions.headers['Cache-Control']
-    });
-    res.end(result.data);
+    sendTile(res, caching, result.headers, result.data);
   } catch (err) {
     console.error(`Error fetching tile ${provider.identifier}/${z}/${x}/${y}:`, err);
     if (!res.headersSent) {
