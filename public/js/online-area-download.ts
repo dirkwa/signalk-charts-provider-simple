@@ -39,6 +39,19 @@ interface AreaDialogState {
   jobId: string | null;
   /** The download on show, kept after it ends so its outcome stays visible. */
   shownJobId: string | null;
+  /** Where the kept tiles are drawn on the map. */
+  keptLayer: L.LayerGroup | null;
+  keptTimer: ReturnType<typeof setTimeout> | null;
+  /** Counts coverage requests, so an answer overtaken by a newer one is dropped. */
+  keptRequest: number;
+  polls: number;
+}
+
+interface KeptCoverage {
+  zoom: number;
+  cellZoom: number;
+  /** [x, y, pinned, browsed] per cell, in XYZ at cellZoom. */
+  cells: [number, number, number, number][];
 }
 
 let areaDialog: AreaDialogState | null = null;
@@ -162,6 +175,85 @@ function updateAreaEstimate(): void {
   start.disabled = tooMany || areaDialog.jobId !== null;
 }
 
+function areaTileLon(x: number, z: number): number {
+  return (x / 2 ** z) * 360 - 180;
+}
+
+function areaTileLat(y: number, z: number): number {
+  const n = Math.PI - (2 * Math.PI * y) / 2 ** z;
+  return (Math.atan(Math.sinh(n)) * 180) / Math.PI;
+}
+
+function drawKeptCoverage(coverage: KeptCoverage): void {
+  const dialog = areaDialog;
+  if (!dialog?.map || !dialog.keptLayer) {
+    return;
+  }
+  dialog.keptLayer.clearLayers();
+  const perCell = 4 ** (coverage.zoom - coverage.cellZoom);
+  const centre = dialog.map.getCenter().lng;
+  for (const [x, y, pinned, browsed] of coverage.cells) {
+    const west = areaTileLon(x, coverage.cellZoom);
+    const east = areaTileLon(x + 1, coverage.cellZoom);
+    // Drawn on the copy of the world the map is looking at.
+    const shift = Math.round((centre - (west + east) / 2) / 360) * 360;
+    const share = Math.min(1, (pinned + browsed) / perCell);
+    L.rectangle(
+      [
+        [areaTileLat(y + 1, coverage.cellZoom), west + shift],
+        [areaTileLat(y, coverage.cellZoom), east + shift]
+      ],
+      {
+        stroke: false,
+        fillColor: pinned >= browsed ? '#2e7d32' : '#1565c0',
+        fillOpacity: 0.15 + 0.45 * share,
+        interactive: false
+      }
+    ).addTo(dialog.keptLayer);
+  }
+}
+
+async function refreshKeptCoverage(): Promise<void> {
+  const dialog = areaDialog;
+  if (!dialog?.map || !dialog.keptLayer) {
+    return;
+  }
+  const show = (areaEl('areaShowKept') as HTMLInputElement | null)?.checked ?? false;
+  const request = ++dialog.keptRequest;
+  if (!show) {
+    dialog.keptLayer.clearLayers();
+    return;
+  }
+  const zoom = Number((areaEl('areaKeptZoom') as HTMLSelectElement | null)?.value ?? dialog.minzoom);
+  const bbox = areaFromMap(dialog.map).map((v) => v.toFixed(6)).join(',');
+  try {
+    const res = await fetch(
+      `${AREA_API_BASE}/online-charts/${encodeURIComponent(dialog.chartId)}/offline/coverage?zoom=${String(zoom)}&bbox=${bbox}`
+    );
+    if (!res.ok || areaDialog !== dialog || request !== dialog.keptRequest) {
+      return;
+    }
+    drawKeptCoverage((await res.json()) as KeptCoverage);
+  } catch {
+    // The overlay is informational only.
+  }
+}
+
+/** Redraw the kept tiles once the map has stopped moving. */
+function queueKeptCoverage(): void {
+  const dialog = areaDialog;
+  if (!dialog) {
+    return;
+  }
+  if (dialog.keptTimer) {
+    clearTimeout(dialog.keptTimer);
+  }
+  dialog.keptTimer = setTimeout(() => {
+    dialog.keptTimer = null;
+    void refreshKeptCoverage();
+  }, 250);
+}
+
 async function refreshKeptStats(): Promise<void> {
   if (!areaDialog) {
     return;
@@ -245,6 +337,9 @@ async function pollAreaJob(): Promise<void> {
     }
     if (wasRunning && dialog.jobId === null) {
       void refreshKeptStats();
+      void refreshKeptCoverage();
+    } else if (dialog.jobId !== null && ++dialog.polls % 5 === 0) {
+      void refreshKeptCoverage();
     }
     updateAreaEstimate();
   } catch {
@@ -328,6 +423,7 @@ async function clearKeptTiles(): Promise<void> {
     alert(body.error ?? `Could not delete the kept tiles (HTTP ${String(res.status)})`);
   }
   void refreshKeptStats();
+  void refreshKeptCoverage();
 }
 
 function closeAreaDialog(event?: Event): void {
@@ -337,6 +433,9 @@ function closeAreaDialog(event?: Event): void {
   if (areaDialog) {
     if (areaDialog.poll) {
       clearInterval(areaDialog.poll);
+    }
+    if (areaDialog.keptTimer) {
+      clearTimeout(areaDialog.keptTimer);
     }
     areaDialog.map?.remove();
     areaDialog = null;
@@ -376,6 +475,12 @@ async function showOfflineArea(
             <label>From zoom <select id="areaZoomFrom">${zoomOptions(lowest, highest, lowest)}</select></label>
             <label>to <select id="areaZoomTo">${zoomOptions(lowest, highest, Math.min(highest, 14))}</select></label>
           </div>
+          <div class="area-coverage">
+            <label><input type="checkbox" id="areaShowKept" checked /> Show kept tiles at zoom
+              <select id="areaKeptZoom">${zoomOptions(lowest, highest, Math.min(highest, 14))}</select></label>
+            <span class="area-legend"><span class="area-swatch area-swatch-pinned"></span>Downloaded
+              <span class="area-swatch area-swatch-browsed"></span>Kept while browsing</span>
+          </div>
           <div id="areaEstimate" class="area-estimate"></div>
           <div id="areaProgress"></div>
           <div class="area-kept"><span id="areaKept"></span>
@@ -413,11 +518,18 @@ async function showOfflineArea(
     map,
     poll: null,
     jobId: null,
-    shownJobId: null
+    shownJobId: null,
+    keptLayer: L.layerGroup().addTo(map),
+    keptTimer: null,
+    keptRequest: 0,
+    polls: 0
   };
   map.on('moveend', updateAreaEstimate);
+  map.on('moveend', queueKeptCoverage);
   areaEl('areaZoomFrom')?.addEventListener('change', updateAreaEstimate);
   areaEl('areaZoomTo')?.addEventListener('change', updateAreaEstimate);
+  areaEl('areaShowKept')?.addEventListener('change', () => void refreshKeptCoverage());
+  areaEl('areaKeptZoom')?.addEventListener('change', () => void refreshKeptCoverage());
 
   try {
     const res = await fetch(`${AREA_API_BASE}/vessel-position`);
@@ -432,6 +544,7 @@ async function showOfflineArea(
   }
   updateAreaEstimate();
   void refreshKeptStats();
+  queueKeptCoverage();
   await pollAreaJob();
   if (areaDialog?.map === map && areaDialog.jobId !== null) {
     startAreaPolling();
@@ -468,7 +581,11 @@ function showKeptTiles(chartId: string, name: string, minzoom: number, maxzoom: 
     map: null,
     poll: null,
     jobId: null,
-    shownJobId: null
+    shownJobId: null,
+    keptLayer: null,
+    keptTimer: null,
+    keptRequest: 0,
+    polls: 0
   };
   void refreshKeptStats();
 }

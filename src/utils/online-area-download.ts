@@ -9,7 +9,8 @@ import type {
   AreaDownloadLimits,
   EnsureOutcome,
   OnlineTileProxy,
-  OnlineTileSource
+  OnlineTileSource,
+  OnlineTileStore
 } from './online-tile-cache.js';
 
 /** [west, south, east, north] in degrees; west > east crosses the antimeridian. */
@@ -68,6 +69,54 @@ export function countAreaTiles(bbox: AreaBbox, minzoom: number, maxzoom: number)
     }
   }
   return total;
+}
+
+/** The most cells a coverage answer holds; a larger view is counted in coarser cells. */
+export const MAX_COVERAGE_CELLS = 4096;
+
+/** `[x, y, pinned, browsed]` of one cell, in XYZ at the coverage's `cellZoom`. */
+export type CoverageCell = [number, number, number, number];
+
+export interface KeptCoverage {
+  zoom: number;
+  /** The zoom the cells are tiles of; each holds `4^(zoom - cellZoom)` tiles of `zoom`. */
+  cellZoom: number;
+  cells: CoverageCell[];
+}
+
+function cellCount(ranges: [number, number][], rows: [number, number], shift: number): number {
+  const span = ([from, to]: [number, number]): number => (to >> shift) - (from >> shift) + 1;
+  return ranges.reduce((sum, range) => sum + span(range), 0) * span(rows);
+}
+
+/** Which tiles of one zoom level are kept within an area, in at most MAX_COVERAGE_CELLS cells. */
+export function keptCoverage(
+  store: OnlineTileStore,
+  catalogId: string,
+  bbox: AreaBbox,
+  zoom: number
+): KeptCoverage {
+  const ranges = columnRanges(bbox, zoom);
+  const rows = rowRange(bbox, zoom);
+  let shift = 0;
+  while (shift < zoom && cellCount(ranges, rows, shift) > MAX_COVERAGE_CELLS) {
+    shift++;
+  }
+  // At coarse cells both halves of an antimeridian area can reach one cell.
+  const cells = new Map<string, CoverageCell>();
+  for (const range of ranges) {
+    for (const { x, y, pinned, browsed } of store.keptCells(catalogId, zoom, range, rows, shift)) {
+      const key = `${String(x)}/${String(y)}`;
+      const cell = cells.get(key);
+      if (cell) {
+        cell[2] += pinned;
+        cell[3] += browsed;
+      } else {
+        cells.set(key, [x, y, pinned, browsed]);
+      }
+    }
+  }
+  return { zoom, cellZoom: zoom - shift, cells: [...cells.values()] };
 }
 
 /** Every tile of an area, lowest zoom first, so a cut-short download still covers the overview. */

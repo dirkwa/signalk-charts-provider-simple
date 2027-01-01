@@ -1719,6 +1719,39 @@
     margin-bottom: 8px;
 }
 
+.area-coverage {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-bottom: 8px;
+}
+
+.area-legend {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+}
+
+.area-swatch {
+    display: inline-block;
+    width: 12px;
+    height: 12px;
+    border-radius: 2px;
+    opacity: 0.6;
+}
+
+.area-swatch-browsed {
+    margin-left: 8px;
+    background: #1565c0;
+}
+
+.area-swatch-pinned {
+    background: #2e7d32;
+}
+
 .area-estimate.area-too-many,
 .area-failed {
     color: var(--md-sys-color-error);

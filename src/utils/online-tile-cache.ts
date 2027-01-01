@@ -208,6 +208,14 @@ export interface CachedTile extends TileValidators {
   checkedAt: number;
 }
 
+/** Kept tiles in one cell of a coverage grid: from area downloads, and kept while browsing. */
+export interface KeptCell {
+  x: number;
+  y: number;
+  pinned: number;
+  browsed: number;
+}
+
 interface TileRow {
   tile_data: Uint8Array;
   fetched_at: number | null;
@@ -482,6 +490,39 @@ export class OnlineTileStore {
       .prepare('SELECT COUNT(*) AS tiles, COALESCE(SUM(LENGTH(tile_data)), 0) AS bytes FROM tiles')
       .get() as { tiles: number; bytes: number };
     return { tiles: row.tiles, bytes: row.bytes };
+  }
+
+  /**
+   * The kept tiles of one zoom level within a block of columns and rows (XYZ),
+   * counted per cell of `2^shift` tiles a side; cells are in XYZ at `zoom - shift`.
+   */
+  keptCells(
+    catalogId: string,
+    zoom: number,
+    columns: [number, number],
+    rows: [number, number],
+    shift: number
+  ): KeptCell[] {
+    if (this.closed || !CATALOG_ID.test(catalogId) || !fs.existsSync(this.file(catalogId))) {
+      return [];
+    }
+    const last = 2 ** zoom - 1;
+    return (
+      this.db(catalogId)
+        .prepare(
+          `SELECT tile_column >> ?1 AS x, (?2 - tile_row) >> ?1 AS y,
+                  SUM(pinned) AS pinned, COUNT(*) AS kept
+           FROM tiles
+           WHERE zoom_level = ?3 AND tile_column BETWEEN ?4 AND ?5 AND tile_row BETWEEN ?6 AND ?7
+           GROUP BY x, y`
+        )
+        .all(shift, last, zoom, columns[0], columns[1], last - rows[1], last - rows[0]) as {
+        x: number;
+        y: number;
+        pinned: number;
+        kept: number;
+      }[]
+    ).map(({ x, y, pinned, kept }) => ({ x, y, pinned, browsed: kept - pinned }));
   }
 
   /** The space every kept chart takes, in bytes; free pages a later tile reuses are not counted. */

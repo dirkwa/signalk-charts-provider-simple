@@ -8,8 +8,10 @@ import {
   AreaDownloadError,
   AreaDownloader,
   MAX_AREA_TILES,
+  MAX_COVERAGE_CELLS,
   areaTiles,
   countAreaTiles,
+  keptCoverage,
   type AreaBbox,
   type AreaDownloadJob
 } from '../dist/utils/online-area-download.js';
@@ -23,6 +25,7 @@ import {
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
 const SOURCE: OnlineTileSource = { kind: 'xyz', url: 'https://t/{z}/{x}/{y}' };
 const FIJI: AreaBbox = [177.2, -18.2, 178.6, -17.2];
+const FIJI_WIDE: AreaBbox = [175, -20, -175, -10];
 
 describe('area tiles', () => {
   it('counts exactly the tiles it lists', () => {
@@ -304,5 +307,65 @@ describe('OnlineTileStore.clear', () => {
     assert.deepStrictEqual(store.stats('depths'), { tiles: 0, bytes: 0 });
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('keptCoverage', () => {
+  let dir: string;
+  let store: OnlineTileStore;
+
+  afterEach(() => {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function openStore(): void {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'coverage-'));
+    store = new OnlineTileStore(dir);
+  }
+
+  it('lists the kept tiles of a zoom level one by one, downloaded apart from browsed', () => {
+    openStore();
+    store.put('depths', 8, 10, 20, PNG, 1, true);
+    store.put('depths', 8, 11, 20, PNG, 1);
+    store.put('depths', 7, 5, 10, PNG, 1, true);
+    const bbox: AreaBbox = [-180, 60, -160, 85];
+    const coverage = keptCoverage(store, 'depths', bbox, 8);
+    assert.strictEqual(coverage.cellZoom, 8);
+    const byTile = new Map(
+      coverage.cells.map(([x, y, p, b]) => [`${String(x)}/${String(y)}`, [p, b]])
+    );
+    assert.deepStrictEqual(byTile.get('10/20'), [1, 0]);
+    assert.deepStrictEqual(byTile.get('11/20'), [0, 1]);
+    assert.strictEqual(coverage.cells.length, 2);
+  });
+
+  it('counts a large view in coarser cells', () => {
+    openStore();
+    store.put('depths', 12, 2048, 2040, PNG, 1, true);
+    store.put('depths', 12, 2049, 2041, PNG, 1, true);
+    store.put('depths', 12, 2050, 2040, PNG, 1);
+    const coverage = keptCoverage(store, 'depths', [-60, -60, 60, 60], 12);
+    assert.ok(coverage.cellZoom < 12);
+    const pinned = coverage.cells.reduce((sum, c) => sum + c[2], 0);
+    const browsed = coverage.cells.reduce((sum, c) => sum + c[3], 0);
+    assert.deepStrictEqual([pinned, browsed], [2, 1]);
+    assert.ok(coverage.cells.length <= MAX_COVERAGE_CELLS);
+  });
+
+  it('finds kept tiles on both sides of the antimeridian', () => {
+    openStore();
+    const z = 6;
+    store.put('depths', z, 63, 35, PNG, 1, true);
+    store.put('depths', z, 0, 35, PNG, 1, true);
+    store.put('depths', z, 30, 35, PNG, 1, true);
+    const coverage = keptCoverage(store, 'depths', FIJI_WIDE, z);
+    const columns = coverage.cells.map(([x]) => x).sort((a, b) => a - b);
+    assert.deepStrictEqual(columns, [0, 63]);
+  });
+
+  it('answers with no cells for a chart with nothing kept', () => {
+    openStore();
+    assert.deepStrictEqual(keptCoverage(store, 'nothing', FIJI, 5).cells, []);
   });
 });
