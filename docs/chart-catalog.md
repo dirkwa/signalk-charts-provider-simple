@@ -100,8 +100,8 @@ kept and served at that size.
 My Charts and the Online Charts tab can also download an area of such a chart ahead of time: the
 user frames the area on a map and picks a zoom range, and the plugin fetches
 every tile in it into the same file, lowest zoom first. One download is capped
-at 250,000 tiles, and refused when it would leave less than 2 GB free on the disk of the
-plugin's data folder, so an area that is too large has to be smaller or use fewer zoom levels.
+at 250,000 tiles, and refused when it would leave too little free on the disk of the
+plugin's data folder (5% of the disk, at least 256 MB and at most 2 GB), so an area that is too large has to be smaller or use fewer zoom levels.
 Set `"areaDownload": false` in the `offline` block when the provider allows
 keeping the tiles a plotter shows but not downloading areas in advance. The
 chart is still kept offline as it is viewed; there is just no area download

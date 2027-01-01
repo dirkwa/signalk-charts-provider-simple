@@ -427,13 +427,14 @@ describe('online chart routes', () => {
     });
     assert.strictEqual(cleared.statusCode, 200);
     const after = await call(statsRoute, { params: { chartId: 'test-depths' } });
-    const { tiles, bytes, tileBytes, usableBytes } = after.body as {
-      tiles: number;
-      bytes: number;
+    assert.deepStrictEqual(after.body, { tiles: 0, bytes: 0 });
+    const space = await call(handlers.get('get /online-charts/:chartId/offline/space'), {
+      params: { chartId: 'test-depths' }
+    });
+    const { tileBytes, usableBytes } = space.body as {
       tileBytes: number;
       usableBytes: number | null;
     };
-    assert.deepStrictEqual([tiles, bytes], [0, 0]);
     assert.ok(tileBytes > 0);
     assert.ok(usableBytes === null || usableBytes >= 0);
   });
