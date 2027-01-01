@@ -210,6 +210,12 @@ async function fileRevision(file: string): Promise<string> {
   return `${stat.ino}-${stat.size}-${stat.mtimeNs}`;
 }
 
+// The revision read before opening, if the file still has it: a file replaced while it was
+// opened may be either file in the reader, so it gets none (no tile version) until its next load.
+async function keptRevision(file: string, before: string): Promise<string | undefined> {
+  return (await fileRevision(file)) === before ? before : undefined;
+}
+
 async function openMbtilesFile(file: string, filename: string): Promise<ChartProvider | null> {
   // Held outside the try so the catch can close it if anything after
   // openMbtiles resolves throws — tile-size probing, or building the provider
@@ -220,9 +226,9 @@ async function openMbtilesFile(file: string, filename: string): Promise<ChartPro
   // because an unclosed handle locks the .mbtiles on Windows.
   let reader: MBTilesReader | undefined;
   try {
-    // Read before opening: a file replaced in between then gets a new revision on its next load.
-    const revision = await fileRevision(file);
+    const before = await fileRevision(file);
     reader = await openMbtiles(file);
+    const revision = await keptRevision(file, before);
     const metadata = reader.getInfo();
 
     if (!metadata || Object.keys(metadata).length === 0 || metadata.bounds === undefined) {
@@ -290,8 +296,9 @@ async function openMbtilesFile(file: string, filename: string): Promise<ChartPro
 async function openPmtilesFile(file: string, filename: string): Promise<ChartProvider | null> {
   let reader: PMTilesReader | undefined;
   try {
-    const revision = await fileRevision(file);
+    const before = await fileRevision(file);
     reader = await PMTilesReader.open(file);
+    const revision = await keptRevision(file, before);
     const { header, metadata, format } = reader;
     const identifier = filename.replace(/\.pmtiles$/i, '');
     const vectorLayers = Array.isArray(metadata.vector_layers)

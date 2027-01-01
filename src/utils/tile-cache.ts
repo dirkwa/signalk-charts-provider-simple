@@ -48,7 +48,7 @@ function matchesEtag(ifNoneMatch: string | undefined, etag: string): boolean {
   return ifNoneMatch
     .split(',')
     .map((tag) => tag.trim().replace(/^W\//, ''))
-    .some((tag) => tag === etag);
+    .some((tag) => tag === '*' || tag === etag);
 }
 
 // Without a version there is no ETag here: `res.sendFile` gives a tile file its own, and its own 304.

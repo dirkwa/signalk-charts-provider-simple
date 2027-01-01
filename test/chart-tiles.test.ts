@@ -35,7 +35,6 @@ const PLUGIN_VERSION = (
 
 type Handler = (req: unknown, res: unknown) => void;
 
-/** What a route answered: the status, the headers written and the body or JSON sent. */
 function call(
   handler: Handler | undefined,
   req: object

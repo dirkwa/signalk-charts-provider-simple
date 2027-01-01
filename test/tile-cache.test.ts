@@ -31,7 +31,6 @@ const PLUGIN_VERSION = (
   }
 ).version;
 
-/** The version the plugin gives the tiles of a chart file with this revision. */
 const chartVersion = (revision: string): string =>
   tileVersion(`${PLUGIN_VERSION}\0${revision}`) ?? '';
 
@@ -74,11 +73,11 @@ describe('tileCaching()', () => {
   });
 
   it('answers a copy with the current ETag as not modified', () => {
-    for (const ifNoneMatch of [etag, `W/${etag}`, `"other", ${etag}`]) {
+    // `*` matches any tile the chart has; a missing one is a 404 before this is asked.
+    for (const ifNoneMatch of [etag, `W/${etag}`, `"other", ${etag}`, '*']) {
       assert.strictEqual(tileCaching('abc', { ifNoneMatch }).notModified, true, ifNoneMatch);
     }
-    // `*` would answer 304 for a tile the chart does not have.
-    for (const ifNoneMatch of ['"other"', '', 'abc', '*']) {
+    for (const ifNoneMatch of ['"other"', '', 'abc']) {
       assert.strictEqual(tileCaching('abc', { ifNoneMatch }).notModified, false, ifNoneMatch);
     }
   });
@@ -180,11 +179,10 @@ describe('serveTileFromMbtiles() caching', () => {
   });
 
   it('keeps a missing tile a 404, whatever ETag the client sends', async () => {
-    const got = await answer(chart(vector, 'pbf', revision), [3, 7, 7], {
-      version,
-      ifNoneMatch: etag
-    });
-    assert.strictEqual(got.status, 404);
+    for (const ifNoneMatch of [etag, '*']) {
+      const got = await answer(chart(vector, 'pbf', revision), [3, 7, 7], { version, ifNoneMatch });
+      assert.strictEqual(got.status, 404, ifNoneMatch);
+    }
   });
 
   it('has a tile asked for with an old version checked again', async () => {
