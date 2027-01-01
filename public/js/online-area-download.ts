@@ -230,10 +230,13 @@ async function refreshKeptCoverage(): Promise<void> {
     const res = await fetch(
       `${AREA_API_BASE}/online-charts/${encodeURIComponent(dialog.chartId)}/offline/coverage?zoom=${String(zoom)}&bbox=${bbox}`
     );
-    if (!res.ok || areaDialog !== dialog || request !== dialog.keptRequest) {
+    if (!res.ok) {
       return;
     }
-    drawKeptCoverage((await res.json()) as KeptCoverage);
+    const coverage = (await res.json()) as KeptCoverage;
+    if (areaDialog === dialog && request === dialog.keptRequest) {
+      drawKeptCoverage(coverage);
+    }
   } catch {
     // The overlay is informational only.
   }

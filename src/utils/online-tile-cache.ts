@@ -510,13 +510,13 @@ export class OnlineTileStore {
     return (
       this.db(catalogId)
         .prepare(
-          `SELECT tile_column >> ?1 AS x, (?2 - tile_row) >> ?1 AS y,
+          `SELECT tile_column >> ? AS x, (? - tile_row) >> ? AS y,
                   SUM(pinned) AS pinned, COUNT(*) AS kept
            FROM tiles
-           WHERE zoom_level = ?3 AND tile_column BETWEEN ?4 AND ?5 AND tile_row BETWEEN ?6 AND ?7
+           WHERE zoom_level = ? AND tile_column BETWEEN ? AND ? AND tile_row BETWEEN ? AND ?
            GROUP BY x, y`
         )
-        .all(shift, last, zoom, columns[0], columns[1], last - rows[1], last - rows[0]) as {
+        .all(shift, last, shift, zoom, columns[0], columns[1], last - rows[1], last - rows[0]) as {
         x: number;
         y: number;
         pinned: number;
