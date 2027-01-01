@@ -153,7 +153,12 @@ import {
   type AreaDownloadLimits,
   type OnlineTileSource
 } from './utils/online-tile-cache.js';
-import { AreaDownloader, AreaDownloadError } from './utils/online-area-download.js';
+import {
+  AREA_RESERVE_BYTES,
+  AreaDownloader,
+  AreaDownloadError,
+  expectedTileBytes
+} from './utils/online-area-download.js';
 import { extractMbtilesFromZip, ZipLimitError } from './utils/zip-extract.js';
 import {
   arePairWithinBase,
@@ -1476,7 +1481,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       (props.onlineTileRefreshDays ?? DEFAULT_TILE_REFRESH_DAYS) * 24 * 60 * 60 * 1000
     );
     areaDownloader?.cancelAll();
-    areaDownloader = new AreaDownloader(onlineTileProxy);
+    areaDownloader = new AreaDownloader(onlineTileProxy, undefined, {
+      store: onlineTileStore,
+      freeBytes: () => freeDiskBytes(dataDir)
+    });
     maskedTiles = new MaskedTiles(onlineTileProxy, maskedTileCache, getLandIndex);
     // Masked chart versions appear once the land index is built, and go if it is deleted.
     const landIndexOptions: Parameters<typeof initLandIndex>[1] = {
@@ -4600,7 +4608,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         res.status(202).json({ success: true, job });
       } catch (err) {
         if (err instanceof AreaDownloadError) {
-          res.status(400).json({ success: false, error: err.message });
+          res.status(err.status).json({ success: false, error: err.message });
           return;
         }
         throw err;
@@ -4625,7 +4633,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       if (!chart) {
         return;
       }
-      res.json(onlineTileStore?.stats(chart.catalogId) ?? { tiles: 0, bytes: 0 });
+      const stats = onlineTileStore?.stats(chart.catalogId) ?? { tiles: 0, bytes: 0 };
+      const free = freeDiskBytes(pluginDataDir);
+      res.json({
+        ...stats,
+        tileBytes: expectedTileBytes(stats),
+        // What a download may fill; null when the free space cannot be told.
+        usableBytes: free === null ? null : Math.max(0, free - AREA_RESERVE_BYTES)
+      });
     });
 
     router.delete('/online-charts/:chartId/offline', (req: Request, res: Response) => {
