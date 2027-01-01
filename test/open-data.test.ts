@@ -4,7 +4,7 @@
  * the download cache, and a whole build from a local HTTP server.
  */
 
-import { describe, it, before, after } from 'node:test';
+import { describe, it, before, after, mock } from 'node:test';
 import assert from 'node:assert';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -25,6 +25,7 @@ import {
   unitOfTile,
   UNIT_ROWS_SQL
 } from '../dist/utils/open-data/tiles.js';
+import { OpenDataIndexManager } from '../dist/utils/open-data/index-manager.js';
 import { interpretOpenDataIndex } from '../dist/utils/open-data/index-schema.js';
 import { surfaceChartsToAnnounce } from '../dist/utils/open-data/surface-deltas.js';
 import { writeSurfaces } from '../dist/utils/open-data/surfaces.js';
@@ -207,6 +208,16 @@ function emptySet(unitIds: string[], built: Record<string, string> = {}): OpenDa
     createdAt: '2026-11-01T00:00:00Z',
     updatedAt: '2026-11-01T00:00:00Z',
     lastBuiltAt: null
+  };
+}
+
+/** The unit as the slim index lists it: its S-100 zips without the lists of their datasets. */
+function slimUnit({ s101Cells, s102Tiles, s122, ...unit }: OpenDataUnit): OpenDataUnit {
+  return {
+    ...unit,
+    ...(s101Cells ? { s101Cells: { ...s101Cells, cells: undefined } } : {}),
+    ...(s102Tiles ? { s102Tiles: { ...s102Tiles, surfaces: undefined } } : {}),
+    ...(s122 ? { s122: { ...s122, datasets: undefined } } : {})
   };
 }
 
@@ -1226,6 +1237,91 @@ describe('building a set from a local index', () => {
     await server.close();
   });
 
+  it('deletes the full index an earlier version cached, unread', () => {
+    const dataDir = tmpDir('full-index');
+    const cacheDir = path.join(dataDir, 'open-data-index-cache');
+    fs.mkdirSync(cacheDir);
+    const full = path.join(cacheDir, 'open-data-index.json');
+    fs.writeFileSync(
+      full,
+      JSON.stringify({ schemaVersion: 1, ...indexOf([unit('z9-492-288', 'v1')]) })
+    );
+    fs.writeFileSync(
+      path.join(cacheDir, 'open-data-index.meta.json'),
+      '{"fetchedAt":"2027-01-01"}'
+    );
+    const manager = new OpenDataIndexManager(dataDir, `${server.url}/slim.json`, () => {});
+    const read = mock.method(fs, 'readFileSync');
+    try {
+      assert.strictEqual(manager.index(), null);
+    } finally {
+      read.mock.restore();
+    }
+    assert.deepStrictEqual(
+      read.mock.calls.filter((c) => c.arguments[0] === full),
+      []
+    );
+    assert.strictEqual(fs.existsSync(full), false);
+  });
+
+  it('takes the units to add as their region files list them, if the versions match', async () => {
+    const cells = { url: 'https://example.com/s.s101.zip', sha256: 'c'.repeat(64), size: 7 };
+    const full = unit('z9-492-288', 'v2', {
+      s101Cells: {
+        ...cells,
+        cells: [
+          {
+            dataset: '101ODCXZ9-492-288.000',
+            bbox: [166, -22.5, 166.7, -22],
+            minimumDisplayScale: 1_500_000,
+            optimumDisplayScale: 180_000,
+            maximumDisplayScale: 90_000,
+            size: 3,
+            sha256: 'e'.repeat(64)
+          }
+        ]
+      }
+    });
+    // While the site deploys, a region file can be older or newer than the slim index.
+    const older = unit('z9-493-288', 'v1', { s101Cells: full.s101Cells });
+    const newer = unit('z9-494-288', 'v3', { s101Cells: full.s101Cells });
+    server.files.set(
+      '/lists/open-data-index/new-caledonia.json',
+      Buffer.from(JSON.stringify({ schemaVersion: 1, ...indexOf([full, older, newer]) }))
+    );
+    const manager = new OpenDataIndexManager(
+      tmpDir('lists'),
+      `${server.url}/lists/slim.json`,
+      () => {}
+    );
+    const slim = indexOf([
+      unit('z9-492-288', 'v2', { s101Cells: cells }),
+      unit('z9-493-288', 'v2', { s101Cells: cells }),
+      unit('z9-494-288', 'v2', { s101Cells: cells })
+    ]);
+    const signal = new AbortController().signal;
+    const index = await manager.withS100Lists(
+      slim,
+      ['z9-492-288', 'z9-493-288', 'z9-494-288'],
+      signal
+    );
+    assert.deepStrictEqual(index.units, [full, slim.units[1], slim.units[2]]);
+  });
+
+  it('reports a region file that is not JSON as damaged', async () => {
+    server.files.set('/damaged/open-data-index/new-caledonia.json', Buffer.from('{"units": ['));
+    const manager = new OpenDataIndexManager(
+      tmpDir('damaged'),
+      `${server.url}/damaged/slim.json`,
+      () => {}
+    );
+    const slim = indexOf([unit('z9-492-288', 'v1')]);
+    await assert.rejects(
+      manager.withS100Lists(slim, ['z9-492-288'], new AbortController().signal),
+      { message: 'The Open Data Charts index of new-caledonia is damaged. Try again later.' }
+    );
+  });
+
   it('downloads, builds, updates one unit and removes one', async () => {
     const dir = tmpDir('service');
     const dataDir = path.join(dir, 'data');
@@ -1485,6 +1581,10 @@ describe('building a set from a local index', () => {
     ];
     server.files.set(
       `/${prefix}/index.json`,
+      Buffer.from(JSON.stringify({ schemaVersion: 1, ...indexOf(units.map(slimUnit)) }))
+    );
+    server.files.set(
+      `/${prefix}/open-data-index/new-caledonia.json`,
       Buffer.from(JSON.stringify({ schemaVersion: 1, ...indexOf(units) }))
     );
     const changes: { written?: string; removed?: string }[] = [];
@@ -1765,6 +1865,19 @@ describe('building a set from a local index', () => {
     await assert.rejects(odc.rename(odc.sets.get(s100.id) as OpenDataSet, 'Atoll'), {
       message: /A chart named Atoll_S-100\.pmtiles already exists/
     });
+  });
+
+  it('builds no S-100 set while a region file lacks its units', async () => {
+    const { odc, units, finish } = await shadingFixture('surface-stale', true);
+    server.files.set(
+      '/surface-stale/open-data-index/new-caledonia.json',
+      Buffer.from(JSON.stringify({ schemaVersion: 1, ...indexOf([]) }))
+    );
+    const set = { ...odc.sets.create('Reef', 's100'), unitIds: [units[1].id] };
+    odc.sets.save(set);
+    const progress = await finish(set.id);
+    assert.strictEqual(progress.phase, 'failed');
+    assert.match(progress.message, /being updated/);
   });
 
   it('builds an S-100 set whose areas have no cells yet into nothing', async () => {

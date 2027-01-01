@@ -75,12 +75,13 @@ const S101CellSchema = Type.Object({
   sha256: Sha256
 });
 
-// The unit as S-101 ENC cells (ISO 8211), all in one zip.
+// The unit as S-101 ENC cells (ISO 8211), all in one zip. The slim index lists this zip and
+// those of S-102 and S-122 without their datasets; its region file has them.
 const S101Schema = Type.Object({
   url: HttpUrl,
   sha256: Sha256,
   size: Type.Integer({ minimum: 1 }),
-  cells: Type.Array(S101CellSchema, { minItems: 1 })
+  cells: Type.Optional(Type.Array(S101CellSchema, { minItems: 1 }))
 });
 
 // One S-102 surface of a unit: the overview over the z9 tile or a detail surface over a z12 tile.
@@ -100,7 +101,7 @@ const S102Schema = Type.Object({
   sha256: Sha256,
   size: Type.Integer({ minimum: 1 }),
   verticalDatum: Type.Optional(Type.Integer()),
-  surfaces: Type.Array(S102SurfaceSchema, { minItems: 1 })
+  surfaces: Type.Optional(Type.Array(S102SurfaceSchema, { minItems: 1 }))
 });
 
 // The unit's ProtectedSeas Navigator sites as an S-122 marine protected areas dataset (GML).
@@ -119,7 +120,7 @@ const S122Schema = Type.Object({
   url: HttpUrl,
   sha256: Sha256,
   size: Type.Integer({ minimum: 1 }),
-  datasets: Type.Array(S122DatasetSchema, { minItems: 1 })
+  datasets: Type.Optional(Type.Array(S122DatasetSchema, { minItems: 1 }))
 });
 
 const UnitSchema = Type.Object({
@@ -282,9 +283,9 @@ export function interpretOpenDataIndex(raw: unknown): InterpretedOpenDataIndex {
       const { s101Cells, s102Tiles, s122, ...rest } = item;
       units.push({
         ...rest,
-        ...(s101Cells && datasetsInUnit(s101Cells.cells, item) ? { s101Cells } : {}),
-        ...(s102Tiles && datasetsInUnit(s102Tiles.surfaces, item) ? { s102Tiles } : {}),
-        ...(s122 && datasetsInUnit(s122.datasets, item) ? { s122 } : {})
+        ...(s101Cells && datasetsInUnit(s101Cells.cells ?? [], item) ? { s101Cells } : {}),
+        ...(s102Tiles && datasetsInUnit(s102Tiles.surfaces ?? [], item) ? { s102Tiles } : {}),
+        ...(s122 && datasetsInUnit(s122.datasets ?? [], item) ? { s122 } : {})
       });
     } else {
       skipped++;
