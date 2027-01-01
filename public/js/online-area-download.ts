@@ -503,7 +503,6 @@ interface AreaExportJob {
   error?: string;
 }
 
-/** Asks for an export and waits until its file is written. */
 async function prepareExport(
   dialog: AreaDialogState,
   map: L.Map,

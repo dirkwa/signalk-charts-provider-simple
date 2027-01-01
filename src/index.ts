@@ -4737,7 +4737,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         return;
       }
       // See /chart-file: the data dir sits under a dotfile folder too.
+      const transferEnded = exporter.transferStarted(id);
       res.download(file, job.fileName, { dotfiles: 'allow' }, (err?: Error) => {
+        transferEnded();
         if (err) {
           if (res.headersSent) {
             res.destroy();
@@ -4747,7 +4749,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           return;
         }
         // A part of the file, as a resumed download asks for, may not be the last.
-        if (req.headers.range === undefined) {
+        if (req.method === 'GET' && req.headers.range === undefined) {
           exporter.finished(id);
         }
       });

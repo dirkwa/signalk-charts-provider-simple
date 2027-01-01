@@ -220,6 +220,9 @@ describe('AreaExporter', () => {
     assert.strictEqual(exporter.file(first.id), file);
     assert.ok(fs.existsSync(file));
     free++;
+    const transferEnded = exporter.transferStarted(first.id);
+    assert.throws(() => exporter.start(request), AreaExportError);
+    transferEnded();
     assert.strictEqual((await finished(exporter.start(request))).status, 'ready');
   });
 

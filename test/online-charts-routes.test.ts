@@ -310,6 +310,14 @@ describe('online chart routes', () => {
     try {
       const { port } = server.address() as AddressInfo;
       // fetch is mocked here.
+      await new Promise<void>((resolve, reject) => {
+        http
+          .request({ port, host: '127.0.0.1', path: `/${id}`, method: 'HEAD', agent: false })
+          .on('response', (res) => res.resume().on('end', resolve))
+          .on('error', reject)
+          .end();
+      });
+      assert.strictEqual((await follow()).statusCode, 200);
       const file = await new Promise<{ headers: http.IncomingHttpHeaders; body: Buffer }>(
         (resolve, reject) => {
           http

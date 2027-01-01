@@ -77,6 +77,8 @@ interface Current {
   file: string;
   worker: Worker | null;
   expiry: NodeJS.Timeout | null;
+  /** Downloads reading the file: it keeps its space until they end, even once deleted. */
+  transfers: number;
 }
 
 /** Builds one file at a time and keeps the last until it is downloaded, replaced or an hour old. */
@@ -129,7 +131,8 @@ export class AreaExporter {
       },
       file: path.join(this.dir, `${id}.mbtiles`),
       worker: null,
-      expiry: null
+      expiry: null,
+      transfers: 0
     };
     this.current = current;
     try {
@@ -159,6 +162,18 @@ export class AreaExporter {
   /** The chart's tiles are being read, so its tile file must stay. */
   isBuilding(catalogId: string): boolean {
     return this.current?.job.status === 'building' && this.current.job.catalogId === catalogId;
+  }
+
+  /** Counts a download of the file; the returned function says that it ended. */
+  transferStarted(id: string): () => void {
+    const { current } = this;
+    if (current?.job.id !== id) {
+      return () => undefined;
+    }
+    current.transfers++;
+    return () => {
+      current.transfers--;
+    };
   }
 
   finished(id: string): void {
@@ -224,7 +239,7 @@ export class AreaExporter {
   }
 
   private currentFileBytes(): number {
-    return this.current
+    return this.current?.transfers === 0
       ? (fs.statSync(this.current.file, { throwIfNoEntry: false })?.size ?? 0)
       : 0;
   }
