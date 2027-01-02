@@ -308,27 +308,64 @@ export function chooseOutputFilename(opts: {
 }
 
 /**
+ * Run {@link exportAllLayersToGeoJSON} on a pool of its own, and read the
+ * cells whose worker died again, one at a time: several large cells together
+ * can need more memory than there is. Returns the cells still missing. With
+ * `perCell`, the layers of a lone cell are named after it too.
+ */
+async function exportCells(
+  encFiles: readonly string[],
+  geojsonDir: string,
+  chartNumber: string,
+  signal: AbortSignal | undefined,
+  perCell: boolean,
+  onPercent?: (pct: number) => void
+): Promise<string[]> {
+  const multiFile = perCell || encFiles.length > 1;
+  fs.writeFileSync(path.join(geojsonDir, EXPORT_ERROR_FILE_BASENAME), '');
+  let missing = await withWorkerPool(getExportPoolSize(), signal, (pool) =>
+    exportAllLayersToGeoJSON(encFiles, geojsonDir, chartNumber, pool, multiFile, onPercent)
+  );
+  if (missing.length > 0) {
+    appendLog(chartNumber, `Reading ${missing.join(', ')} again, one at a time`);
+    const again = encFiles.filter((cell) =>
+      missing.includes(path.basename(cell, path.extname(cell)))
+    );
+    missing = await withWorkerPool(1, signal, (pool) =>
+      exportAllLayersToGeoJSON(again, geojsonDir, chartNumber, pool, multiFile)
+    );
+  }
+
+  // Per-cell failures don't fail the export, so finishing doesn't mean any
+  // output landed. If nothing usable came out, surface a sample of what GDAL
+  // reported, so the user sees the actual error instead of just the
+  // downstream "No valid GeoJSON layers" message.
+  surfaceExportErrorsIfEmpty(geojsonDir, chartNumber);
+  return missing;
+}
+
+/**
  * Export every layer of every cell to `<LAYER>__<cell>.geojson` in
- * `geojsonDir` (`<LAYER>.geojson` for a lone cell, unless `perCell`), one
- * cell per worker at a time. One unreadable layer or cell is logged, not
- * fatal: a 60-cell bundle still converts when one cell is damaged.
+ * `geojsonDir` (`<LAYER>.geojson` without `multiFile`), one cell per worker
+ * at a time. One unreadable layer or cell is logged, not fatal: a 60-cell
+ * bundle still converts when one cell is damaged. Returns the cells whose
+ * task failed.
  *
  * Each cell exported without an error gets an empty
  * `${COMPLETE_MARKER_PREFIX}<cell>` file, so a partial export is never kept
  * (the chart-set cache) or claimed as coverage (s57-coverage.ts) as
- * complete. With `perCell`, every output is named after its cell.
+ * complete.
  */
 async function exportAllLayersToGeoJSON(
   encFiles: readonly string[],
   geojsonDir: string,
   chartNumber: string,
   pool: WorkerPool,
-  onPercent?: (pct: number) => void,
-  perCell = false
-): Promise<void> {
-  const multiFile = perCell || encFiles.length > 1;
+  multiFile: boolean,
+  onPercent?: (pct: number) => void
+): Promise<string[]> {
+  const missing: string[] = [];
   const errorLog = path.join(geojsonDir, EXPORT_ERROR_FILE_BASENAME);
-  fs.writeFileSync(errorLog, '');
   let done = 0;
   await forEachConcurrent(encFiles, pool.size, async (cell) => {
     const name = path.basename(cell, path.extname(cell));
@@ -345,7 +382,12 @@ async function exportAllLayersToGeoJSON(
       if (!(err instanceof TaskFailedError)) {
         throw err;
       }
-      // The worker died on this cell (a GDAL abort); the pool replaced it.
+      // The worker died on this cell (a GDAL abort, or killed when memory ran
+      // out); the pool replaced it.
+      appendLog(chartNumber, `WARNING: could not read ${name}: ${err.message}`);
+      // Without all its layers, a cell would show water but not its wrecks.
+      removeCellExport(geojsonDir, multiFile ? name : null);
+      missing.push(name);
       result = { files: 0, complete: false, errors: [...err.log, `${name}: ${err.message}`] };
     }
     done++;
@@ -359,12 +401,16 @@ async function exportAllLayersToGeoJSON(
       fs.writeFileSync(path.join(geojsonDir, `${COMPLETE_MARKER_PREFIX}${name}`), '');
     }
   });
+  return missing;
+}
 
-  // Per-cell failures don't fail the export, so finishing doesn't mean any
-  // output landed. If nothing usable came out, surface a sample of what GDAL
-  // reported, so the user sees the actual error instead of just the
-  // downstream "No valid GeoJSON layers" message.
-  surfaceExportErrorsIfEmpty(geojsonDir, chartNumber);
+/** Remove the layers exported for `cell`, null for a lone cell. */
+function removeCellExport(geojsonDir: string, cell: string | null): void {
+  for (const file of fs.readdirSync(geojsonDir)) {
+    if (file.endsWith('.geojson') && exportFileParts(file).cell === cell) {
+      fs.rmSync(path.join(geojsonDir, file));
+    }
+  }
 }
 
 function surfaceExportErrorsIfEmpty(geojsonDir: string, chartNumber: string): void {
@@ -547,9 +593,7 @@ export async function exportS57CellsToGeoJSON(
     return;
   }
   try {
-    await withWorkerPool(getExportPoolSize(), signal, (pool) =>
-      exportAllLayersToGeoJSON(encFiles, geojsonDir, chartNumber, pool, undefined, true)
-    );
+    await exportCells(encFiles, geojsonDir, chartNumber, signal, true);
   } catch (err) {
     throw asCancellation(err);
   }
@@ -623,6 +667,7 @@ export async function processS57Directory(
     const backend = await pickBackend(chartNumber, options.backend, [tmpDir, chartsDir], statusFn);
     abortIfRequested();
 
+    let missing: string[] = [];
     if (backend === 'container') {
       await tileS57InContainer({
         encFiles,
@@ -635,7 +680,7 @@ export async function processS57Directory(
         statusFn
       });
     } else {
-      await tileS57WithWasm(
+      missing = await tileS57WithWasm(
         encFiles,
         tmpDir,
         geojsonDir,
@@ -707,9 +752,13 @@ export async function processS57Directory(
     }
 
     const size = (fs.statSync(outputPath).size / (1024 * 1024)).toFixed(1);
-    const doneMsg = `Created ${outputName} (${size} MB)`;
+    let doneMsg = `Created ${outputName} (${size} MB)`;
+    if (missing.length > 0) {
+      doneMsg += `, but these cells could not be read and are missing: ${missing.join(', ')}`;
+      console.warn(`[charts-provider] WARNING: ${doneMsg}`);
+    }
     statusFn('completed', doneMsg);
-    appendLog(chartNumber, `Done: ${outputName} (${size} MB)`);
+    appendLog(chartNumber, `Done: ${doneMsg}`);
 
     if (chartNumber) {
       setConversionCompleted(chartNumber, doneMsg);
@@ -788,7 +837,7 @@ async function writeEncCoverage(
 /**
  * Tile S-57 cells into `outputPath` with the WebAssembly toolchain: GDAL
  * exports each cell on the conversion's worker processes, then the vector
- * tiler builds every band in one pass.
+ * tiler builds every band in one pass. Returns the cells that could not be read.
  */
 async function tileS57WithWasm(
   encFiles: readonly string[],
@@ -798,9 +847,10 @@ async function tileS57WithWasm(
   chartNumber: string,
   options: S57ConversionOptions,
   statusFn: StatusCallback
-): Promise<void> {
+): Promise<string[]> {
   const userMinzoom = options.minzoom ?? 9;
   const userMaxzoom = options.maxzoom ?? 16;
+  let missing: string[] = [];
   const emit = (stage: S57BucketProgress['stage'], bucketPercent: number): void => {
     options.onProgress?.({
       stage,
@@ -824,11 +874,9 @@ async function tileS57WithWasm(
     );
     // A pool of its own: a GDAL instance's WASM heap never shrinks, so
     // workers that exported would carry it through tiling.
-    await withWorkerPool(exportWorkers, options.signal, (pool) =>
-      exportAllLayersToGeoJSON(encFiles, geojsonDir, chartNumber, pool, (pct) => {
-        emit('export', pct);
-      })
-    );
+    missing = await exportCells(encFiles, geojsonDir, chartNumber, options.signal, false, (pct) => {
+      emit('export', pct);
+    });
   }
   if (options.isAborted?.() || options.signal?.aborted) {
     throw new Error(CONVERSION_ABORTED_MESSAGE);
@@ -857,7 +905,8 @@ async function tileS57WithWasm(
     }
     const sources = planTileSources(geojsonDir, userMinzoom, userMaxzoom, pieces);
     if (sources.length === 0) {
-      throw new Error('No valid GeoJSON layers to process');
+      const unread = missing.length > 0 ? `; could not read ${missing.join(', ')}` : '';
+      throw new Error(`No valid GeoJSON layers to process${unread}`);
     }
     logBandPlan(chartNumber, sources, userMinzoom, userMaxzoom);
 
@@ -888,6 +937,7 @@ async function tileS57WithWasm(
       `Wrote ${result.tiles} tiles (z${result.minzoom}-z${result.maxzoom}) from ${result.features} features`
     );
   });
+  return missing;
 }
 
 /**

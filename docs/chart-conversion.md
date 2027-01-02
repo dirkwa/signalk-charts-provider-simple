@@ -90,7 +90,11 @@ save while the previous start's conversions keep running.
   conversion ends, and the processes exit, which returns all their memory to
   the system: the WebAssembly heaps, which never shrink, and glibc's malloc
   arenas. Worker threads in the server kept both. Cancelling a conversion
-  kills its workers, so a GDAL call or a tiling shard stops at once.
+  kills its workers, so a GDAL call or a tiling shard stops at once. On Linux
+  a worker asks to be killed first when memory runs out; the ENC export then
+  reads that worker's cell again, alone, and the result names a cell that is
+  still missing. Systemd stops the whole service anyway, unless its unit sets
+  `OOMPolicy=continue`.
 - **Vector tiler** (`src/utils/vector-tiler.ts`,
   `src/utils/vector-tile-shard.ts`), the replacement for tippecanoe and
   tile-join. See below.

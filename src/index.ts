@@ -5344,9 +5344,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             markCancelled(chartNumber, isS57);
             app.debug(`Convert cancelled: ${chartNumber}`);
           } else {
-            app.error(
-              `Convert failed for ${chartNumber}: ${error instanceof Error ? error.message : String(error)}`
-            );
+            // Installing can fail after the converter reported success.
+            const message = error instanceof Error ? error.message : String(error);
+            (isS57 ? setS57Failed : setRncFailed)(chartNumber, message);
+            app.error(`Convert failed for ${chartNumber}: ${message}`);
           }
         } finally {
           keeper.discard();

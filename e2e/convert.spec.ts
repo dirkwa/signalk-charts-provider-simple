@@ -63,4 +63,47 @@ test.describe('convert charts already on the server', () => {
     await expect(job).toContainText('Conversion cancelled');
     await expect(job.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
   });
+
+  test('keeps the message of a completed conversion', async ({ page }) => {
+    let refreshes = 0;
+    page.on('request', (r) => {
+      refreshes += r.url().endsWith('/local-charts') ? 1 : 0;
+    });
+    await page.locator('#s57LocalPath').fill('/srv/charts/ENC_ROOT');
+    await page.locator('button[data-convert-local="s57"]').click();
+    const message =
+      'Created ENC_ROOT.mbtiles (1.0 MB), but these cells could not be read and are missing: US5MA1SK';
+    await setMockState(page, {
+      conversions: { ENC_ROOT: { status: 'completed', message, log: [] } }
+    });
+    const job = page.locator('.download-job.status-completed');
+    await expect(job).toContainText(message, { timeout: 10_000 });
+
+    const poll = page.waitForResponse(async (r) => {
+      return r.url().endsWith('/catalog-s57-status') && !(await r.text()).includes('ENC_ROOT');
+    });
+    await setMockState(page, { conversions: {} });
+    await poll;
+    // The page handles the answer a moment after it arrives.
+    await page.waitForTimeout(500);
+    await expect(job).toContainText(message);
+    expect(refreshes).toBe(1);
+  });
+
+  test('shows that installing a converted chart failed', async ({ page }) => {
+    await page.locator('#s57LocalPath').fill('/srv/charts/ENC_ROOT');
+    await page.locator('button[data-convert-local="s57"]').click();
+    await setMockState(page, {
+      conversions: { ENC_ROOT: { status: 'completed', message: 'Created', log: [] } }
+    });
+    await expect(page.locator('.download-job.status-completed')).toBeVisible({
+      timeout: 10_000
+    });
+
+    const message = 'ENOSPC: no space left on device';
+    await setMockState(page, {
+      conversions: { ENC_ROOT: { status: 'failed', message, log: [] } }
+    });
+    await expect(page.locator('.download-job.status-failed')).toContainText(message);
+  });
 });

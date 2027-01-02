@@ -447,10 +447,14 @@ async function uploadConvertFile(file: File, type: 's57' | 'rnc'): Promise<void>
 }
 
 async function pollConvertJobs(): Promise<void> {
-  const activeIds = Object.keys(convertActiveJobs).filter(
-    (id) => convertActiveJobs[id]?.status === 'converting'
-  );
-  if (activeIds.length === 0) {
+  // By chart: of two conversions of one chart, the server reports the last.
+  const followed = new Map<string, ConvertJob>();
+  for (const job of Object.values(convertActiveJobs)) {
+    if (job.chartNumber) {
+      followed.set(job.chartNumber, job);
+    }
+  }
+  if (followed.size === 0) {
     return;
   }
 
@@ -460,36 +464,34 @@ async function pollConvertJobs(): Promise<void> {
       return;
     }
     const data = (await resp.json()) as S57StatusResponse;
-    const conversions = data.conversions ?? {};
-
-    for (const id of activeIds) {
-      const job = convertActiveJobs[id];
-      if (!job) {
-        continue;
-      }
-      const progress = job.chartNumber ? conversions[job.chartNumber] : undefined;
-      if (progress) {
-        if (progress.status === 'failed') {
-          job.status = 'failed';
-          job.message = progress.message ?? 'Conversion failed';
-        } else {
-          job.message = progress.message ?? 'Converting...';
-        }
-      } else if (job.chartNumber) {
-        // Conversion finished (progress tracking was cleaned up on success)
-        job.status = 'completed';
-        job.message = 'Conversion complete!';
-        // Trigger My Charts refresh so the new chart appears
-        window.handleManageTabActive?.();
-      }
-    }
 
     let needsFullRender = false;
-    for (const id of activeIds) {
-      const job = convertActiveJobs[id];
-      if (job?.status === 'completed' || job?.status === 'failed') {
+    for (const [chartNumber, job] of followed) {
+      const progress = data.conversions?.[chartNumber];
+      const before = job.status;
+      if (!progress) {
+        // The server forgets a conversion some minutes after it ended.
+        job.chartNumber = undefined;
+        if (job.status === 'converting') {
+          job.status = 'completed';
+          job.message = 'Conversion complete!';
+        }
+      } else {
+        if (progress.status === 'failed') {
+          job.status = 'failed';
+        } else if (progress.status === 'completed' && progress.message === job.message) {
+          // Only at the second poll: the server reports "completed" before it
+          // installs the chart, which can still fail.
+          job.status = 'completed';
+        }
+        job.message = progress.message ?? 'Converting...';
+      }
+      if (job.status !== before) {
         needsFullRender = true;
-        break;
+        if (job.status === 'completed') {
+          // Trigger My Charts refresh so the new chart appears
+          window.handleManageTabActive?.();
+        }
       }
     }
 

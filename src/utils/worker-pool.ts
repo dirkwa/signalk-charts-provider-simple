@@ -42,12 +42,13 @@ export function workerExitMessage(
   outOfMemory: boolean
 ): string {
   const end = code === null ? `signal ${String(signal)}` : `code ${String(code)}`;
+  const hint = signal === 'SIGKILL' ? ' (probably out of memory)' : '';
   if (outOfMemory) {
     const limit = heapMb === undefined ? 'its heap limit' : `its ${String(heapMb)} MB heap limit`;
     return `Conversion worker stopped at ${limit} (exited with ${end})`;
   }
   const why = stderrTail.trim().split('\n').pop();
-  return `Conversion worker exited with ${end}${why ? `: ${why}` : ''}`;
+  return `Conversion worker exited with ${end}${hint}${why ? `: ${why}` : ''}`;
 }
 
 /** Kill a worker at once; resolves once it has exited. */
