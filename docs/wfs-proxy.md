@@ -145,7 +145,8 @@ in metres, so such a request is passed upstream as it is, like any other.
 - A page with a feature that has no id or no coordinates is passed on but not
   kept, and its area is never held.
 
-The store is `<dataDir>/wfs-cache/wfs.sqlite`. Deleting it loses nothing but
+The store is `wfs-cache/wfs.sqlite` in the plugin's
+[work folder](advanced.md#the-work-folder). Deleting it loses nothing but
 the downloads; a store an older version of the plugin left is begun again.
 
 A config save restarts the plugin: the stopped proxy serves on for a short

@@ -2,7 +2,7 @@
  * Each chart set's cells, kept between runs so an update downloads and runs
  * GDAL only on the cells whose version changed.
  *
- * `<dataDir>/chart-set-cache/<setId>/cells/<cell>/` holds the cell as it was
+ * `<workDir>/chart-set-cache/<setId>/cells/<cell>/` holds the cell as it was
  * staged (`raw/`: the `.000` and its update files), its GDAL output
  * (`geojson/<LAYER>__<cell>.geojson.gz`) and `cell.json`, which records the
  * version and the export revision. Building the final MBTiles (the vector
@@ -97,8 +97,8 @@ export function planCellCache(
 let rootDir = '';
 let debug: DebugFunction = () => {};
 
-export function initChartSetCache(dataDir: string, debugFn: DebugFunction): void {
-  rootDir = path.join(dataDir, CACHE_DIR_NAME);
+export function initChartSetCache(workDir: string, debugFn: DebugFunction): void {
+  rootDir = path.join(workDir, CACHE_DIR_NAME);
   debug = debugFn || (() => {});
 }
 

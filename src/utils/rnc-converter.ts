@@ -184,12 +184,12 @@ async function convertBsbCharts(
 /**
  * Convert the BSB charts of a folder or ZIP on the server's disk (see
  * local-chart-source.ts), one MBTiles each, into `chartsDir`. Its archives
- * are extracted under `workDir`, which the caller removes; the source is
+ * are extracted under `scratchDir`, which the caller removes; the source is
  * only read.
  */
 export async function processRncLocal(
   source: LocalChartSource,
-  workDir: string,
+  scratchDir: string,
   chartsDir: string,
   chartNumber: string,
   onStatus: StatusCallback | null,
@@ -207,7 +207,7 @@ export async function processRncLocal(
       ({ files: kapFiles } = await extractLocalChartSource(
         source,
         isBsbChart,
-        workDir,
+        scratchDir,
         (zip, index, count) => {
           const message = `Extracting ${path.basename(zip)} (${String(index)}/${String(count)})...`;
           statusFn('extracting', message);

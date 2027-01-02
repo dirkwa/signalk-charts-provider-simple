@@ -36,6 +36,7 @@ import {
   releaseWfsProxy,
   startWfsProxy,
   stopWfsProxy,
+  wfsCacheFile,
   wfsOffer,
   wfsSources
 } from '../dist/utils/wfs-proxy-service.js';
@@ -2196,7 +2197,7 @@ describe('WfsProxy', () => {
     const kept = 'https://wfs.example/service/wfs';
     let listed = [{ url: 'htps://typo.example/wfs' }, { url: kept, answersByBox: true }];
     const settings = {
-      dataDir,
+      workDir: dataDir,
       maxAgeDays: () => 30,
       maxBytes: () => 0,
       sources: () => listed,
@@ -2232,7 +2233,7 @@ describe('WfsProxy', () => {
 
   it('closes a parked proxy at once when no start will take it over', async () => {
     const settings = {
-      dataDir: fs.mkdtempSync(path.join(dir, 'parked-')),
+      workDir: fs.mkdtempSync(path.join(dir, 'parked-')),
       maxAgeDays: () => 30,
       maxBytes: () => 0,
       sources: () => [{ url: 'https://wfs.example/parked/wfs' }],
@@ -2250,6 +2251,26 @@ describe('WfsProxy', () => {
     assert.notStrictEqual(next, running);
     await stopWfsProxy(next);
     await closeParkedWfsProxy();
+  });
+
+  it('opens a proxy of its own when the work folder changed', async () => {
+    const settings = {
+      workDir: fs.mkdtempSync(path.join(dir, 'moved-')),
+      maxAgeDays: () => 30,
+      maxBytes: () => 0,
+      sources: () => [{ url: 'https://wfs.example/moved/wfs' }],
+      mayRefresh: () => true,
+      log: () => undefined,
+      warn: () => undefined
+    };
+    const running = await startWfsProxy(settings);
+    releaseWfsProxy(running);
+    const workDir = fs.mkdtempSync(path.join(dir, 'moved-'));
+    const next = await startWfsProxy({ ...settings, workDir });
+    assert.notStrictEqual(next, running);
+    assert.ok(fs.existsSync(wfsCacheFile(workDir)));
+    assert.throws(() => running.cache.stats());
+    await stopWfsProxy(next);
   });
 
   it('takes each configured source once, with its rule and id property', () => {

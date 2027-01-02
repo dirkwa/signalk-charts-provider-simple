@@ -1354,6 +1354,7 @@ describe('building a set from a local index', () => {
     const changes: { written?: string; removed?: string }[] = [];
     const odc = new OpenDataCharts({
       dataDir,
+      workDir: dataDir,
       indexUrl: `${server.url}/index.json`,
       chartPath: () => chartPath,
       debug: () => {},
@@ -1592,6 +1593,7 @@ describe('building a set from a local index', () => {
     const log: string[] = [];
     const odc = new OpenDataCharts({
       dataDir,
+      workDir: dataDir,
       indexUrl: `${server.url}/${prefix}/index.json`,
       chartPath: () => chartPath,
       debug: (...args: unknown[]) => {

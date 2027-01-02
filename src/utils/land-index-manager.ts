@@ -91,14 +91,14 @@ function removeBuildFiles(): void {
 }
 
 /**
- * Point the manager at `<dataDir>/land-index`, open the index if one is
+ * Point the manager at `<workDir>/land-index`, open the index if one is
  * built, and resume a build that a restart cut short, if `needed` says a
  * masked version still waits for it and `mayResume` allows a download now
  * (otherwise the request stays for a later start). `onChange` runs whenever
  * the index appears, changes or goes, or a build fails.
  */
 export function initLandIndex(
-  dataDir: string,
+  workDir: string,
   options: {
     userAgent: string;
     onChange: () => void;
@@ -107,11 +107,12 @@ export function initLandIndex(
     sources?: LandSource[];
   }
 ): void {
-  const nextDir = path.join(dataDir, 'land-index');
+  const nextDir = path.join(workDir, 'land-index');
   listener = options.onChange;
   userAgent = options.userAgent;
   sources = options.sources;
-  if (nextDir !== dir) {
+  // A running build finishes in the folder it began in.
+  if (nextDir !== dir && !building) {
     index?.close();
     index = null;
     dir = nextDir;

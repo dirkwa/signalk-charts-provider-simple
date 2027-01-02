@@ -16,7 +16,7 @@
  * tiles; the old directory is pruned on the next chart scan or aged out by the
  * size cap. Masked tiles key on what they were made from instead, and stamp
  * each file with the source tile it came from (see writeStamped). Chart files
- * and the chart folder are never written to.
+ * are never written to.
  *
  * Disk use is capped, by default at MAX_CACHE_BYTES. When a write would
  * exceed the cap, whole chart directories are evicted least recently used

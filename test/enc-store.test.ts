@@ -113,7 +113,7 @@ describe('storeCollection', () => {
       ]
     );
     assert.strictEqual(collection.dir, path.join(root, 'Harbour'));
-    // No work folder is left.
+    // No temporary folder is left.
     assert.deepStrictEqual(
       fs.readdirSync(root).filter((n) => n.startsWith('.')),
       []
@@ -223,6 +223,19 @@ describe('storeCollection', () => {
   });
 });
 
+describe('storeCollection, without the store folder', () => {
+  it('fails with the reason, and stores once the folder can be made', async () => {
+    const workDir = path.join(dataDir, 'work');
+    fs.writeFileSync(workDir, 'a file, not a folder');
+    initEncStore(workDir, () => {});
+    const wanted = request({ cells: [{ base: makeCell(sourceDir, 'FI5AAAAA') }] });
+    await assert.rejects(storeCollection(wanted), /mkdir/);
+
+    fs.rmSync(workDir);
+    assert.deepStrictEqual((await storeCollection(wanted)).written, ['FI5AAAAA']);
+  });
+});
+
 describe('storeCollection, failing part way', () => {
   it('puts the cells it changed back, so the collection is as it was', async () => {
     const a = makeCell(path.join(sourceDir, 'A1'), 'FI5AAAAA', [], 'first');
@@ -250,7 +263,7 @@ describe('storeCollection, failing part way', () => {
       assert.deepStrictEqual(
         fs.readdirSync(encStoreRoot()).filter((n) => n.startsWith('.')),
         [],
-        'no work folder is left'
+        'no temporary folder is left'
       );
     } finally {
       unsubscribe();
@@ -869,7 +882,7 @@ describe('moveChartCollection', () => {
 });
 
 describe('sweepEncStore', () => {
-  it('removes work folders and collections without a record, once per process', () => {
+  it('removes temporary folders and collections without a record, once per process', () => {
     const root = encStoreRoot();
     fs.mkdirSync(path.join(root, '.staging-x-1-1', 'FI5AAAAA'), { recursive: true });
     fs.mkdirSync(path.join(root, 'Half', 'FI5AAAAA'), { recursive: true });

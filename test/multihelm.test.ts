@@ -324,7 +324,7 @@ describe('the enc dataset', () => {
   before(async () => {
     fs.mkdirSync(dataDir, { recursive: true });
     initEncStore(dataDir, () => {});
-    dataset = encDataset(host, dataDir);
+    dataset = encDataset(host, dataDir, dataDir);
     const files = cellFiles(path.join(tmp, 'set-cells'), 'US5MA1AM', {
       'US5MA1AM.000': 'base cell',
       'US5MA1AM.001': 'update 1'
@@ -390,7 +390,7 @@ describe('the enc dataset', () => {
   });
 
   it('keeps the key of a collection that is not ready while it is rewritten', async () => {
-    const notReady = encDataset({ ...host, ready: () => [] }, dataDir);
+    const notReady = encDataset({ ...host, ready: () => [] }, dataDir, dataDir);
     await notReady.list();
     const keys = (await dataset.list()).map((e) => e.key).sort();
     assert.deepStrictEqual(keys, ['boston', 'boston-local']);
@@ -410,7 +410,7 @@ describe('the enc dataset', () => {
       cells: [{ base: files[0], files }],
       mode: 'copy'
     });
-    const keyed = encDataset(host, dataDir);
+    const keyed = encDataset(host, dataDir, dataDir);
     assert.deepStrictEqual((await keyed.list()).map((e) => e.key).sort(), [
       'boston',
       'boston-local',

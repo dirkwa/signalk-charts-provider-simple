@@ -2,13 +2,13 @@
  * Conversion quarantine: helpers that let a conversion write into a
  * scratch directory and atomically promote the result(s) to the live
  * `chartPath`. A Signal K crash during conversion leaves a stale dir
- * inside `<dataDir>/in-progress/`; `sweepStaleQuarantineDirs()` wipes
+ * inside `<workDir>/in-progress/`; `sweepStaleQuarantineDirs()` wipes
  * any leftover at startup so the user's chart library is never
  * polluted with half-built `.mbtiles` files.
  *
  * Design notes:
  *
- * - One subdir per chart number (`<dataDir>/in-progress/<chartNumber>/`).
+ * - One subdir per chart number (`<workDir>/in-progress/<chartNumber>/`).
  *   Multiple concurrent conversions of the same chartNumber can't
  *   collide because `cpuBudget.maxConcurrentConversions` is 1, but the
  *   subdir layout still keeps things tidy under inspection. Download
@@ -18,7 +18,8 @@
  *
  * - `promote()` uses `fs.promises.rename` first (atomic when both
  *   sides are on the same filesystem) and falls back to copy+unlink
- *   when the user has set `chartPath` to a different mount (USB/NFS).
+ *   when they are not: the container engine works in the data dir,
+ *   and `chartPath` may be a USB disk or NFS.
  *
  * - The promotion target dir (subfolder under chartPath) is created
  *   recursively; the converter itself doesn't need to know how the
@@ -44,13 +45,13 @@ const QUARANTINE_ROOT_NAME = 'in-progress';
 const activeQuarantineDirs = new Set<string>();
 
 /**
- * Resolve `<dataDir>/in-progress/<chartNumber>/` and create it. Idempotent.
+ * Resolve `<workDir>/in-progress/<chartNumber>/` and create it. Idempotent.
  * Returns the absolute path so the caller can pass it as the converter's
  * `chartsDir` argument and the converter writes there instead of into the
  * live chart library.
  */
-export function makeQuarantineDir(dataDir: string, chartNumber: string): string {
-  const dir = path.join(dataDir, QUARANTINE_ROOT_NAME, sanitizeIdSegment(chartNumber));
+export function makeQuarantineDir(workDir: string, chartNumber: string): string {
+  const dir = path.join(workDir, QUARANTINE_ROOT_NAME, sanitizeIdSegment(chartNumber));
   fs.mkdirSync(dir, { recursive: true });
   makeContainerWritable(dir);
   activeQuarantineDirs.add(dir);
@@ -66,8 +67,8 @@ export function makeQuarantineDir(dataDir: string, chartNumber: string): string 
  * the first job to finish would rm -rf the directory a second job with the
  * same chart name was still extracting into.
  */
-export function makeUniqueQuarantineDir(dataDir: string, base: string): string {
-  const root = path.join(dataDir, QUARANTINE_ROOT_NAME);
+export function makeUniqueQuarantineDir(workDir: string, base: string): string {
+  const root = path.join(workDir, QUARANTINE_ROOT_NAME);
   fs.mkdirSync(root, { recursive: true });
   // mkdtemp's exclusive create guarantees uniqueness even for two calls in
   // the same instant. Truncate the sanitized base so the whole segment
@@ -240,7 +241,7 @@ export function cleanupQuarantineDir(quarantineDir: string): void {
 }
 
 /**
- * Wipe stale subdirs under `<dataDir>/in-progress/` at startup.
+ * Wipe stale subdirs under `<workDir>/in-progress/` at startup.
  * "Stale" means "not created in this process lifetime": `start()` runs on
  * every plugin config save while downloads/conversions from the previous
  * plugin lifecycle keep running, so any dir still in the active registry
@@ -249,8 +250,8 @@ export function cleanupQuarantineDir(quarantineDir: string): void {
  *
  * Returns the count of dirs swept so callers can log it.
  */
-export function sweepStaleQuarantineDirs(dataDir: string): number {
-  const root = path.join(dataDir, QUARANTINE_ROOT_NAME);
+export function sweepStaleQuarantineDirs(workDir: string): number {
+  const root = path.join(workDir, QUARANTINE_ROOT_NAME);
   if (!fs.existsSync(root)) {
     return 0;
   }

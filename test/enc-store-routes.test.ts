@@ -299,6 +299,7 @@ describe('ENC store routes and global', () => {
     const dataDir = path.join(configPath, 'plugin-config-data', 'signalk-charts-provider-simple');
     const chartPath = path.join(configPath, 'charts');
     fs.mkdirSync(chartPath, { recursive: true });
+    fs.mkdirSync(dataDir, { recursive: true }); // the server makes it in getDataDirPath()
     const app = {
       config: { configPath, ssl: false, version: '2.0.0', getExternalPort: () => 3000 },
       debug: () => {},

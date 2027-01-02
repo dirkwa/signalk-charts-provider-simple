@@ -1,6 +1,6 @@
 /**
  * The local WFS proxy's lifecycle in the plugin (`wfs-proxy.ts`, `docs/wfs-proxy.md`):
- * its store under the data dir, the in-process API peer plugins use, and the
+ * its store in the work folder, the in-process API peer plugins use, and the
  * handover across the restart a config save makes: a stopped proxy goes on
  * serving for a while, and the next start takes it over with its new settings,
  * so a peer's read in progress keeps its pages and its way.
@@ -38,7 +38,7 @@ export interface WfsProxyRunning {
 }
 
 export interface WfsServiceSettings {
-  dataDir: string;
+  workDir: string;
   maxAgeDays: () => number;
   /** The store's size limit, bytes; 0 for none. */
   maxBytes: () => number;
@@ -52,8 +52,8 @@ export interface WfsServiceSettings {
   warn: (message: string) => void;
 }
 
-export function wfsCacheFile(dataDir: string): string {
-  return path.join(dataDir, 'wfs-cache', 'wfs.sqlite');
+export function wfsCacheFile(workDir: string): string {
+  return path.join(workDir, 'wfs-cache', 'wfs.sqlite');
 }
 
 /** The configured sources with an http or https URL, the first of each URL. */
@@ -87,6 +87,9 @@ function proxySettings(settings: WfsServiceSettings): WfsProxySettings {
 }
 
 export async function startWfsProxy(settings: WfsServiceSettings): Promise<WfsProxyRunning> {
+  if (parked && parked.running.settings.workDir !== settings.workDir) {
+    await closeParkedWfsProxy();
+  }
   if (parked) {
     const { running, timer } = parked;
     // Taken over only once configured: until then its timer still closes it.
@@ -97,7 +100,7 @@ export async function startWfsProxy(settings: WfsServiceSettings): Promise<WfsPr
     return running;
   }
   await closing;
-  const cache = new WfsCache(wfsCacheFile(settings.dataDir));
+  const cache = new WfsCache(wfsCacheFile(settings.workDir));
   let proxy: WfsProxy;
   try {
     proxy = new WfsProxy({ cache, ...proxySettings(settings) });

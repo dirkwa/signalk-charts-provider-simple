@@ -793,11 +793,25 @@ describe('online chart routes', () => {
     }
   });
 
+  it('refuses a later part of an upload whose first parts are gone', async () => {
+    const res = await call(handlers.get('put /upload-chunk'), {
+      headers: {
+        'x-upload-filename': 'half.mbtiles',
+        'x-chunk-index': '1',
+        'x-total-chunks': '2'
+      }
+    });
+    assert.strictEqual(res.statusCode, 409);
+  });
+
   it('downloads an MBTiles chart file, and nothing else', async () => {
     const fixture = path.join(import.meta.dirname, '..', 'test', 'fixtures', 'test-chart.mbtiles');
     const relative = path.join('Downloads', 'My chart.mbtiles');
     fs.mkdirSync(path.join(chartPath, 'Downloads'), { recursive: true });
     fs.copyFileSync(fixture, path.join(chartPath, relative));
+    const cached = path.join('.charts-provider-cache', 'online-tile-cache', 'depths.mbtiles');
+    fs.mkdirSync(path.join(chartPath, path.dirname(cached)), { recursive: true });
+    fs.copyFileSync(fixture, path.join(chartPath, cached));
     const handler = handlers.get('get /chart-file/:chartPath');
     assert.ok(handler);
     const server = express()
@@ -830,6 +844,7 @@ describe('online chart routes', () => {
 
       assert.strictEqual((await fetchChart('Downloads/missing.mbtiles')).status, 404);
       assert.strictEqual((await fetchChart('../outside.mbtiles')).status, 403);
+      assert.strictEqual((await fetchChart(cached)).status, 403);
       assert.strictEqual(
         (await fetchChart(path.join('Online Charts', 'nws-radar-conus-2.onlinechart.json'))).status,
         403
@@ -837,6 +852,7 @@ describe('online chart routes', () => {
     } finally {
       server.close();
       fs.rmSync(path.join(chartPath, 'Downloads'), { recursive: true, force: true });
+      fs.rmSync(path.join(chartPath, '.charts-provider-cache'), { recursive: true, force: true });
     }
   });
 

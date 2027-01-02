@@ -1,5 +1,5 @@
 /**
- * Downloaded unit and overview files, under `<dataDir>/open-data-cache/`,
+ * Downloaded unit and overview files, under `<workDir>/open-data-cache/`,
  * named `<id>.<version>.<extension>` so a new version never overwrites the file
  * a chart was built from. Files are shared by every set; the ones no set
  * uses any more are pruned.
@@ -57,8 +57,8 @@ const inflight = new Map<string, Promise<string>>();
 export class UnitCache {
   readonly root: string;
 
-  constructor(dataDir: string) {
-    this.root = path.join(dataDir, CACHE_ROOT);
+  constructor(workDir: string) {
+    this.root = path.join(workDir, CACHE_ROOT);
   }
 
   file(kind: CacheKind, id: string, version: string): string {

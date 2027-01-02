@@ -8,15 +8,16 @@ instead of asking for them again.
 ## Layout
 
 ```
-<dataDir>/enc-store/
+<workDir>/enc-store/
   <collection>/
     collection.json
     <CELL>/<CELL>.000
     <CELL>/<CELL>.001 …
 ```
 
-`<dataDir>` is the data directory Signal K gives the plugin; readers take the
-store's location from the API's `root` rather than building it. A
+`<workDir>` is the plugin's [work folder](advanced.md#the-work-folder);
+readers take the store's location from the API's `root` rather than building
+it. `<dataDir>` below is the plugin's data directory. A
 **collection** is the cells behind one chart:
 
 | Kind | What it holds | Id | Removed |
@@ -36,7 +37,7 @@ already taken gets `-2`, `-3`, ….
 
 Guarantees for readers:
 
-- A cell is written in a work folder and renamed into place, so a reader sees
+- A cell is written in a temporary folder and renamed into place, so a reader sees
   it whole or not at all: while a cell is replaced, its older copy is renamed
   aside first, and for that instant the cell is missing. A reader that finds
   one missing reads it again once told of the change. Names starting with `.`

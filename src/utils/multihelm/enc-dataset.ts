@@ -148,12 +148,12 @@ async function linkOrCopy(from: string, to: string): Promise<void> {
 
 /**
  * The `enc` dataset: each ready ENC store collection, kept in step between
- * servers. `dataDir` holds the key map and, while a collection is stored,
- * its files under their names.
+ * servers. `dataDir` holds the key map, `workDir`, on the store's disk, the
+ * files of a collection being stored, under their names.
  */
-export function encDataset(host: EncHost, dataDir: string): DatasetDefinition {
+export function encDataset(host: EncHost, dataDir: string, workDir: string): DatasetDefinition {
   const keyMapFile = path.join(dataDir, 'multihelm-enc-keys.json');
-  const stagingDir = path.join(dataDir, 'multihelm-enc-staging');
+  const stagingDir = path.join(workDir, 'multihelm-enc-staging');
   const keys = new KeyMap(keyMapFile);
   return {
     id: ENC_DATASET,
