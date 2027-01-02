@@ -22,7 +22,6 @@ declare global {
   /** An area being drawn on a map, or drawn already. */
   interface AreaDrawing {
     readonly state: 'none' | 'drawing' | 'done';
-    /** How many corners are set. */
     readonly corners: number;
     start(): void;
     /** Takes back the last corner. */

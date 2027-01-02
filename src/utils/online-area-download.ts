@@ -206,21 +206,54 @@ export function* areaTiles(
   }
 }
 
+/**
+ * A ring's tiles as blocks of the kept tile files, each a run of rows in one
+ * column: a block of one row and many columns would search whole columns, once
+ * for every row of the ring.
+ */
+function* ringBlocks(ring: AreaRing, minzoom: number, maxzoom: number): Generator<TileBlock> {
+  for (let zoom = minzoom; zoom <= maxzoom; zoom++) {
+    const last = 2 ** zoom - 1;
+    const block = (column: number, [top, bottom]: [number, number]): TileBlock => ({
+      zoom,
+      columns: [column, column],
+      rows: [last - bottom, last - top]
+    });
+    const runs = new Map<number, [number, number]>();
+    for (const {
+      columns: [from, to],
+      rows: [row]
+    } of ringTiles(ring, zoom)) {
+      for (let column = from; column <= to; column++) {
+        const run = runs.get(column);
+        if (run?.[1] === row - 1) {
+          run[1] = row;
+          continue;
+        }
+        if (run) {
+          yield block(column, run);
+        }
+        runs.set(column, [row, row]);
+      }
+    }
+    for (const [column, run] of runs) {
+      yield block(column, run);
+    }
+  }
+}
+
 /** How many tiles of an area are kept already, so downloading it again needs no space for them. */
-function countKeptAreaTiles(
+export function countKeptAreaTiles(
   store: OnlineTileStore,
   catalogId: string,
   area: Area,
   minzoom: number,
   maxzoom: number
 ): number {
-  let total = 0;
-  for (let z = minzoom; z <= maxzoom; z++) {
-    for (const { columns, rows } of tileRanges(area, z)) {
-      total += store.countKept(catalogId, z, columns, rows);
-    }
-  }
-  return total;
+  const blocks = isBbox(area)
+    ? areaBlocks(area, minzoom, maxzoom)
+    : ringBlocks(area, minzoom, maxzoom);
+  return store.countKept(catalogId, blocks);
 }
 
 /** The space a chart's tile takes, from the ones kept already. */

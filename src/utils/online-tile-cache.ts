@@ -517,24 +517,29 @@ export class OnlineTileStore {
     return { tiles: row.tiles, bytes: row.bytes };
   }
 
-  /** How many tiles of one zoom level are kept within a block of columns and rows (XYZ). */
-  countKept(
-    catalogId: string,
-    zoom: number,
-    columns: [number, number],
-    rows: [number, number]
-  ): number {
+  /** How many tiles are kept within some blocks. */
+  countKept(catalogId: string, blocks: Iterable<TileBlock>): number {
     if (this.closed || !CATALOG_ID.test(catalogId) || !fs.existsSync(this.file(catalogId))) {
       return 0;
     }
-    const last = 2 ** zoom - 1;
-    const row = this.db(catalogId)
-      .prepare(
-        `SELECT COUNT(*) AS kept FROM tiles
-         WHERE zoom_level = ? AND tile_column BETWEEN ? AND ? AND tile_row BETWEEN ? AND ?`
-      )
-      .get(zoom, columns[0], columns[1], last - rows[1], last - rows[0]) as { kept: number };
-    return row.kept;
+    const query = this.db(catalogId).prepare(
+      `SELECT COUNT(*) AS kept FROM tiles
+       WHERE zoom_level = ? AND tile_column BETWEEN ? AND ? AND tile_row BETWEEN ? AND ?`
+    );
+    const inColumn = this.db(catalogId).prepare(
+      `SELECT COUNT(*) AS kept FROM tiles
+       WHERE zoom_level = ? AND tile_column = ? AND tile_row BETWEEN ? AND ?`
+    );
+    let total = 0;
+    for (const { zoom, columns, rows } of blocks) {
+      // Only with the column fixed does the index find the rows too.
+      const row =
+        columns[0] === columns[1]
+          ? inColumn.get(zoom, columns[0], ...rows)
+          : query.get(zoom, ...columns, ...rows);
+      total += (row as { kept: number }).kept;
+    }
+    return total;
   }
 
   /**

@@ -14,6 +14,7 @@ import {
   areaReserveBytes,
   areaTiles,
   countAreaTiles,
+  countKeptAreaTiles,
   expectedTileBytes,
   keptCoverage,
   type AreaBbox,
@@ -480,6 +481,45 @@ describe('OnlineTileStore.clear', () => {
     assert.strictEqual(store.stats('depths').tiles, 1);
     store.clear('depths');
     assert.deepStrictEqual(store.stats('depths'), { tiles: 0, bytes: 0 });
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('countKeptAreaTiles', () => {
+  it('counts the kept tiles a drawn area touches, and none beside or between its arms', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kept-'));
+    const store = new OnlineTileStore(dir);
+    // A "C" across the antimeridian: most of its columns have two runs of rows.
+    const ring = normalizeRing([
+      [170, 20],
+      [190, 20],
+      [190, 12],
+      [176, 12],
+      [176, -2],
+      [190, -2],
+      [190, -10],
+      [170, -10]
+    ]);
+    const around: AreaBbox = [160, -20, -160, 30];
+    const touched = new Set([...areaTiles(ring, 5, 7)].map((t) => t.join('/')));
+    let expected = 0;
+    let beside = 0;
+    for (const [z, x, y] of areaTiles(around, 5, 7)) {
+      // Gaps, so a run of rows is not kept whole.
+      if ((x + 2 * y) % 5 === 0) {
+        continue;
+      }
+      store.put('depths', z, x, y, PNG, 1);
+      if (touched.has([z, x, y].join('/'))) {
+        expected++;
+      } else {
+        beside++;
+      }
+    }
+    assert.ok(expected > 0 && beside > 0);
+    assert.strictEqual(countKeptAreaTiles(store, 'depths', ring, 5, 7), expected);
+    assert.strictEqual(countKeptAreaTiles(store, 'depths', around, 5, 7), expected + beside);
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
