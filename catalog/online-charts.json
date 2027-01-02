@@ -173,7 +173,7 @@
         "maxzoom": 18,
         "defaultOpacity": 0.75
       },
-      "offline": { "areaDownloadLimits": { "requestsPerSecond": 2 } }
+      "offline": { "export": true, "areaDownloadLimits": { "requestsPerSecond": 2 } }
     },
     {
       "id": "bluetopo-relief",
