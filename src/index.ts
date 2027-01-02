@@ -343,6 +343,7 @@ import type {
   DownloadJob,
   EncCollectionStateInfo,
   ExtendedServerAPI,
+  NextFunction,
   PluginConfig,
   Request,
   Response,
@@ -949,14 +950,22 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // matches /:identifier/:z/:x/:y first. The metadata route's
       // /:identifier only matches single-segment paths, so order is
       // strictly defensive — but keep them in this order anyway.
+      // Plain params, which Express 4 and 5 read alike (Express 5 refuses `:z([0-9]+)` at
+      // startup); an address that is not a tile goes on to the other routes, as before.
       router.get(
-        '/resources/charts/:identifier/:z([0-9]+)/:x([0-9]+)/:y([0-9]+)',
-        (req: Request, res: Response) => {
+        '/resources/charts/:identifier/:z/:x/:y',
+        (req: Request, res: Response, next: NextFunction) => {
           const { identifier, z, x, y } = req.params as Record<string, string>;
+          if (![z, x, y].every((n) => /^[0-9]+$/.test(n))) {
+            next();
+            return;
+          }
           const ix = parseInt(x);
           const iy = parseInt(y);
           const iz = parseInt(z);
-          const provider = chartProviders[identifier];
+          const provider = Object.hasOwn(chartProviders, identifier)
+            ? chartProviders[identifier]
+            : undefined;
           if (!provider) {
             res.sendStatus(404);
             return;
@@ -1160,7 +1169,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // endpoint or a style document, an S-100 chart's its file list.
       router.get('/resources/charts/:identifier', (req: Request, res: Response) => {
         const { identifier } = req.params as Record<string, string>;
-        const provider = chartProviders[identifier];
+        const provider = Object.hasOwn(chartProviders, identifier)
+          ? chartProviders[identifier]
+          : undefined;
         if (provider && servedOnV1(provider)) {
           res.json(sanitizeProvider(provider));
         } else {
@@ -7667,11 +7678,14 @@ const cleanupDir = (dirPath: string): void => {
   }
 };
 
-const tileFilePath = (provider: ChartProvider, z: number, x: number, y: number): string => {
-  const { format, _flipY, _filePath } = provider;
+const tileFileName = (provider: ChartProvider, z: number, x: number, y: number): string => {
+  const { format, _flipY } = provider;
   const flippedY = Math.pow(2, z) - 1 - y;
-  return _filePath ? path.resolve(_filePath, `${z}/${x}/${_flipY ? flippedY : y}.${format}`) : '';
+  return `${z}/${x}/${_flipY ? flippedY : y}.${format}`;
 };
+
+const tileFilePath = (provider: ChartProvider, z: number, x: number, y: number): string =>
+  provider._filePath ? path.resolve(provider._filePath, tileFileName(provider, z, x, y)) : '';
 
 // A plugin update can change what is served from the same file (overzoomed and blank
 // vector tiles), so the plugin's version is part of the tiles' version too.
@@ -7712,16 +7726,31 @@ const serveTileFromFilesystem = (
 ): void => {
   // `res.sendFile` answers a conditional request itself, once it has found the file.
   const { headers } = tileCaching(chartTileVersion(provider), request);
-  const file = tileFilePath(provider, z, x, y);
-  // The chart folder may sit under ~/.signalk, which send() would refuse as a
-  // dotfile; the path is the loader's folder and the route's numeric z/x/y.
-  res.sendFile(file, { dotfiles: 'allow', headers }, (err?: Error) => {
-    if (err && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
-      res.sendStatus(404);
-    } else if (err) {
-      throw err;
+  if (!provider._filePath) {
+    res.sendStatus(404);
+    return;
+  }
+  // The chart folder as root: send() then refuses `..` and checks for dotfiles only below it,
+  // so a folder under ~/.signalk is served on Express 5 too.
+  res.sendFile(
+    tileFileName(provider, z, x, y),
+    { root: provider._filePath, headers },
+    (err?: Error) => {
+      if (!err) {
+        return;
+      }
+      const { code, status } = err as NodeJS.ErrnoException & { status?: unknown };
+      if (res.headersSent || code === 'ECONNABORTED') {
+        res.destroy();
+        return;
+      }
+      if (MISSING_FILE_CODES.has(code ?? '')) {
+        res.sendStatus(404);
+      } else {
+        res.sendStatus(typeof status === 'number' && status >= 400 && status < 600 ? status : 500);
+      }
     }
-  });
+  );
 };
 
 const serveOnlineTile = async (

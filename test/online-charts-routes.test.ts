@@ -286,9 +286,7 @@ describe('online chart routes', () => {
 
   type ServedTile = { status: number; body?: Buffer; type?: string };
   const serveTile = async (identifier: string, z: number, x: number, y: number) => {
-    const tile = v1Handlers.get(
-      'get /resources/charts/:identifier/:z([0-9]+)/:x([0-9]+)/:y([0-9]+)'
-    );
+    const tile = v1Handlers.get('get /resources/charts/:identifier/:z/:x/:y');
     const out: ServedTile = { status: 0 };
     await new Promise<void>((resolve) => {
       const resStub = {

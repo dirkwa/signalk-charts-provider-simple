@@ -1,5 +1,5 @@
 import type { ServerAPI } from '@signalk/server-api';
-import type { IRouter, Request, RequestHandler, Response } from 'express';
+import type { IRouter, NextFunction, Request, RequestHandler, Response } from 'express';
 import type { MBTilesReader } from './utils/mbtiles-reader.js';
 import type { PMTilesReader } from './utils/pmtiles-reader.js';
 import type { Bbox, MergedCatalog } from './catalog/merged-catalog-schema.js';
@@ -488,7 +488,7 @@ export interface TilemapXml {
 
 // ---- Express route helpers ----
 
-export type { IRouter, Request, Response };
+export type { IRouter, NextFunction, Request, Response };
 
 /**
  * In-process refresh hook published on globalThis for peer plugins,

@@ -19,7 +19,7 @@ import pluginFactoryDefault from '../dist/index.js';
 import { downloadManager } from '../dist/utils/download-manager.js';
 
 const pluginFactory = pluginFactoryDefault as unknown as (app: ExtendedServerAPI) => Plugin;
-const TILE_ROUTE = '/resources/charts/:identifier/:z([0-9]+)/:x([0-9]+)/:y([0-9]+)';
+const TILE_ROUTE = '/resources/charts/:identifier/:z/:x/:y';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function get(url: string): Promise<{ status: number; body: Buffer }> {
@@ -95,7 +95,6 @@ describe('tile folders under a dot folder', () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
 
-    // Express 5 cannot read the route's Express 4 parameter patterns, so it is mounted plainly.
     server = express().get('/tiles/:identifier/:z/:x/:y', tileRoute).listen(0, '127.0.0.1');
     await new Promise((resolve) => server.once('listening', resolve));
     base = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/tiles/harbour`;
