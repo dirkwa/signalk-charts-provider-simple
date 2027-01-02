@@ -127,6 +127,22 @@ export function tilePoolSize(
 
 const MB = 1024 * 1024;
 
+/**
+ * Memory for one S-57 export worker. Measured peaks: 200 to 242 MB, whatever
+ * the cell's size (0.3 to 3.4 MB).
+ */
+const EXPORT_WORKER_MEMORY_MB = 256;
+
+/** How many export workers fit in the free memory: at least one, at most `workersPerJob`. */
+export function exportPoolSize(workersPerJob: number, availableMb: number): number {
+  return Math.max(1, Math.min(workersPerJob, Math.floor(availableMb / EXPORT_WORKER_MEMORY_MB)));
+}
+
+/** `exportPoolSize` for this host now, within the live CPU budget. */
+export function getExportPoolSize(): number {
+  return exportPoolSize(current.workersPerJob, process.availableMemory() / MB);
+}
+
 /** `tilePoolSize` for this host now, within the live CPU budget. */
 export function getTilePoolSize(): TilePoolSize {
   return tilePoolSize(

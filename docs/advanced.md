@@ -200,6 +200,8 @@ Chart conversion (S-57 ENC, BSB raster, basemaps) is the only CPU-heavy thing th
 | `half` (default) | One job at a time on half the cores: that many worker processes, or tippecanoe threads and parallel `ogr2ogr` exports | Balanced — leaves half the box for everything else |
 | `all` | One full-throttle job using every core in every stage; another conversion is refused (HTTP 429) until it finishes | Dedicated chart-prep box, or when you just want a chart set to finish as fast as possible |
 
+When memory is short, ENC charts are converted on fewer worker processes than the setting allows.
+
 Conversion runs in a helper container or in worker processes, never on Signal K's event loop. A catalog download that converts its chart holds its slot from the moment it is requested, so downloads started together cannot go on to run more conversions than the budget allows. The setting hot-applies — change it in the plugin config and Signal K will restart the plugin automatically; no server restart needed. In-flight conversions keep their containers and workers; the next conversion picks up the new budget.
 
 ## Metered connections: the `signalk-internet` plugin

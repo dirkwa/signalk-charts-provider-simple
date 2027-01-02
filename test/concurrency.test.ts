@@ -3,6 +3,7 @@ import assert from 'node:assert';
 
 import {
   _computeBudgetForTests,
+  exportPoolSize,
   setCpuBudget,
   getCpuBudget,
   getTilePoolSize,
@@ -130,6 +131,19 @@ describe('cpu budget presets', () => {
       const b = getCpuBudget();
       assert.ok(b.maxConcurrentConversions >= 1);
     });
+  });
+
+  describe('exportPoolSize', () => {
+    for (const [workersPerJob, availableMb, expected] of [
+      [2, 8000, 2],
+      [2, 400, 1],
+      [4, 800, 3],
+      [2, 100, 1]
+    ]) {
+      it(`gives ${expected} of ${workersPerJob} workers with ${availableMb} MB free`, () => {
+        assert.strictEqual(exportPoolSize(workersPerJob, availableMb), expected);
+      });
+    }
   });
 
   describe('tilePoolSize', () => {
