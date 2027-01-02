@@ -578,7 +578,6 @@ test.describe('My Charts tab', () => {
     await expect(dialog.locator('#areaEstimate')).toContainText('must not be above');
   });
   test('keeps the export button once newer statistics found kept tiles', async ({ page }) => {
-    await page.goto(PAGE_PATH);
     await setMockState(page, {
       position: null,
       localCharts: {
@@ -606,6 +605,25 @@ test.describe('My Charts tab', () => {
         ]
       }
     });
+    // Counts the statistics answers the dialog has read, once its handler has run on them.
+    await page.addInitScript(() => {
+      const counted = window as unknown as { statsHandled: number };
+      counted.statsHandled = 0;
+      const fetchOriginal = window.fetch.bind(window);
+      window.fetch = async (...args: Parameters<typeof fetch>) => {
+        const res = await fetchOriginal(...args);
+        if (String(args[0]).endsWith('/offline')) {
+          const json = res.json.bind(res);
+          res.json = async () => {
+            const body: unknown = await json();
+            setTimeout(() => counted.statsHandled++, 0);
+            return body;
+          };
+        }
+        return res;
+      };
+    });
+    await page.goto(PAGE_PATH);
     // The dialog's first statistics answer arrives last, still from before any tile was kept.
     let releaseFirst = (): void => {};
     const firstHeld = new Promise<void>((resolve) => {
@@ -633,8 +651,9 @@ test.describe('My Charts tab', () => {
     const exportButton = dialog.getByRole('button', { name: 'Export as MBTiles' });
     await expect(exportButton).toBeVisible();
     releaseFirst();
-    await expect(dialog.locator('#areaKept')).toContainText('12 tiles');
-    await page.waitForTimeout(300);
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { statsHandled: number }).statsHandled))
+      .toBe(2);
     await expect(exportButton).toBeVisible();
     await expect(dialog.locator('#areaKept')).toContainText('12 tiles');
   });
