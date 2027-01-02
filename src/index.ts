@@ -4673,7 +4673,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     });
 
     // An area of the kept tiles as an MBTiles file: asked for here, then
-    // followed and fetched under /online-exports/.
+    // followed and fetched under /online-exports/. Only those who may start one may
+    // follow or fetch it: fetching it once deletes it.
     readwrite.post('/online-charts/:chartId/export', (req: Request, res: Response) => {
       const body = parseBody(AreaDownloadBody, req, res);
       if (!body) {
@@ -4718,7 +4719,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       }
     });
 
-    readonly.get('/online-exports/:exportId', (req: Request, res: Response) => {
+    readwrite.get('/online-exports/:exportId', (req: Request, res: Response) => {
       const job = areaExporter?.get(String(req.params.exportId));
       if (!job) {
         res.status(404).json({ success: false, error: 'This export is gone; start it again' });
@@ -4727,7 +4728,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       res.json({ job });
     });
 
-    readonly.get('/online-exports/:exportId/file', (req: Request, res: Response) => {
+    readwrite.get('/online-exports/:exportId/file', (req: Request, res: Response) => {
       const exporter = areaExporter;
       const id = String(req.params.exportId);
       const file = exporter?.file(id);

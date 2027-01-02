@@ -118,7 +118,7 @@ it is not for navigation. Without the field nothing can be exported, and
 neither can a chart added by URL or a masked version. `POST /online-charts/<chart>/export`
 starts one (a worker thread writes it to `<dataDir>/online-tile-exports/`),
 `GET /online-exports/<id>` follows it and `GET /online-exports/<id>/file` hands it out
-once. A file nobody fetches is deleted after an hour, or as soon as another export starts.
+once. All three need write access. A file nobody fetches is deleted after an hour, or as soon as another export starts.
 
 Add `offline` only when the terms allow storing the data, not merely viewing it.
 Public-domain and open-licence data (CC BY, Open Government Licence) qualify;
