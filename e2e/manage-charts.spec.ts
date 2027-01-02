@@ -577,6 +577,68 @@ test.describe('My Charts tab', () => {
     await dialog.locator('#areaZoomFrom').selectOption('13');
     await expect(dialog.locator('#areaEstimate')).toContainText('must not be above');
   });
+  test('keeps the export button once newer statistics found kept tiles', async ({ page }) => {
+    await page.goto(PAGE_PATH);
+    await setMockState(page, {
+      position: null,
+      localCharts: {
+        basePath: '/tmp/charts',
+        folders: ['/'],
+        charts: [
+          {
+            relativePath: 'gebco-ocean-depths.onlinechart.json',
+            name: 'gebco-ocean-depths.onlinechart.json',
+            chartName: 'GEBCO Ocean Depths',
+            folder: '/',
+            enabled: true,
+            online: {
+              catalogId: 'gebco-ocean-depths',
+              available: true,
+              catalogLoaded: true,
+              type: 'WMS',
+              keptOffline: true,
+              areaDownload: true,
+              chartId: 'gebco-ocean-depths',
+              minzoom: null,
+              maxzoom: null
+            }
+          }
+        ]
+      }
+    });
+    // The dialog's first statistics answer arrives last, still from before any tile was kept.
+    let releaseFirst = (): void => {};
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    let answered = 0;
+    await page.route('**/online-charts/gebco-ocean-depths/offline', async (route) => {
+      answered++;
+      if (answered === 1) {
+        await firstHeld;
+        await route.fulfill({ json: { tiles: 0, bytes: 0, exportable: true } });
+      } else {
+        await route.fulfill({ json: { tiles: 12, bytes: 4096, exportable: true } });
+      }
+    });
+    await page.evaluate(() => {
+      (window as unknown as { handleManageTabActive: () => void }).handleManageTabActive();
+    });
+    await page
+      .locator('.chart-card', { hasText: 'GEBCO Ocean Depths' })
+      .getByRole('button', { name: 'Offline area' })
+      .click();
+    const dialog = page.locator('.area-modal');
+    await expect.poll(() => answered).toBeGreaterThan(1);
+    const exportButton = dialog.getByRole('button', { name: 'Export as MBTiles' });
+    await expect(exportButton).toBeVisible();
+    releaseFirst();
+    await expect(dialog.locator('#areaKept')).toContainText('12 tiles');
+    await page.waitForTimeout(300);
+    await expect(exportButton).toBeVisible();
+    await expect(dialog.locator('#areaKept')).toContainText('12 tiles');
+  });
+
   test("holds an offline area to its provider's limits", async ({ page }) => {
     await page.goto(PAGE_PATH);
     await setMockState(page, {

@@ -47,6 +47,8 @@ interface AreaDialogState {
   keptTiles: number;
   /** Counts coverage requests, so an answer overtaken by a newer one is dropped. */
   keptRequest: number;
+  /** Counts statistics requests, so an older answer cannot hide the export button again. */
+  keptStatsRequest: number;
   polls: number;
 }
 
@@ -323,6 +325,7 @@ async function refreshKeptStats(): Promise<void> {
   if (!dialog) {
     return;
   }
+  const request = ++dialog.keptStatsRequest;
   const el = areaEl('areaKept');
   try {
     const res = await fetch(
@@ -336,7 +339,7 @@ async function refreshKeptStats(): Promise<void> {
       bytes: number;
       exportable: boolean;
     };
-    if (areaDialog !== dialog) {
+    if (areaDialog !== dialog || request !== dialog.keptStatsRequest) {
       return;
     }
     dialog.keptTiles = tiles;
@@ -692,6 +695,7 @@ async function showOfflineArea(
     keptTimer: null,
     keptTiles: 0,
     keptRequest: 0,
+    keptStatsRequest: 0,
     polls: 0
   };
   map.on('moveend', updateAreaEstimate);
@@ -757,6 +761,7 @@ function showKeptTiles(chartId: string, name: string, minzoom: number, maxzoom: 
     keptTimer: null,
     keptTiles: 0,
     keptRequest: 0,
+    keptStatsRequest: 0,
     polls: 0
   };
   void refreshKeptStats();
