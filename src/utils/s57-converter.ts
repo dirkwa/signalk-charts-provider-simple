@@ -21,7 +21,11 @@ import {
   type ConversionReport
 } from './conversion-backend.js';
 import { MAX_CONVERSION_LOG_LINES } from './conversion-log.js';
-import { markConversionInstalled, setConversionResult } from './conversion-progress.js';
+import {
+  markConversionInstalled,
+  markConversionInstalling,
+  setConversionResult
+} from './conversion-progress.js';
 import {
   extractLocalChartSource,
   isS57Cell,
@@ -97,6 +101,10 @@ export function clearConversionProgress(chartNumber: string): void {
 
 export function setConversionCompleted(chartNumber: string, message: string): void {
   setConversionResult(conversionProgress, chartNumber, 'completed', message);
+}
+
+export function setConversionInstalling(chartNumber: string): void {
+  markConversionInstalling(conversionProgress, chartNumber);
 }
 
 export function setConversionInstalled(chartNumber: string): void {

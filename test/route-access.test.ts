@@ -9,7 +9,9 @@ import { downloadManager } from '../dist/utils/download-manager.js';
 import { accessRouter } from '../dist/utils/route-access.js';
 import {
   markConversionInstalled,
+  markConversionInstalling,
   progressWithoutLogs,
+  setConversionResult,
   withoutLog
 } from '../dist/utils/conversion-progress.js';
 
@@ -160,5 +162,19 @@ describe('conversion status for read-only users', () => {
       US5: { status: 'completed', message: 'Created US5.mbtiles', installed: true },
       US4: { status: 'failed', message: 'ENOSPC' }
     });
+  });
+
+  it('keeps a completed result while its charts are installed', (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const progress: Parameters<typeof setConversionResult>[0] = {};
+    setConversionResult(progress, 'US5', 'completed', 'Created US5.mbtiles');
+    markConversionInstalling(progress, 'US5');
+    t.mock.timers.tick(60 * 60 * 1000);
+    assert.ok(progress.US5);
+
+    markConversionInstalled(progress, 'US5');
+    assert.strictEqual(progressWithoutLogs(progress).US5?.installed, true);
+    t.mock.timers.tick(60 * 60 * 1000);
+    assert.strictEqual(progress.US5, undefined);
   });
 });

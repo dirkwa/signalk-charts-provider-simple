@@ -206,7 +206,8 @@ import {
   processRncLocal,
   processRncZip,
   setConversionFailed as setRncFailed,
-  setConversionInstalled as setRncInstalled
+  setConversionInstalled as setRncInstalled,
+  setConversionInstalling as setRncInstalling
 } from './utils/rnc-converter.js';
 import {
   clearConversionProgress as clearS57Progress,
@@ -219,7 +220,8 @@ import {
   processS57Zip,
   processShpBasemap,
   setConversionFailed as setS57Failed,
-  setConversionInstalled as setS57Installed
+  setConversionInstalled as setS57Installed,
+  setConversionInstalling as setS57Installing
 } from './utils/s57-converter.js';
 import {
   getEncIndex,
@@ -5044,6 +5046,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
           controller.signal.throwIfAborted();
           conversionAborts.delete(chartNumber);
+          setS57Installing(chartNumber);
           const [saved] = await installConvertedCharts(
             quarantineDir,
             [result.mbtilesFile],
@@ -5066,6 +5069,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
           controller.signal.throwIfAborted();
           conversionAborts.delete(chartNumber);
+          setRncInstalling(chartNumber);
           await installConvertedCharts(quarantineDir, result.mbtilesFiles, chartPath, targetDir);
           setRncInstalled(chartNumber);
           app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFiles.join(', ')}`);
@@ -5322,6 +5326,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             );
             controller.signal.throwIfAborted();
             conversionAborts.delete(chartNumber);
+            setS57Installing(chartNumber);
             const [saved] = await installConvertedCharts(
               quarantineDir,
               [result.mbtilesFile],
@@ -5341,6 +5346,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             );
             controller.signal.throwIfAborted();
             conversionAborts.delete(chartNumber);
+            setRncInstalling(chartNumber);
             await installConvertedCharts(quarantineDir, result.mbtilesFiles, chartPath);
             setRncInstalled(chartNumber);
             app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFiles.join(', ')}`);

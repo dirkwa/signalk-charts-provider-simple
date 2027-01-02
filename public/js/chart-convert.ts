@@ -488,6 +488,8 @@ async function pollConvertJobs(): Promise<void> {
       }
       if (job.status !== before) {
         needsFullRender = true;
+        // A later conversion of the same chart is another card's.
+        job.chartNumber = undefined;
         if (job.status === 'completed') {
           // Trigger My Charts refresh so the new chart appears
           window.handleManageTabActive?.();

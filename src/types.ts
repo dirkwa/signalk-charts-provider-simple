@@ -331,6 +331,8 @@ export interface ConversionProgress {
   log: string[];
   /** Set once a completed conversion's charts are in the chart folder. */
   installed?: boolean;
+  /** Set while a completed conversion's charts are being installed. */
+  installing?: boolean;
 }
 
 export type ConversionProgressMap = Record<string, ConversionProgress>;

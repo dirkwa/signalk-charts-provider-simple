@@ -96,6 +96,26 @@ test.describe('convert charts already on the server', () => {
     expect(refreshes).toBe(1);
   });
 
+  test('leaves a finished card alone when the chart is converted again', async ({ page }) => {
+    await page.locator('#s57LocalPath').fill('/srv/charts/ENC_ROOT');
+    await page.locator('button[data-convert-local="s57"]').click();
+    await patchMockState(page, {
+      conversions: {
+        ENC_ROOT: { status: 'completed', message: 'Created', log: [], installed: true }
+      }
+    });
+    const job = page.locator('.download-job.status-completed');
+    await expect(job).toHaveCount(1, { timeout: 10_000 });
+
+    // Converted again from another page or browser, and failed there.
+    await patchMockState(page, {
+      conversions: { ENC_ROOT: { status: 'failed', message: 'ENOSPC', log: [] } }
+    });
+    await statusPollsAfterNow(page);
+    await expect(job).toHaveCount(1);
+    await expect(page.locator('.download-job.status-failed')).toHaveCount(0);
+  });
+
   test('shows that installing a converted chart failed', async ({ page }) => {
     await page.locator('#s57LocalPath').fill('/srv/charts/ENC_ROOT');
     await page.locator('button[data-convert-local="s57"]').click();
