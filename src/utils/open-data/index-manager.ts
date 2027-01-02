@@ -4,18 +4,24 @@
  * last good copy kept on disk so the tab and the update status work
  * offline, and `OPEN_DATA_INDEX_URL` pointing a development server at
  * another copy. Serving charts never needs it.
+ *
+ * It reads the slim index, without the dataset lists of the units' S-100
+ * zips. With them the index is over 100 MB, too much for a GX device's
+ * memory. An S-100 build fetches the lists of its units from the region files.
  */
 
 import fs from 'fs';
 import path from 'path';
 import type { CatalogStatus, DebugFunction } from '../../types.js';
-import { interpretOpenDataIndex, type OpenDataIndex } from './index-schema.js';
+import { interpretOpenDataIndex, type OpenDataIndex, type OpenDataUnit } from './index-schema.js';
 
 export const DEFAULT_OPEN_DATA_INDEX_URL =
-  'https://dirkwa.github.io/open-data-charts/open-data-index.json';
+  'https://dirkwa.github.io/open-data-charts/open-data-index-slim.json';
 
 const CACHE_DIR = 'open-data-index-cache';
-const CACHE_FILE = 'open-data-index.json';
+const CACHE_FILE = 'open-data-index-slim.json';
+// The full index earlier versions kept; reading it ran a GX device out of memory.
+const FULL_INDEX_CACHE_FILE = 'open-data-index.json';
 const CACHE_META_FILE = 'open-data-index.meta.json';
 const FETCH_TIMEOUT_MS = 120_000;
 const STALE_AFTER_MS = 6 * 60 * 60 * 1000;
@@ -97,6 +103,9 @@ export class OpenDataIndexManager {
     }
     this.cacheRead = true;
     try {
+      for (const name of [FULL_INDEX_CACHE_FILE, `${FULL_INDEX_CACHE_FILE}.tmp`]) {
+        fs.rmSync(path.join(this.cacheDir, name), { force: true });
+      }
       const file = path.join(this.cacheDir, CACHE_FILE);
       if (!fs.existsSync(file)) {
         return;
@@ -135,6 +144,56 @@ export class OpenDataIndexManager {
         `Error writing the Open Data Charts index cache: ${error instanceof Error ? error.message : String(error)}`
       );
     }
+  }
+
+  /** The index with the units of `unitIds` as their region files list them, with their S-100 dataset lists if the version matches. */
+  async withS100Lists(
+    index: OpenDataIndex,
+    unitIds: readonly string[],
+    signal: AbortSignal
+  ): Promise<OpenDataIndex> {
+    const regions = new Set(index.units.filter((u) => unitIds.includes(u.id)).map((u) => u.region));
+    const full = new Map<string, OpenDataUnit>();
+    for (const region of regions) {
+      const url = new URL(`open-data-index/${region}.json`, this.url);
+      let response: Response;
+      let text: string;
+      try {
+        response = await fetch(url, {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)])
+        });
+        text = response.ok ? await response.text() : '';
+      } catch (error) {
+        signal.throwIfAborted();
+        throw new Error(
+          "Could not reach the Open Data Charts index. Check this device's internet connection, then try again.",
+          { cause: error }
+        );
+      }
+      if (!response.ok) {
+        throw new Error(
+          `The Open Data Charts index of ${region} is not available right now (HTTP ${String(response.status)}). Try again later.`
+        );
+      }
+      let raw: unknown;
+      try {
+        raw = JSON.parse(text);
+      } catch {
+        throw new Error(`The Open Data Charts index of ${region} is damaged. Try again later.`);
+      }
+      const result = interpretOpenDataIndex(raw);
+      if (!result.ok) {
+        throw new Error(result.message);
+      }
+      for (const unit of result.index.units.filter((u) => unitIds.includes(u.id))) {
+        full.set(unit.id, unit);
+      }
+    }
+    const listed = (u: OpenDataUnit): OpenDataUnit => {
+      const unit = full.get(u.id);
+      return unit?.version === u.version ? unit : u;
+    };
+    return { ...index, units: index.units.map(listed) };
   }
 
   private fetchIndex(etag: string | null): Promise<Response> {

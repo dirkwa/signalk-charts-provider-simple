@@ -672,7 +672,14 @@ export class OpenDataCharts {
   ): Promise<string> {
     const relative = set.surfaceFolder ?? this.surfaceTarget(set);
     const target = this.absolute(relative);
-    const plan = this.exchangeSetPlan(set, index, relative);
+    // The slim index has no dataset lists: fetch those of the units to add from their region files.
+    const adding = this.exchangeSetPlan(set, index, relative).add.map((s) => s.id);
+    const listed = await this.index.withS100Lists(index, adding, run.controller.signal);
+    const plan = this.exchangeSetPlan(set, listed, relative);
+    // While GitHub Pages deploys, a region file can list another version than the slim index.
+    if (plan.add.some((s) => !s.cells)) {
+      throw new Error('The Open Data Charts index is being updated. Try again in a few minutes.');
+    }
     if (set.surfaceFolder === null && plan.add.length > 0) {
       const named = this.chartNamedLike(target);
       if (!surfaceFolderClaimable(target, set.id) || named !== null) {
@@ -693,7 +700,7 @@ export class OpenDataCharts {
       this.checkFreeSpace(set, NOTHING_PLANNED, null, NO_SHADING, null, plan);
       await this.download(NOTHING_PLANNED, NO_SHADING, plan, run);
       run.progress.message = 'Writing the exchange set…';
-      await this.writeSurfaces(set, index, relative, plan, run);
+      await this.writeSurfaces(set, listed, relative, plan, run);
     } finally {
       release();
     }
