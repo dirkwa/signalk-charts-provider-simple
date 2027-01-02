@@ -15,9 +15,23 @@
  * stderr and the process exits, which fails the task it was running.
  */
 
+import fs from 'node:fs';
 import { Worker } from 'node:worker_threads';
 
+/**
+ * Have Linux kill this worker rather than the server when memory runs out:
+ * 1000 is the highest score adjustment, and the highest score goes first.
+ */
+function offerToOomKiller(): void {
+  try {
+    fs.writeFileSync('/proc/self/oom_score_adj', '1000');
+  } catch {
+    // Not on Linux, or /proc is read-only.
+  }
+}
+
 if (process.send) {
+  offerToOomKiller();
   // Without this an IPC child outlives a server that was killed or crashed.
   process.once('disconnect', () => process.exit(1));
   const heapMb = Number(process.argv[2]);

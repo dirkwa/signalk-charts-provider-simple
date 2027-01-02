@@ -1,9 +1,10 @@
-import { test, expect } from '@playwright/test';
-import { setMockState, openAdvancedTab } from './helpers.js';
+import { test, expect, type Page } from '@playwright/test';
+import { setMockState, patchMockState, openAdvancedTab } from './helpers.js';
 import { PAGE_PATH } from './page-path.js';
 
 test.describe('convert charts already on the server', () => {
   test.beforeEach(async ({ page }) => {
+    await page.addInitScript(countHandledStatusPolls);
     await page.goto(PAGE_PATH);
     await setMockState(page, {});
     await openAdvancedTab(page, 'convert');
@@ -63,4 +64,107 @@ test.describe('convert charts already on the server', () => {
     await expect(job).toContainText('Conversion cancelled');
     await expect(job.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
   });
+
+  test('keeps the message of a conversion once its chart is installed', async ({ page }) => {
+    let refreshes = 0;
+    page.on('request', (r) => {
+      refreshes += r.url().endsWith('/local-charts') ? 1 : 0;
+    });
+    await page.locator('#s57LocalPath').fill('/srv/charts/ENC_ROOT');
+    await page.locator('button[data-convert-local="s57"]').click();
+    const message =
+      'Created ENC_ROOT.mbtiles (1.0 MB), but these cells could not be read and are missing: US5MA1SK';
+    await patchMockState(page, {
+      conversions: { ENC_ROOT: { status: 'completed', message, log: [] } }
+    });
+    // Two polls with the same message: the chart is still not installed.
+    await statusPollsAfterNow(page);
+    await statusPollsAfterNow(page);
+    await expect(page.locator('.download-job.status-completed')).toHaveCount(0);
+    expect(refreshes).toBe(0);
+
+    await patchMockState(page, {
+      conversions: { ENC_ROOT: { status: 'completed', message, log: [], installed: true } }
+    });
+    const job = page.locator('.download-job.status-completed');
+    await expect(job).toContainText(message, { timeout: 10_000 });
+    expect(refreshes).toBe(1);
+
+    await patchMockState(page, { conversions: {} });
+    await statusPollsAfterNow(page);
+    await expect(job).toContainText(message);
+    expect(refreshes).toBe(1);
+  });
+
+  test('leaves a finished card alone when the chart is converted again', async ({ page }) => {
+    await page.locator('#s57LocalPath').fill('/srv/charts/ENC_ROOT');
+    await page.locator('button[data-convert-local="s57"]').click();
+    await patchMockState(page, {
+      conversions: {
+        ENC_ROOT: { status: 'completed', message: 'Created', log: [], installed: true }
+      }
+    });
+    const job = page.locator('.download-job.status-completed');
+    await expect(job).toHaveCount(1, { timeout: 10_000 });
+
+    // Converted again from another page or browser, and failed there.
+    await patchMockState(page, {
+      conversions: { ENC_ROOT: { status: 'failed', message: 'ENOSPC', log: [] } }
+    });
+    await statusPollsAfterNow(page);
+    await expect(job).toHaveCount(1);
+    await expect(page.locator('.download-job.status-failed')).toHaveCount(0);
+  });
+
+  test('shows that installing a converted chart failed', async ({ page }) => {
+    await page.locator('#s57LocalPath').fill('/srv/charts/ENC_ROOT');
+    await page.locator('button[data-convert-local="s57"]').click();
+    await patchMockState(page, {
+      conversions: { ENC_ROOT: { status: 'completed', message: 'Created', log: [] } }
+    });
+    await statusPollsAfterNow(page);
+
+    const message = 'ENOSPC: no space left on device';
+    await patchMockState(page, {
+      conversions: { ENC_ROOT: { status: 'failed', message, log: [] } }
+    });
+    await expect(page.locator('.download-job.status-failed')).toContainText(message, {
+      timeout: 10_000
+    });
+    await expect(page.locator('.download-job.status-completed')).toHaveCount(0);
+  });
 });
+
+declare global {
+  interface Window {
+    handledStatusPolls?: number;
+  }
+}
+
+function countHandledStatusPolls(): void {
+  window.handledStatusPolls = 0;
+  const original = window.fetch.bind(window);
+  window.fetch = async (...args) => {
+    const response = await original(...args);
+    if (response.url.endsWith('/catalog-s57-status')) {
+      const json = response.json.bind(response);
+      response.json = async () => {
+        const body: unknown = await json();
+        // The page handles the body in the microtasks after this resolves.
+        setTimeout(() => {
+          window.handledStatusPolls = (window.handledStatusPolls ?? 0) + 1;
+        });
+        return body;
+      };
+    }
+    return response;
+  };
+}
+
+/** Wait until the page has handled a status poll sent after this call. */
+async function statusPollsAfterNow(page: Page): Promise<void> {
+  const handled = (): Promise<number> => page.evaluate(() => window.handledStatusPolls ?? 0);
+  const before = await handled();
+  // The poll in flight now may have left before the mock changed.
+  await expect.poll(handled, { timeout: 10_000 }).toBeGreaterThanOrEqual(before + 2);
+}

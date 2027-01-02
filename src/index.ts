@@ -199,13 +199,16 @@ import {
 } from './utils/open-data/area-request.js';
 import { OpenDataCharts, registerOpenDataRoutes } from './utils/open-data/service.js';
 import {
+  clearConversionProgress as clearRncProgress,
   getAllConversionProgress as getAllRncProgress,
   getConversionProgress as getRncProgress,
   initRncConverter,
   processPilotTar,
   processRncLocal,
   processRncZip,
-  setConversionFailed as setRncFailed
+  setConversionFailed as setRncFailed,
+  setConversionInstalled as setRncInstalled,
+  setConversionInstalling as setRncInstalling
 } from './utils/rnc-converter.js';
 import {
   clearConversionProgress as clearS57Progress,
@@ -217,7 +220,9 @@ import {
   processS57Local,
   processS57Zip,
   processShpBasemap,
-  setConversionFailed as setS57Failed
+  setConversionFailed as setS57Failed,
+  setConversionInstalled as setS57Installed,
+  setConversionInstalling as setS57Installing
 } from './utils/s57-converter.js';
 import {
   getEncIndex,
@@ -4941,6 +4946,17 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     // installing its charts: installing is not undone.
     const conversionAborts = new Map<string, AbortController>();
 
+    // The status the Convert tab follows is by chart number, and either
+    // converter may still hold a result of an earlier run of the same name.
+    const startConversion = (chartNumber: string): AbortController => {
+      clearS57Progress(chartNumber);
+      clearRncProgress(chartNumber);
+      setConvertingState(chartNumber, true);
+      const controller = new AbortController();
+      conversionAborts.set(chartNumber, controller);
+      return controller;
+    };
+
     // Cancel a running upload or local-folder conversion: its container job
     // is killed (signalk-container >= 1.16.0) or its worker processes are
     // killed, and nothing is installed.
@@ -5017,9 +5033,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         });
         return;
       }
-      setConvertingState(chartNumber, true);
-      const controller = new AbortController();
-      conversionAborts.set(chartNumber, controller);
+      const controller = startConversion(chartNumber);
       res.json({ success: true, chartNumber, message: 'Conversion started' });
       const keeper = cellKeeper('upload', undefined, path.relative(chartPath, targetDir));
 
@@ -5042,6 +5056,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
           controller.signal.throwIfAborted();
           conversionAborts.delete(chartNumber);
+          setS57Installing(chartNumber);
           const [saved] = await installConvertedCharts(
             quarantineDir,
             [result.mbtilesFile],
@@ -5049,6 +5064,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             targetDir
           );
           await keeper.commit(saved);
+          setS57Installed(chartNumber);
           app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFile}`);
         } else if (convType === 'rnc') {
           const result = await processRncZip(
@@ -5063,7 +5079,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
           controller.signal.throwIfAborted();
           conversionAborts.delete(chartNumber);
+          setRncInstalling(chartNumber);
           await installConvertedCharts(quarantineDir, result.mbtilesFiles, chartPath, targetDir);
+          setRncInstalled(chartNumber);
           app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFiles.join(', ')}`);
         }
       } catch (error) {
@@ -5285,9 +5303,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           });
           return;
         }
-        setConvertingState(chartNumber, true);
-        const controller = new AbortController();
-        conversionAborts.set(chartNumber, controller);
+        const controller = startConversion(chartNumber);
         res.json({
           success: true,
           chartNumber,
@@ -5318,12 +5334,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             );
             controller.signal.throwIfAborted();
             conversionAborts.delete(chartNumber);
+            setS57Installing(chartNumber);
             const [saved] = await installConvertedCharts(
               quarantineDir,
               [result.mbtilesFile],
               chartPath
             );
             await keeper.commit(saved);
+            setS57Installed(chartNumber);
             app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFile}`);
           } else {
             const result = await processRncLocal(
@@ -5336,7 +5354,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             );
             controller.signal.throwIfAborted();
             conversionAborts.delete(chartNumber);
+            setRncInstalling(chartNumber);
             await installConvertedCharts(quarantineDir, result.mbtilesFiles, chartPath);
+            setRncInstalled(chartNumber);
             app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFiles.join(', ')}`);
           }
         } catch (error) {
@@ -5344,9 +5364,10 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             markCancelled(chartNumber, isS57);
             app.debug(`Convert cancelled: ${chartNumber}`);
           } else {
-            app.error(
-              `Convert failed for ${chartNumber}: ${error instanceof Error ? error.message : String(error)}`
-            );
+            // Installing can fail after the converter reported success.
+            const message = error instanceof Error ? error.message : String(error);
+            (isS57 ? setS57Failed : setRncFailed)(chartNumber, message);
+            app.error(`Convert failed for ${chartNumber}: ${message}`);
           }
         } finally {
           keeper.discard();

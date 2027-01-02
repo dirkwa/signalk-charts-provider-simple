@@ -9,7 +9,11 @@ import {
   type ConversionReport
 } from './conversion-backend.js';
 import { MAX_CONVERSION_LOG_LINES } from './conversion-log.js';
-import { setConversionResult } from './conversion-progress.js';
+import {
+  markConversionInstalled,
+  markConversionInstalling,
+  setConversionResult
+} from './conversion-progress.js';
 import {
   extractLocalChartSource,
   isBsbChart,
@@ -50,12 +54,25 @@ export function getAllConversionProgress(): ConversionProgressMap {
   return { ...conversionProgress };
 }
 
+/** Forget a conversion's progress and log, once its caller has kept what it needs. */
+export function clearConversionProgress(chartNumber: string): void {
+  delete conversionProgress[chartNumber];
+}
+
 export function setConversionFailed(chartNumber: string, message: string): void {
   setConversionResult(conversionProgress, chartNumber, 'failed', message);
 }
 
 export function setConversionCompleted(chartNumber: string, message: string): void {
   setConversionResult(conversionProgress, chartNumber, 'completed', message);
+}
+
+export function setConversionInstalling(chartNumber: string): void {
+  markConversionInstalling(conversionProgress, chartNumber);
+}
+
+export function setConversionInstalled(chartNumber: string): void {
+  markConversionInstalled(conversionProgress, chartNumber);
 }
 
 export interface RncConversionOptions {

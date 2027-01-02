@@ -104,7 +104,7 @@ export interface TilePoolSize {
  * budget's `workersPerJob`, and the heap each may grow to. V8 grows a heap
  * up to its limit before it collects in earnest, so without a lower limit
  * the workers together can take more than the host has, and the kernel then
- * kills the whole server rather than one task. Of each worker's share, less
+ * kills one of them, which fails the conversion. Of each worker's share, less
  * its process (`WORKER_PROCESS_MB`), half goes to the heap, at most the
  * server's own limit; the rest is GDAL's and the tiles' buffers, which live
  * outside it.

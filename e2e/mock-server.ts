@@ -69,7 +69,10 @@ interface MockState {
     { catalogFile: string; zipfile_datetime_iso8601: string; installedAt: string }
   >;
   converting: Record<string, true>;
-  conversions: Record<string, { status: string; message: string; log: string[] }>;
+  conversions: Record<
+    string,
+    { status: string; message: string; log: string[]; installed?: boolean }
+  >;
   catalogs: Record<
     string,
     {
