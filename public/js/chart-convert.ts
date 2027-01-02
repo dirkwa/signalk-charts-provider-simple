@@ -11,7 +11,7 @@ interface ConvertJob {
 }
 
 interface S57StatusResponse {
-  conversions?: Record<string, { status: string; message?: string }>;
+  conversions?: Record<string, { status: string; message?: string; installed?: boolean }>;
   conversionAvailable?: boolean;
   conversionEngine?: 'container' | 'wasm';
   conversionEnginePreference?: 'container' | 'wasm';
@@ -479,9 +479,9 @@ async function pollConvertJobs(): Promise<void> {
       } else {
         if (progress.status === 'failed') {
           job.status = 'failed';
-        } else if (progress.status === 'completed' && progress.message === job.message) {
-          // Only at the second poll: the server reports "completed" before it
-          // installs the chart, which can still fail.
+        } else if (progress.status === 'completed' && progress.installed === true) {
+          // The server reports "completed" before it installs the chart,
+          // which can still fail.
           job.status = 'completed';
         }
         job.message = progress.message ?? 'Converting...';

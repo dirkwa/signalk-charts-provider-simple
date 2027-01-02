@@ -7,7 +7,11 @@ import type { ExtendedServerAPI } from '../dist/types.js';
 import pluginFactoryDefault from '../dist/index.js';
 import { downloadManager } from '../dist/utils/download-manager.js';
 import { accessRouter } from '../dist/utils/route-access.js';
-import { progressWithoutLogs, withoutLog } from '../dist/utils/conversion-progress.js';
+import {
+  markConversionInstalled,
+  progressWithoutLogs,
+  withoutLog
+} from '../dist/utils/conversion-progress.js';
 
 const pluginFactory = pluginFactoryDefault as unknown as (app: ExtendedServerAPI) => Plugin;
 
@@ -138,6 +142,23 @@ describe('conversion status for read-only users', () => {
     assert.strictEqual(withoutLog(null), null);
     assert.deepStrictEqual(progressWithoutLogs({ US5: entry }), {
       US5: { status: 'converting', message: 'Tiling' }
+    });
+  });
+  it('says once the charts of a completed conversion are installed', () => {
+    const progress = {
+      US5: { status: 'completed', message: 'Created US5.mbtiles', log: [] },
+      US4: { status: 'failed', message: 'ENOSPC', log: [] }
+    };
+    assert.deepStrictEqual(progressWithoutLogs(progress).US5, {
+      status: 'completed',
+      message: 'Created US5.mbtiles'
+    });
+    markConversionInstalled(progress, 'US5');
+    markConversionInstalled(progress, 'US4');
+    markConversionInstalled(progress, 'US3');
+    assert.deepStrictEqual(progressWithoutLogs(progress), {
+      US5: { status: 'completed', message: 'Created US5.mbtiles', installed: true },
+      US4: { status: 'failed', message: 'ENOSPC' }
     });
   });
 });

@@ -205,7 +205,8 @@ import {
   processPilotTar,
   processRncLocal,
   processRncZip,
-  setConversionFailed as setRncFailed
+  setConversionFailed as setRncFailed,
+  setConversionInstalled as setRncInstalled
 } from './utils/rnc-converter.js';
 import {
   clearConversionProgress as clearS57Progress,
@@ -217,7 +218,8 @@ import {
   processS57Local,
   processS57Zip,
   processShpBasemap,
-  setConversionFailed as setS57Failed
+  setConversionFailed as setS57Failed,
+  setConversionInstalled as setS57Installed
 } from './utils/s57-converter.js';
 import {
   getEncIndex,
@@ -5049,6 +5051,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             targetDir
           );
           await keeper.commit(saved);
+          setS57Installed(chartNumber);
           app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFile}`);
         } else if (convType === 'rnc') {
           const result = await processRncZip(
@@ -5064,6 +5067,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           controller.signal.throwIfAborted();
           conversionAborts.delete(chartNumber);
           await installConvertedCharts(quarantineDir, result.mbtilesFiles, chartPath, targetDir);
+          setRncInstalled(chartNumber);
           app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFiles.join(', ')}`);
         }
       } catch (error) {
@@ -5324,6 +5328,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
               chartPath
             );
             await keeper.commit(saved);
+            setS57Installed(chartNumber);
             app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFile}`);
           } else {
             const result = await processRncLocal(
@@ -5337,6 +5342,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             controller.signal.throwIfAborted();
             conversionAborts.delete(chartNumber);
             await installConvertedCharts(quarantineDir, result.mbtilesFiles, chartPath);
+            setRncInstalled(chartNumber);
             app.debug(`Convert complete: ${chartNumber} → ${result.mbtilesFiles.join(', ')}`);
           }
         } catch (error) {
