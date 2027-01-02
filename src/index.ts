@@ -7713,7 +7713,9 @@ const serveTileFromFilesystem = (
   // `res.sendFile` answers a conditional request itself, once it has found the file.
   const { headers } = tileCaching(chartTileVersion(provider), request);
   const file = tileFilePath(provider, z, x, y);
-  res.sendFile(file, { headers }, (err?: Error) => {
+  // The chart folder may sit under ~/.signalk, which send() would refuse as a
+  // dotfile; the path is the loader's folder and the route's numeric z/x/y.
+  res.sendFile(file, { dotfiles: 'allow', headers }, (err?: Error) => {
     if (err && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT') {
       res.sendStatus(404);
     } else if (err) {
