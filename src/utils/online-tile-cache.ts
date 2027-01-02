@@ -41,7 +41,9 @@ const OfflineSchema = Type.Object({
   areaDownload: Type.Optional(Type.Boolean()),
   // Checked on its own, so limits this version cannot read cost the chart
   // its area downloads, not its kept tiles.
-  areaDownloadLimits: Type.Optional(Type.Unknown())
+  areaDownloadLimits: Type.Optional(Type.Unknown()),
+  // Likewise: anything but `true` only means no export.
+  export: Type.Optional(Type.Unknown())
 });
 
 type OfflineBlock = Static<typeof OfflineSchema>;
@@ -95,6 +97,22 @@ export function allowsAreaDownload(entry: OnlineCatalogChart): boolean {
 export function areaDownloadLimits(entry: OnlineCatalogChart): AreaDownloadLimits {
   const limits = proxiedSource(entry)?.offline.areaDownloadLimits;
   return Value.Check(AreaDownloadLimitsSchema, limits) ? limits : {};
+}
+
+/** What a copy of a chart's tiles has to say about where they come from. */
+export interface ExportTerms {
+  attribution: string;
+  license: string;
+  licenseUrl: string;
+}
+
+/** The terms an exported copy of a chart carries, or null when its entry allows no export. */
+export function exportTerms(entry: OnlineCatalogChart): ExportTerms | null {
+  if (proxiedSource(entry)?.offline.export !== true) {
+    return null;
+  }
+  const { provider, attribution = provider, license, licenseUrl } = entry;
+  return { attribution, license, licenseUrl };
 }
 
 const HALF_WORLD = 20037508.342789244;
@@ -238,6 +256,13 @@ const EVICT_BATCHES_PER_TURN = 4;
 /** A catalog id, which names its tile file; the published schema allows nothing else. */
 const CATALOG_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
+/** A block of tiles of one zoom level, with the rows in TMS order as the files have them. */
+export interface TileBlock {
+  zoom: number;
+  columns: [number, number];
+  rows: [number, number];
+}
+
 /**
  * One MBTiles file per catalog entry. Rows are stored in TMS order as the
  * MBTiles spec requires, so the file is a valid chart in its own right; the
@@ -267,7 +292,7 @@ export class OnlineTileStore {
     this.queueEviction();
   }
 
-  private file(catalogId: string): string {
+  file(catalogId: string): string {
     // The id names a file; the published schema allows nothing else.
     if (!CATALOG_ID.test(catalogId)) {
       throw new Error(`Invalid catalog id for an offline chart: ${catalogId}`);
@@ -543,6 +568,24 @@ export class OnlineTileStore {
         kept: number;
       }[]
     ).map(({ x, y, pinned, kept }) => ({ x, y, pinned, browsed: kept - pinned }));
+  }
+
+  /** How many tiles are kept within some blocks and how much space they take. */
+  measure(catalogId: string, blocks: readonly TileBlock[]): { tiles: number; bytes: number } {
+    const total = { tiles: 0, bytes: 0 };
+    if (this.closed || !fs.existsSync(this.file(catalogId))) {
+      return total;
+    }
+    const query = this.db(catalogId).prepare(
+      `SELECT COUNT(*) AS tiles, COALESCE(SUM(LENGTH(tile_data)), 0) AS bytes FROM tiles
+       WHERE zoom_level = ? AND tile_column BETWEEN ? AND ? AND tile_row BETWEEN ? AND ?`
+    );
+    for (const { zoom, columns, rows } of blocks) {
+      const row = query.get(zoom, ...columns, ...rows) as { tiles: number; bytes: number };
+      total.tiles += row.tiles;
+      total.bytes += row.bytes;
+    }
+    return total;
   }
 
   /** The space every kept chart takes, in bytes; free pages a later tile reuses are not counted. */

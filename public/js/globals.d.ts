@@ -155,6 +155,7 @@ declare global {
     startAreaDownload(): Promise<void>;
     cancelAreaDownload(): Promise<void>;
     clearKeptTiles(): Promise<void>;
+    exportArea(): Promise<void>;
   }
 }
 

@@ -90,7 +90,10 @@ describe('route access levels', () => {
       'POST /custom-catalogs/:id/download-convert',
       'GET /catalog-s57-log/:chartNumber',
       'GET /custom-catalogs/:id/log',
-      'GET /online-charts/:chartId/offline/space'
+      'GET /online-charts/:chartId/offline/space',
+      'POST /online-charts/:chartId/export',
+      'GET /online-exports/:exportId',
+      'GET /online-exports/:exportId/file'
     ]) {
       assert.strictEqual(levels.get(route), 'readwrite', route);
     }

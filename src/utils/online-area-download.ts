@@ -10,7 +10,8 @@ import type {
   EnsureOutcome,
   OnlineTileProxy,
   OnlineTileSource,
-  OnlineTileStore
+  OnlineTileStore,
+  TileBlock
 } from './online-tile-cache.js';
 import { formatBytes } from './format-bytes.js';
 
@@ -144,6 +145,19 @@ export function keptCoverage(
     }
   }
   return { zoom, cellZoom: zoom - shift, cells: [...cells.values()] };
+}
+
+/** An area's tiles as blocks of the kept tile files, one or two per zoom level. */
+export function areaBlocks(bbox: AreaBbox, minzoom: number, maxzoom: number): TileBlock[] {
+  const blocks: TileBlock[] = [];
+  for (let zoom = minzoom; zoom <= maxzoom; zoom++) {
+    const last = 2 ** zoom - 1;
+    const [top, bottom] = rowRange(bbox, zoom);
+    for (const columns of columnRanges(bbox, zoom)) {
+      blocks.push({ zoom, columns, rows: [last - bottom, last - top] });
+    }
+  }
+  return blocks;
 }
 
 /** Every tile of an area, lowest zoom first, so a cut-short download still covers the overview. */

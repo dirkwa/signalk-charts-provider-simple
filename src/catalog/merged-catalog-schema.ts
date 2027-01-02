@@ -223,6 +223,12 @@ function onlineChartEntryProps<C extends TSchema, T extends TSchema>(chart: C, t
                 'False when the provider allows keeping the tiles a plotter shows but not downloading whole areas in advance. Areas already viewed still work with no internet.'
             })
           ),
+          export: Type.Optional(
+            Type.Boolean({
+              description:
+                'True when the license also allows passing copies on, so kept tiles can be exported as an MBTiles file. The file names the attribution and the license.'
+            })
+          ),
           areaDownloadLimits: Type.Optional(
             Type.Object(
               {

@@ -29,6 +29,7 @@ import type { ChartProvider } from '../types.js';
 import {
   allowsAreaDownload,
   areaDownloadLimits,
+  exportTerms,
   needsTileProxy,
   offlineTileSource,
   type OnlineTileSource
@@ -417,6 +418,7 @@ export function onlineChartProvider(
     return masksReady ? maskedChartProvider(filePath, file, file.mask, entry, identifier) : null;
   }
   const offlineSource = offlineTileSource(entry);
+  const terms = exportTerms(entry);
   const proxiedSource = offlineSource ?? streamedTileSource(chart);
   if (proxiedSource) {
     // Served by the plugin's tile route as a plain tile layer, whatever the
@@ -447,6 +449,7 @@ export function onlineChartProvider(
       _keepTiles: offlineSource !== null,
       _areaDownload: allowsAreaDownload(entry),
       _areaDownloadLimits: areaDownloadLimits(entry),
+      ...(terms ? { _exportTerms: terms } : {}),
       v1: { tilemapUrl: url, chartLayers: [] },
       v2: { url, layers: [], ...(tileSize !== undefined ? { tileSize } : {}) }
     };

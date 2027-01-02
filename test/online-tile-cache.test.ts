@@ -12,6 +12,7 @@ import {
   TILE_REFRESH_MS,
   allowsAreaDownload,
   areaDownloadLimits,
+  exportTerms,
   httpTileFetcher,
   needsTileProxy,
   offlineTileSource,
@@ -128,6 +129,38 @@ describe('allowsAreaDownload', () => {
       assert.strictEqual(allowsAreaDownload(unreadable), false);
       assert.deepStrictEqual(areaDownloadLimits(unreadable), {});
     }
+  });
+});
+
+describe('exportTerms', () => {
+  const tiles = (offline: unknown, extra = {}) =>
+    entry({
+      chart: { type: 'tilelayer', url: 'https://example.com/{z}/{y}/{x}.jpg' },
+      offline,
+      ...extra
+    });
+
+  it('allows an export only where the entry says so', () => {
+    assert.strictEqual(exportTerms(tiles({})), null);
+    assert.strictEqual(exportTerms(tiles({ export: false })), null);
+    assert.strictEqual(exportTerms(entry()), null);
+    const allowed = tiles({ export: true }, { attribution: 'Chart Office, 2026' });
+    assert.deepStrictEqual(exportTerms(allowed), {
+      attribution: 'Chart Office, 2026',
+      license: allowed.license,
+      licenseUrl: allowed.licenseUrl
+    });
+  });
+
+  it('names the provider when the entry has no attribution', () => {
+    const plain = tiles({ export: true }, { attribution: undefined, provider: 'Chart Office' });
+    assert.strictEqual(exportTerms(plain)?.attribution, 'Chart Office');
+  });
+
+  it('keeps the tiles of a chart whose export field it cannot read', () => {
+    const unreadable = tiles({ export: 'mbtiles' });
+    assert.notStrictEqual(offlineTileSource(unreadable), null);
+    assert.strictEqual(exportTerms(unreadable), null);
   });
 });
 

@@ -5,7 +5,11 @@ import type { PMTilesReader } from './utils/pmtiles-reader.js';
 import type { Bbox, MergedCatalog } from './catalog/merged-catalog-schema.js';
 import type { ChartTimeBlock } from './utils/time-dimension.js';
 import type { ChartCoverage } from './utils/chart-coverage.js';
-import type { AreaDownloadLimits, OnlineTileSource } from './utils/online-tile-cache.js';
+import type {
+  AreaDownloadLimits,
+  ExportTerms,
+  OnlineTileSource
+} from './utils/online-tile-cache.js';
 import type { ChartMask, CustomOnlineChart } from './utils/online-charts.js';
 import type { PluginListEntry } from './utils/internet-state.js';
 import type { ConversionBackend } from './utils/conversion-backend.js';
@@ -107,6 +111,8 @@ export interface ChartProvider {
   _mask?: ChartMask;
   /** Whether areas of a chart kept offline may be downloaded in advance. */
   _areaDownload?: boolean;
+  /** What an exported copy of a kept chart's tiles must name; absent when none may be made. */
+  _exportTerms?: ExportTerms;
   /** An Open Data Charts set's chart: the set's id (`x-odc-set` in its metadata). */
   _openDataSet?: string;
   /** A chart file's inode, size and modification time when it was opened (`ChartTilesChart.revision`). */
