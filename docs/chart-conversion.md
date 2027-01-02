@@ -83,7 +83,8 @@ save while the previous start's conversions keep running.
   still converts.
 - **Worker processes** (`src/utils/worker-pool.ts`,
   `src/utils/conversion-process.ts`, `src/utils/conversion-worker.ts`). Each
-  conversion opens a pool sized by the CPU budget (`concurrency.ts`). Each
+  conversion opens a pool sized by the CPU budget and, for S-57 charts, the
+  free memory (`concurrency.ts`). Each
   worker is a child process that runs the tasks on a thread of its own and
   loads its own GDAL instance on first use. The pool closes when the
   conversion ends, and the processes exit, which returns all their memory to

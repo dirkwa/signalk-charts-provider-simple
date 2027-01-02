@@ -12,7 +12,7 @@ import type {
   StatusCallback
 } from '../types.js';
 import { sanitizeChartFilename } from './catalog-title.js';
-import { getCpuBudget, getTilePoolSize } from './concurrency.js';
+import { getCpuBudget, getExportPoolSize, getTilePoolSize } from './concurrency.js';
 import {
   CONVERSION_ABORTED_MESSAGE,
   chooseConversionBackend,
@@ -547,7 +547,7 @@ export async function exportS57CellsToGeoJSON(
     return;
   }
   try {
-    await withWorkerPool(getCpuBudget().workersPerJob, signal, (pool) =>
+    await withWorkerPool(getExportPoolSize(), signal, (pool) =>
       exportAllLayersToGeoJSON(encFiles, geojsonDir, chartNumber, pool, undefined, true)
     );
   } catch (err) {
@@ -801,7 +801,6 @@ async function tileS57WithWasm(
 ): Promise<void> {
   const userMinzoom = options.minzoom ?? 9;
   const userMaxzoom = options.maxzoom ?? 16;
-  const workers = getCpuBudget().workersPerJob;
   const emit = (stage: S57BucketProgress['stage'], bucketPercent: number): void => {
     options.onProgress?.({
       stage,
@@ -817,14 +816,15 @@ async function tileS57WithWasm(
     appendLog(chartNumber, `Using the kept GeoJSON of ${encFiles.length} cell(s)`);
     await options.geojsonFor(encFiles, geojsonDir);
   } else {
+    const exportWorkers = getExportPoolSize();
     setProgress(chartNumber, 'converting', `Exporting ${encFiles.length} ENC files...`);
     appendLog(
       chartNumber,
-      `Exporting ${encFiles.length} ENC file(s) with GDAL (WebAssembly), ${workers} worker(s)`
+      `Exporting ${encFiles.length} ENC file(s) with GDAL (WebAssembly), ${exportWorkers} worker(s)`
     );
     // A pool of its own: a GDAL instance's WASM heap never shrinks, so
     // workers that exported would carry it through tiling.
-    await withWorkerPool(workers, options.signal, (pool) =>
+    await withWorkerPool(exportWorkers, options.signal, (pool) =>
       exportAllLayersToGeoJSON(encFiles, geojsonDir, chartNumber, pool, (pct) => {
         emit('export', pct);
       })
@@ -835,7 +835,7 @@ async function tileS57WithWasm(
   }
 
   const tilePool = getTilePoolSize();
-  if (tilePool.workers < workers || tilePool.reduced) {
+  if (tilePool.workers < getCpuBudget().workersPerJob || tilePool.reduced) {
     appendLog(
       chartNumber,
       `Tiling with ${tilePool.workers} worker(s), ${tilePool.heapMb} MB heap each, to fit the free memory`

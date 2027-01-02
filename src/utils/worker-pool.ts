@@ -9,8 +9,8 @@
  * the task on a thread of its own (conversion-worker.ts).
  *
  * The pool's size is the conversion's share of the CPU budget
- * (concurrency.ts), and for tiling also what the free memory holds;
- * workers start on demand, so a one-file conversion starts one.
+ * (concurrency.ts), and for S-57 exports and tiling also what the free
+ * memory holds; workers start on demand, so a one-file conversion starts one.
  */
 
 import { fork, type ChildProcess } from 'node:child_process';
