@@ -28,8 +28,8 @@ describe('tile route under Express 5', () => {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'express5-tiles-'));
   // Like ~/.signalk: the chart folder sits under a dot folder.
   const chartPath = path.join(tempDir, '.signalk', 'charts');
-  let plugin: Plugin;
-  let server: Server;
+  let plugin: Plugin | undefined;
+  let server: Server | undefined;
   let base = '';
 
   before(async () => {
@@ -101,11 +101,22 @@ describe('tile route under Express 5', () => {
     base = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}/resources/charts`;
   });
 
+  // Registering the routes is what fails on Express 5 if a route string is wrong, so the
+  // cleanup must not depend on the server having started.
   after(async () => {
-    await new Promise((resolve) => server.close(resolve));
-    await plugin.stop?.();
-    downloadManager.removeAllListeners();
-    fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    try {
+      const started = server;
+      if (started) {
+        await new Promise((resolve) => started.close(resolve));
+      }
+    } finally {
+      try {
+        await plugin?.stop?.();
+      } finally {
+        downloadManager.removeAllListeners();
+        fs.rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
+    }
   });
 
   it('serves a tile folder under a dot folder', async () => {
