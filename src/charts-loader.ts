@@ -485,6 +485,10 @@ function forecastTime(set: DatasetExchangeSet): { time?: ChartTimeBlock } {
   return { time: { current: true, forecast: true, from, to } };
 }
 
+// The format names the tile files' extension, so it must not lead out of the folder.
+const isPlainTileFormat = (format: string | undefined): boolean =>
+  format !== undefined && /^[a-z0-9]+$/i.test(format);
+
 export async function directoryToMapInfo(
   file: string,
   identifier: string
@@ -515,6 +519,10 @@ export async function directoryToMapInfo(
         console.error(`Missing format metadata for chart ${identifier}`);
         return null;
       }
+      if (!isPlainTileFormat(info.format)) {
+        console.error(`Chart ${identifier} names no plain tile format: ${info.format}`);
+        return null;
+      }
 
       info.identifier = identifier;
       info._fileFormat = 'directory';
@@ -542,7 +550,9 @@ export async function directoryToMapInfo(
 /** Whether the loader serves this folder as a tile folder: its tilemapresource.xml names a format. */
 export async function isTileFolder(dir: string): Promise<boolean> {
   try {
-    return (await parseTilemapResource(path.join(dir, 'tilemapresource.xml'))).format !== '';
+    return isPlainTileFormat(
+      (await parseTilemapResource(path.join(dir, 'tilemapresource.xml'))).format
+    );
   } catch {
     return false;
   }

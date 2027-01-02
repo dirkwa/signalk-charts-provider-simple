@@ -359,7 +359,7 @@ describe('chartTiles PropertyValue', () => {
         params: { identifier: 'odc' }
       });
       assert.strictEqual((v1Chart.body as { tilemapUrl?: string }).tilemapUrl, template);
-      const tileRoute = v1.get('/resources/charts/:identifier/:z([0-9]+)/:x([0-9]+)/:y([0-9]+)');
+      const tileRoute = v1.get('/resources/charts/:identifier/:z/:x/:y');
       const tile = (query: object, ifNoneMatch?: string) =>
         call(tileRoute, {
           params: { identifier: 'odc', z: '2', x: '0', y: '1' },
