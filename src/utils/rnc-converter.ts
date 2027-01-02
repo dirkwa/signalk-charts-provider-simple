@@ -54,6 +54,11 @@ export function getAllConversionProgress(): ConversionProgressMap {
   return { ...conversionProgress };
 }
 
+/** Forget a conversion's progress and log, once its caller has kept what it needs. */
+export function clearConversionProgress(chartNumber: string): void {
+  delete conversionProgress[chartNumber];
+}
+
 export function setConversionFailed(chartNumber: string, message: string): void {
   setConversionResult(conversionProgress, chartNumber, 'failed', message);
 }

@@ -199,6 +199,7 @@ import {
 } from './utils/open-data/area-request.js';
 import { OpenDataCharts, registerOpenDataRoutes } from './utils/open-data/service.js';
 import {
+  clearConversionProgress as clearRncProgress,
   getAllConversionProgress as getAllRncProgress,
   getConversionProgress as getRncProgress,
   initRncConverter,
@@ -4945,6 +4946,17 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     // installing its charts: installing is not undone.
     const conversionAborts = new Map<string, AbortController>();
 
+    // The status the Convert tab follows is by chart number, and either
+    // converter may still hold a result of an earlier run of the same name.
+    const startConversion = (chartNumber: string): AbortController => {
+      clearS57Progress(chartNumber);
+      clearRncProgress(chartNumber);
+      setConvertingState(chartNumber, true);
+      const controller = new AbortController();
+      conversionAborts.set(chartNumber, controller);
+      return controller;
+    };
+
     // Cancel a running upload or local-folder conversion: its container job
     // is killed (signalk-container >= 1.16.0) or its worker processes are
     // killed, and nothing is installed.
@@ -5021,9 +5033,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         });
         return;
       }
-      setConvertingState(chartNumber, true);
-      const controller = new AbortController();
-      conversionAborts.set(chartNumber, controller);
+      const controller = startConversion(chartNumber);
       res.json({ success: true, chartNumber, message: 'Conversion started' });
       const keeper = cellKeeper('upload', undefined, path.relative(chartPath, targetDir));
 
@@ -5293,9 +5303,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           });
           return;
         }
-        setConvertingState(chartNumber, true);
-        const controller = new AbortController();
-        conversionAborts.set(chartNumber, controller);
+        const controller = startConversion(chartNumber);
         res.json({
           success: true,
           chartNumber,

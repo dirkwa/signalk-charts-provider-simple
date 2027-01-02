@@ -179,6 +179,21 @@ describe('POST /convert-local', () => {
     assert.ok(!fs.readdirSync(dataDir).some((f) => f.startsWith('convert-local-')));
   });
 
+  it('forgets the result of an earlier run of the same name', async () => {
+    const source = path.join(tempDir, 'Same name');
+    fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, 'same_1.kap'), 'not a chart');
+    assert.strictEqual((await convert({ type: 'rnc', path: source })).statusCode, 200);
+    await waitFor(() => getConvertingCount() === 0, 'conversion should end', 30000);
+    assert.strictEqual(getConversionProgress('Same_name')?.status, 'failed');
+
+    // The same name converted as S-57: the status follows this run only.
+    fs.writeFileSync(path.join(source, 'US5SAME1.000'), 'not a cell');
+    assert.strictEqual((await convert({ type: 's57', path: source })).statusCode, 200);
+    assert.strictEqual(getConversionProgress('Same_name'), null);
+    await waitFor(() => getConvertingCount() === 0, 'conversion should end', 30000);
+  });
+
   it('cancels a running conversion, installing nothing', async () => {
     const source = path.join(tempDir, 'Cancel me');
     fs.mkdirSync(source);

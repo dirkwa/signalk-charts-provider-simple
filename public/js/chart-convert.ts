@@ -446,7 +446,22 @@ async function uploadConvertFile(file: File, type: 's57' | 'rnc'): Promise<void>
   }
 }
 
+// One poll at a time: an answer that arrived late would undo a newer one.
+let convertPollInFlight = false;
+
 async function pollConvertJobs(): Promise<void> {
+  if (convertPollInFlight) {
+    return;
+  }
+  convertPollInFlight = true;
+  try {
+    await pollConvertJobsOnce();
+  } finally {
+    convertPollInFlight = false;
+  }
+}
+
+async function pollConvertJobsOnce(): Promise<void> {
   // By chart: of two conversions of one chart, the server reports the last.
   const followed = new Map<string, ConvertJob>();
   for (const job of Object.values(convertActiveJobs)) {
