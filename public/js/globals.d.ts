@@ -19,6 +19,20 @@ declare global {
     requestsPerSecond?: number;
   }
 
+  /** An area being drawn on a map, or drawn already. */
+  interface AreaDrawing {
+    readonly state: 'none' | 'drawing' | 'done';
+    readonly corners: number;
+    start(): void;
+    /** Takes back the last corner. */
+    undo(): void;
+    /** Closes the shape once it has three corners. */
+    finish(): void;
+    clear(): void;
+    /** The finished shape as [longitude, latitude]; longitudes run on past 180. */
+    ring(): [number, number][] | null;
+  }
+
   interface Window {
     // access.ts
     canChange(needs: 'readwrite' | 'admin'): boolean;
@@ -141,6 +155,9 @@ declare global {
     watchLandIndex(charts: { online?: { mask?: string; maskReady?: boolean } }[]): void;
     fetchLandIndexInfo(): Promise<unknown>;
 
+    // area-polygon.ts
+    createAreaDrawing(map: L.Map, changed: () => void): AreaDrawing;
+
     // online-area-download.ts
     showOfflineArea(
       chartId: string,
@@ -156,6 +173,7 @@ declare global {
     cancelAreaDownload(): Promise<void>;
     clearKeptTiles(): Promise<void>;
     exportArea(): Promise<void>;
+    drawArea(action: 'start' | 'undo' | 'finish' | 'clear'): void;
   }
 }
 

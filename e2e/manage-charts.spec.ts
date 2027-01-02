@@ -658,6 +658,84 @@ test.describe('My Charts tab', () => {
     await expect(dialog.locator('#areaKept')).toContainText('12 tiles');
   });
 
+  test('downloads a drawn area, closed on its first corner', async ({ page }) => {
+    await page.goto(PAGE_PATH);
+    await setMockState(page, {
+      position: null,
+      localCharts: {
+        basePath: '/tmp/charts',
+        folders: ['/'],
+        charts: [
+          {
+            relativePath: 'gebco-ocean-depths.onlinechart.json',
+            name: 'gebco-ocean-depths.onlinechart.json',
+            chartName: 'GEBCO Ocean Depths',
+            folder: '/',
+            enabled: true,
+            online: {
+              catalogId: 'gebco-ocean-depths',
+              available: true,
+              catalogLoaded: true,
+              type: 'WMS',
+              keptOffline: true,
+              areaDownload: true,
+              chartId: 'gebco-ocean-depths',
+              minzoom: null,
+              maxzoom: null
+            }
+          }
+        ]
+      }
+    });
+    await page.evaluate(() => {
+      (window as unknown as { handleManageTabActive: () => void }).handleManageTabActive();
+    });
+    await page
+      .locator('.chart-card', { hasText: 'GEBCO Ocean Depths' })
+      .getByRole('button', { name: 'Offline area' })
+      .click();
+    const dialog = page.locator('.area-modal');
+    const map = dialog.locator('#areaMap');
+    const estimate = dialog.locator('#areaEstimate');
+    const start = dialog.getByRole('button', { name: 'Download area' });
+    const done = dialog.getByRole('button', { name: 'Done' });
+    const tap = (x: number, y: number) => map.click({ position: { x, y } });
+    await dialog.locator('#areaZoomTo').selectOption('2');
+    await expect(estimate).toContainText('in the visible area');
+
+    await dialog.getByRole('button', { name: 'Draw area' }).click();
+    await expect(start).toBeDisabled();
+    await tap(200, 80);
+    await tap(400, 80);
+    await expect(done).toBeHidden();
+    await tap(400, 200);
+    await expect(done).toBeVisible();
+    await tap(500, 250);
+    await dialog.getByRole('button', { name: 'Undo' }).click();
+    await tap(205, 84); // the first corner, give or take a fingertip
+    await expect(dialog.locator('#areaDrawHint')).toContainText('the shape on the map');
+    await expect(estimate).toContainText('30 tiles in the drawn area');
+    await expect(start).toBeEnabled();
+
+    const request = page.waitForRequest((r) => r.url().endsWith('/area-download'));
+    const box = await map.boundingBox();
+    await dialog.locator('.area-corner').nth(1).hover();
+    await page.mouse.down();
+    await page.mouse.move((box?.x ?? 0) + 450, (box?.y ?? 0) + 80, { steps: 5 });
+    await page.mouse.up();
+    await expect(estimate).toContainText('30 tiles in the drawn area');
+    await start.click();
+    const body = (await request).postDataJSON() as { bbox?: unknown; polygon: number[][] };
+    expect(body.bbox).toBeUndefined();
+    expect(body.polygon).toHaveLength(3);
+    const [first, moved] = body.polygon;
+    // 250 pixels at zoom 2, where the world is 1024 wide.
+    expect((moved?.[0] ?? 0) - (first?.[0] ?? 0)).toBeCloseTo((250 / 1024) * 360, 0);
+
+    await dialog.getByRole('button', { name: 'Clear' }).click();
+    await expect(estimate).toContainText('in the visible area');
+  });
+
   test("holds an offline area to its provider's limits", async ({ page }) => {
     await page.goto(PAGE_PATH);
     await setMockState(page, {

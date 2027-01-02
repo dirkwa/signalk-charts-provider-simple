@@ -1,6 +1,6 @@
 import type { Path, Plugin, PluginRouter } from '@signalk/server-api';
 import { ALARM_METHOD, ALARM_STATE, SKVersion } from '@signalk/server-api';
-import { Type } from 'typebox';
+import { Type, type Static } from 'typebox';
 import Busboy from 'busboy';
 import fs from 'fs';
 import https from 'https';
@@ -164,10 +164,20 @@ import {
 import {
   AreaDownloader,
   AreaDownloadError,
+  MAX_AREA_TILES,
   areaReserveBytes,
+  countAreaTiles,
   expectedTileBytes,
-  keptCoverage
+  keptCoverage,
+  type AreaBbox
 } from './utils/online-area-download.js';
+import {
+  MAX_RING_POINTS,
+  normalizeRing,
+  ringBbox,
+  ringProblem,
+  type AreaRing
+} from './utils/area-polygon.js';
 import { AreaExporter, AreaExportError } from './utils/online-area-export.js';
 import { extractMbtilesFromZip, ZipLimitError } from './utils/zip-extract.js';
 import {
@@ -2346,15 +2356,33 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     chart: CustomOnlineChartSchema
   });
 
-  const AreaDownloadBody = Type.Object({
-    bbox: Type.Tuple([
-      Type.Number({ minimum: -180, maximum: 180 }),
-      Type.Number({ minimum: -90, maximum: 90 }),
-      Type.Number({ minimum: -180, maximum: 180 }),
-      Type.Number({ minimum: -90, maximum: 90 })
-    ]),
+  const AreaBboxSchema = Type.Tuple([
+    Type.Number({ minimum: -180, maximum: 180 }),
+    Type.Number({ minimum: -90, maximum: 90 }),
+    Type.Number({ minimum: -180, maximum: 180 }),
+    Type.Number({ minimum: -90, maximum: 90 })
+  ]);
+  const AreaZooms = {
     minzoom: Type.Integer({ minimum: 0, maximum: 24 }),
     maxzoom: Type.Integer({ minimum: 0, maximum: 24 })
+  };
+  const AreaExportBody = Type.Object({ bbox: AreaBboxSchema, ...AreaZooms });
+
+  // Either a box or a drawn area. Across the antimeridian the longitudes of
+  // `polygon` run on past 180 (or -180), so its edges say which way they go.
+  const AreaDownloadBody = Type.Object({
+    bbox: Type.Optional(AreaBboxSchema),
+    polygon: Type.Optional(
+      Type.Array(
+        Type.Tuple([
+          Type.Number({ minimum: -540, maximum: 540 }),
+          Type.Number({ minimum: -90, maximum: 90 })
+        ]),
+        // One more than the corners allowed: a ring may repeat its first point.
+        { maxItems: MAX_RING_POINTS + 1 }
+      )
+    ),
+    ...AreaZooms
   });
 
   const ChartMetadataBody = Type.Object({
@@ -4612,6 +4640,56 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       };
     };
 
+    /**
+     * The area and zoom levels a client asks for, or null once the response
+     * says what is wrong with them. Levels the chart does not have would only
+     * fail, and enough of them in a row end a download.
+     */
+    function requestedArea(
+      { bbox, polygon, ...wanted }: Static<typeof AreaDownloadBody>,
+      chart: { minzoom: number | undefined; maxzoom: number | undefined },
+      res: Response
+    ): { bbox: AreaBbox; polygon?: AreaRing; minzoom: number; maxzoom: number } | null {
+      const refuse = (error: string): null => {
+        res.status(400).json({ success: false, error });
+        return null;
+      };
+      const zooms = {
+        minzoom: Math.max(wanted.minzoom, chart.minzoom ?? 0),
+        maxzoom: Math.min(wanted.maxzoom, chart.maxzoom ?? wanted.maxzoom)
+      };
+      if (zooms.minzoom > zooms.maxzoom) {
+        return refuse('The chart has no tiles at these zoom levels');
+      }
+      if ((bbox === undefined) === (polygon === undefined)) {
+        return refuse('Send either bbox or polygon');
+      }
+      if (polygon) {
+        const ring = normalizeRing(polygon);
+        const problem = ringProblem(ring);
+        return problem === null
+          ? { bbox: ringBbox(ring), polygon: ring, ...zooms }
+          : refuse(problem);
+      }
+      return bbox && bbox[1] < bbox[3]
+        ? { bbox, ...zooms }
+        : refuse('The area must be south of its north edge');
+    }
+
+    // How many tiles a drawn area touches: the dialog asks as the shape
+    // changes, so it shows what the download will count.
+    readwrite.post('/online-charts/:chartId/area-tiles', (req: Request, res: Response) => {
+      const body = parseBody(AreaDownloadBody, req, res);
+      const chart = body && offlineChart(String(req.params.chartId), res);
+      const area = chart && requestedArea(body, chart, res);
+      if (!area) {
+        return;
+      }
+      const maxTiles = Math.min(MAX_AREA_TILES, chart.limits.maxTiles ?? MAX_AREA_TILES);
+      const tiles = countAreaTiles(area.polygon ?? area.bbox, area.minzoom, area.maxzoom, maxTiles);
+      res.json({ tiles: tiles > maxTiles ? null : tiles });
+    });
+
     readwrite.post('/online-charts/:chartId/area-download', (req: Request, res: Response) => {
       const body = parseBody(AreaDownloadBody, req, res);
       if (!body) {
@@ -4633,20 +4711,16 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         res.status(503).json({ success: false, error: 'The plugin is not running' });
         return;
       }
-      if (body.bbox[1] >= body.bbox[3]) {
-        res.status(400).json({ success: false, error: 'The area must be south of its north edge' });
+      const area = requestedArea(body, chart, res);
+      if (!area) {
         return;
       }
       try {
-        // Levels the chart does not have would only fail, and enough of them
-        // in a row end the job.
         const job = areaDownloader.start({
           chartId: String(req.params.chartId),
           catalogId: chart.catalogId,
           source: chart.source,
-          bbox: body.bbox,
-          minzoom: Math.max(body.minzoom, chart.minzoom ?? 0),
-          maxzoom: Math.min(body.maxzoom, chart.maxzoom ?? body.maxzoom),
+          ...area,
           limits: chart.limits
         });
         res.status(202).json({ success: true, job });
@@ -4687,7 +4761,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     // followed and fetched under /online-exports/. Only those who may start one may
     // follow or fetch it: fetching it once deletes it.
     readwrite.post('/online-charts/:chartId/export', (req: Request, res: Response) => {
-      const body = parseBody(AreaDownloadBody, req, res);
+      const body = parseBody(AreaExportBody, req, res);
       if (!body) {
         return;
       }

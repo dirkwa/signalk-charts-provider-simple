@@ -1712,6 +1712,38 @@
     margin-bottom: 12px;
 }
 
+.area-draw {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.area-draw > span {
+    flex: 1 1 240px;
+    color: var(--text-secondary);
+}
+
+.area-map.area-drawing {
+    cursor: crosshair;
+}
+
+/* The box is what a finger grabs, the dot what it sees. */
+.area-corner::after {
+    content: '';
+    position: absolute;
+    inset: 9px;
+    border: 2px solid #d84315;
+    border-radius: 50%;
+    background: #fff;
+}
+
+.area-corner-first::after {
+    inset: 5px;
+    background: #ffccbc;
+}
+
 .area-zooms {
     display: flex;
     gap: 16px;

@@ -14,11 +14,13 @@ import {
   areaReserveBytes,
   areaTiles,
   countAreaTiles,
+  countKeptAreaTiles,
   expectedTileBytes,
   keptCoverage,
   type AreaBbox,
   type AreaDownloadJob
 } from '../dist/utils/online-area-download.js';
+import { normalizeRing } from '../dist/utils/area-polygon.js';
 import {
   OnlineTileProxy,
   OnlineTileStore,
@@ -135,6 +137,68 @@ describe('AreaDownloader', () => {
     assert.strictEqual(job.status, 'failed');
     assert.match(job.error ?? '', /stopped answering/);
     assert.ok(job.done < job.total);
+  });
+
+  it('fetches only the tiles a drawn area touches, and needs no space for those kept', async () => {
+    const asked: string[] = [];
+    let free: number | null = null;
+    const downloader = setup(
+      (url) => {
+        asked.push(url);
+        return Promise.resolve({ data: PNG });
+      },
+      () => free
+    );
+    const polygon = normalizeRing([
+      [0, 0],
+      [20, 0],
+      [0, 20]
+    ]);
+    const request = {
+      chartId: 'chart',
+      catalogId: 'chart',
+      source: SOURCE,
+      bbox: [0, 0, 20, 20] as AreaBbox,
+      polygon,
+      minzoom: 6,
+      maxzoom: 6
+    };
+    const job = downloader.start(request);
+    assert.deepStrictEqual(job.polygon, polygon);
+    await finished(downloader, job.id);
+    const touched = [...areaTiles(polygon, 6, 6)].map((t) => `https://t/${t.join('/')}`);
+    assert.deepStrictEqual(asked.sort(), touched.sort());
+    assert.ok(touched.length < countAreaTiles(request.bbox, 6, 6));
+
+    free = MAX_AREA_RESERVE_BYTES;
+    assert.strictEqual(downloader.start(request).total, touched.length);
+    assert.throws(
+      () => downloader.start({ ...request, chartId: 'other', polygon: undefined }),
+      (err: unknown) => err instanceof AreaDownloadError && err.status === 507
+    );
+  });
+
+  it('refuses a huge drawn area without counting all of it', () => {
+    const downloader = setup(() => Promise.resolve({ data: PNG }));
+    const started = performance.now();
+    assert.throws(
+      () =>
+        downloader.start({
+          chartId: 'chart',
+          catalogId: 'chart',
+          source: SOURCE,
+          bbox: [-170, -80, 170, 80],
+          polygon: normalizeRing([
+            [-170, -80],
+            [170, -80],
+            [0, 80]
+          ]),
+          minzoom: 20,
+          maxzoom: 24
+        }),
+      /too many tiles/
+    );
+    assert.ok(performance.now() - started < 1000);
   });
 
   it('counts tiles the provider has none of as done, not failed', async () => {
@@ -417,6 +481,45 @@ describe('OnlineTileStore.clear', () => {
     assert.strictEqual(store.stats('depths').tiles, 1);
     store.clear('depths');
     assert.deepStrictEqual(store.stats('depths'), { tiles: 0, bytes: 0 });
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+describe('countKeptAreaTiles', () => {
+  it('counts the kept tiles a drawn area touches, and none beside or between its arms', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kept-'));
+    const store = new OnlineTileStore(dir);
+    // A "C" across the antimeridian: most of its columns have two runs of rows.
+    const ring = normalizeRing([
+      [170, 20],
+      [190, 20],
+      [190, 12],
+      [176, 12],
+      [176, -2],
+      [190, -2],
+      [190, -10],
+      [170, -10]
+    ]);
+    const around: AreaBbox = [160, -20, -160, 30];
+    const touched = new Set([...areaTiles(ring, 5, 7)].map((t) => t.join('/')));
+    let expected = 0;
+    let beside = 0;
+    for (const [z, x, y] of areaTiles(around, 5, 7)) {
+      // Gaps, so a run of rows is not kept whole.
+      if ((x + 2 * y) % 5 === 0) {
+        continue;
+      }
+      store.put('depths', z, x, y, PNG, 1);
+      if (touched.has([z, x, y].join('/'))) {
+        expected++;
+      } else {
+        beside++;
+      }
+    }
+    assert.ok(expected > 0 && beside > 0);
+    assert.strictEqual(countKeptAreaTiles(store, 'depths', ring, 5, 7), expected);
+    assert.strictEqual(countKeptAreaTiles(store, 'depths', around, 5, 7), expected + beside);
     store.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
