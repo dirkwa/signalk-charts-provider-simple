@@ -219,16 +219,16 @@ search reaches that limit (`local-chart-source.ts`), instead of being
 searched in full. S-57 update files (`.001`, …) are read with the cells
 wherever they lie: an archive holding only updates is extracted too, and a
 cell whose updates sit in another folder or archive is linked together with
-them into the work folder, since GDAL applies only the updates beside a
+them into the conversion's scratch folder, since GDAL applies only the updates beside a
 cell.
 
 The source is only read. Loose charts are converted where they lie (the
 container toolchain stages S-57 cells into its scratch folder first, see
 above), and ZIP
-files are extracted into a new `convert-local-…` folder in the plugin's data
-directory, removed when the conversion ends. Leftover work folders are swept
-only at the server process's first start, so a plugin restart meanwhile (a
-config save) leaves it in place. The S-57 cells of the whole
+files are extracted into a new `convert-local-…` folder in the plugin's
+[work folder](advanced.md#the-work-folder), removed when the conversion ends. Leftover folders are
+swept only at the server process's first start with that work folder, so a plugin restart meanwhile
+(a config save) leaves a running one in place. The S-57 cells of the whole
 folder become one MBTiles, named after the folder or ZIP; BSB charts become one
 MBTiles each, as with an upload. When Signal K runs in Docker, the path is
 inside the container, so the folder must be mounted into it.
@@ -249,10 +249,10 @@ its CI job needs no container runtime.
 Tools that need a chart set's S-57 objects at full resolution, rather than cut
 into tiles, read the cache directly. The demo.signalk.org build takes its land,
 buoys, beacons and depths from it. This layout is kept as it is, and changes to
-it are additive:
+it are additive. `<workDir>` is the [work folder](advanced.md#the-work-folder):
 
 ```
-<dataDir>/chart-set-cache/<setId>/cells/<cell>/
+<workDir>/chart-set-cache/<setId>/cells/<cell>/
   cell.json                              version, export revision, GDAL build
   raw/<cell>.000, <cell>.001, ...        the cell as downloaded
   geojson/<LAYER>__<cell>.geojson.gz     one GeoJSON FeatureCollection per layer

@@ -99,13 +99,13 @@ Two tabs share one map and the same downloads: **Open Data Charts (MBTiles)** bu
 
 ### Shared ENC cells
 
-The plugin keeps S-57 cells as delivered, `.000` with its `.001`, `.002`, … updates, in one place other Signal K plugins read from: the `enc-store` folder in the plugin's data directory. Integrations take its location from the API's `root`. Each chart's cells form a **collection**, one folder per cell:
+The plugin keeps S-57 cells as delivered, `.000` with its `.001`, `.002`, … updates, in one place other Signal K plugins read from: the `enc-store` folder in the [work folder](#the-work-folder). Integrations take its location from the API's `root`. Each chart's cells form a **collection**, one folder per cell:
 
 ```
 enc-store/<collection>/<CELL>/<CELL>.000, <CELL>.001, …
 ```
 
-- Every ENC Charts set is a collection, named like the set (`Gulf of Finland` → `Gulf_of_Finland`), kept current by each download & convert. Its cells are hard links to the set's own copy, so they take no extra disk.
+- Every ENC Charts set is a collection, named like the set (`Gulf of Finland` → `Gulf_of_Finland`), kept current by each download & convert. Its cells are hard links to the set's own copy, so they take no extra disk, except on a FAT or exFAT disk, where they are copies.
 - With **Keep the ENC cells of converted charts** on, an ENC chart converted from an upload, a folder on the server or the Chart Catalog keeps its cells as a collection named after the chart file. Converting the chart again replaces them once the new chart is installed; a cancelled or failed conversion leaves them as they were.
 
 [Under-Keel Awareness](https://www.npmjs.com/package/signalk-underkeel) reads them in place: pick the collection in its **ENC from Charts Provider** setting, or `*` for all of them, and it builds its depth index again when the cells change. Other plugins use the in-process API or the REST routes in [`docs/enc-store.md`](enc-store.md), which also say whether a collection is ready, being written or a chart set not downloaded yet, and which stored cells reach an area.
@@ -122,7 +122,7 @@ For plugin developers: follow the `chartTiles` PropertyValue and take the latest
 
 ### Local WFS proxy
 
-Other plugins on the server can read a WFS server through this plugin instead of straight from it. Add the servers in the **WFS Data** tab; a plugin reads any other directly. Each area is downloaded once, kept in the `wfs-cache` folder of the plugin's data directory, and read from there the next time, so reading the same area again skips the download. An area is downloaded once more when it is older than **Download a kept WFS area again after**; on a metered, offline or captive connection the kept copy is read whatever its age.
+Other plugins on the server can read a WFS server through this plugin instead of straight from it. Add the servers in the **WFS Data** tab; a plugin reads any other directly. Each area is downloaded once, kept in the `wfs-cache` folder of the [work folder](#the-work-folder), and read from there the next time, so reading the same area again skips the download. An area is downloaded once more when it is older than **Download a kept WFS area again after**; on a metered, offline or captive connection the kept copy is read whatever its age.
 
 The proxy listens on this machine alone (127.0.0.1), on a path only this server's plugins learn, so it needs no Signal K login and serves no one else. It is on by default (**Keep the WFS data other plugins read**); turned off, plugins read the WFS directly. For each server, say whether it **answers a box with every feature reaching it**, as GeoServer and MapServer do: then any box inside the areas kept is read from the store, while otherwise only the same box asked for again is. A server reading boxes in its own turned grid also returns features a little past the box; set **how far past a box it answers** for it.
 
@@ -203,6 +203,12 @@ Chart conversion (S-57 ENC, BSB raster, basemaps) is the only CPU-heavy thing th
 When memory is short, ENC charts are converted on fewer worker processes than the setting allows.
 
 Conversion runs in a helper container or in worker processes, never on Signal K's event loop. A catalog download that converts its chart holds its slot from the moment it is requested, so downloads started together cannot go on to run more conversions than the budget allows. The setting hot-applies — change it in the plugin config and Signal K will restart the plugin automatically; no server restart needed. In-flight conversions keep their containers and workers; the next conversion picks up the new budget.
+
+## The work folder
+
+The plugin keeps its large caches and temporary files in its work folder, `<workDir>` in these docs. That is the plugin's data directory or, with the WebAssembly conversion engine (the default) and a chart folder on another disk, `.charts-provider-cache` in the chart folder. A device with little internal storage, such as a GX, then needs only a chart folder on an SD card or USB stick. Use a chart folder for one server only: two would delete each other's caches.
+
+A cache that already has files in the data directory stays there, so an update loses nothing and downloads nothing again. To free that space, stop Signal K and move the cache's folder from the data directory into `.charts-provider-cache`: `chart-set-cache`, `enc-store`, `land-index`, `masked-tile-cache`, `online-tile-cache` (with your offline areas), `open-data-cache`, `raster-tile-cache` or `wfs-cache`. Move `chart-set-cache` and `enc-store` together, since they share their files. When both have files, the plugin uses the one in `.charts-provider-cache`. Nothing moves along when you choose another chart folder or conversion engine.
 
 ## Metered connections: the `signalk-internet` plugin
 

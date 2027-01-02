@@ -994,11 +994,11 @@ export async function processS57Zip(
 /**
  * Convert the S-57 cells of a folder or ZIP on the server's disk (see
  * local-chart-source.ts) to one vector MBTiles. Its archives are extracted
- * under `workDir`, which the caller removes; the source is only read.
+ * under `scratchDir`, which the caller removes; the source is only read.
  */
 export async function processS57Local(
   source: LocalChartSource,
-  workDir: string,
+  scratchDir: string,
   chartsDir: string,
   chartNumber: string,
   onStatus: StatusCallback | null,
@@ -1014,7 +1014,7 @@ export async function processS57Local(
     const found = await extractLocalChartSource(
       source,
       isS57Cell,
-      workDir,
+      scratchDir,
       (zip, index, count) => {
         const message = `Extracting ${path.basename(zip)} (${String(index)}/${String(count)})...`;
         onStatus?.('extracting', message);
@@ -1023,7 +1023,7 @@ export async function processS57Local(
       isS57Update,
       options.signal
     );
-    const gathered = gatherCellUpdates(found.files, found.companions, workDir);
+    const gathered = gatherCellUpdates(found.files, found.companions, scratchDir);
     cells = gathered.cells;
     if (gathered.withUpdates.length > 0) {
       appendLog(
@@ -1048,7 +1048,7 @@ export async function processS57Local(
     chartNumber,
     onStatus,
     { ...options, cells },
-    workDir
+    scratchDir
   );
 }
 
@@ -1062,14 +1062,14 @@ const BASEMAP_OVERVIEW_LEVELS = 8;
  */
 async function rasterizeLandToMbtiles(opts: {
   shp: string;
-  workDir: string;
+  scratchDir: string;
   outputPath: string;
   width: number;
   chartNumber: string;
   pool: WorkerPool;
 }): Promise<void> {
   const { chartNumber, pool } = opts;
-  const worldTif = path.join(opts.workDir, 'world.tif');
+  const worldTif = path.join(opts.scratchDir, 'world.tif');
   const logGdal = (lines: readonly string[]): void => {
     for (const line of lines) {
       appendLog(chartNumber, line);
@@ -1142,7 +1142,7 @@ async function rasterizeLandToMbtiles(opts: {
  */
 async function rasterizeLand(opts: {
   shp: string;
-  workDir: string;
+  scratchDir: string;
   outputPath: string;
   width: number;
   chartNumber: string;
@@ -1152,7 +1152,7 @@ async function rasterizeLand(opts: {
   const backend = await pickBackend(
     chartNumber,
     undefined,
-    [path.dirname(opts.shp), opts.workDir, path.dirname(opts.outputPath)],
+    [path.dirname(opts.shp), opts.scratchDir, path.dirname(opts.outputPath)],
     opts.statusFn
   );
   setProgress(chartNumber, 'converting', 'Rasterizing land polygons...');
@@ -1239,7 +1239,7 @@ export async function processShpBasemap(
 
     await rasterizeLand({
       shp: landShp,
-      workDir: tmpDir,
+      scratchDir: tmpDir,
       outputPath,
       width: res.size,
       chartNumber,

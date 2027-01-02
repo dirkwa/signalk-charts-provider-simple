@@ -80,7 +80,8 @@ on the service's own time grid.
 An entry with an `offline` block is one whose license allows keeping copies of
 its tiles. The plugin serves it as a plain tile layer through its own tile
 route instead of handing the plotter the provider's URL: each tile a plotter
-asks for is fetched once and kept in `<dataDir>/online-tile-cache/<catalogId>.mbtiles`,
+asks for is fetched once and kept in `<workDir>/online-tile-cache/<catalogId>.mbtiles`
+(`<workDir>` is the [work folder](advanced.md#the-work-folder)),
 so every area the boat has already looked at keeps working with no internet. A
 kept tile is asked for again once the provider has not confirmed it for the
 plugin's "Check kept online chart tiles after" setting, and served however old
@@ -101,7 +102,7 @@ My Charts and the Online Charts tab can also download an area of such a chart ah
 user frames the area on a map and picks a zoom range, and the plugin fetches
 every tile in it into the same file, lowest zoom first. One download is capped
 at 250,000 tiles, and refused when it would leave too little free on the disk of the
-plugin's data folder (5% of the disk, at least 256 MB and at most 2 GB), so an area that is too large has to be smaller or use fewer zoom levels.
+work folder (5% of the disk, at least 256 MB and at most 2 GB), so an area that is too large has to be smaller or use fewer zoom levels.
 Set `"areaDownload": false` in the `offline` block when the provider allows
 keeping the tiles a plotter shows but not downloading areas in advance. The
 chart is still kept offline as it is viewed; there is just no area download
@@ -116,7 +117,7 @@ passing copies on, as public-domain and open-licence data do. The area dialog th
 file the browser downloads. Its metadata names the attribution, the license and that
 it is not for navigation. Without the field nothing can be exported, and
 neither can a chart added by URL or a masked version. `POST /online-charts/<chart>/export`
-starts one (a worker thread writes it to `<dataDir>/online-tile-exports/`),
+starts one (a worker thread writes it to `<workDir>/online-tile-exports/`),
 `GET /online-exports/<id>` follows it and `GET /online-exports/<id>/file` hands it out
 once. All three need write access. A file nobody fetches is deleted after an hour, or as soon as another export starts.
 

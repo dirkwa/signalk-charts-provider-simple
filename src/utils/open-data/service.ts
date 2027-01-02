@@ -72,6 +72,8 @@ interface Run {
 
 export interface OpenDataDeps {
   dataDir: string;
+  /** Where the unit cache goes: it grows with the charts (utils/work-dir.ts). */
+  workDir: string;
   indexUrl: string;
   chartPath: () => string;
   debug: DebugFunction;
@@ -181,7 +183,7 @@ export class OpenDataCharts {
   constructor(private readonly deps: OpenDataDeps) {
     this.index = new OpenDataIndexManager(deps.dataDir, deps.indexUrl, deps.debug);
     this.sets = new OpenDataSetStore(deps.dataDir);
-    this.cache = new UnitCache(deps.dataDir);
+    this.cache = new UnitCache(deps.workDir);
   }
 
   /** Leftovers of a build cut short, while nothing runs. */

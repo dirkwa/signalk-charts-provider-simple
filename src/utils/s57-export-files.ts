@@ -129,7 +129,7 @@ export function cellFiles(cell: string): string[] {
  * the updates beside a cell, but a source can keep a base cell and its
  * updates in different folders or archives. A cell with updates elsewhere
  * is linked (or, across file systems, copied) into its own folder under
- * `workDir` together with its own files and those updates, named after the
+ * `scratchDir` together with its own files and those updates, named after the
  * cell; an update already beside the cell wins over one of the same number
  * elsewhere. Returns the cells to read, in the same order, and the names of
  * the cells that were given updates.
@@ -137,7 +137,7 @@ export function cellFiles(cell: string): string[] {
 export function gatherCellUpdates(
   cells: readonly string[],
   updates: readonly string[],
-  workDir: string
+  scratchDir: string
 ): { cells: string[]; withUpdates: string[] } {
   const byStem = new Map<string, string[]>();
   for (const update of updates) {
@@ -154,7 +154,7 @@ export function gatherCellUpdates(
     if (elsewhere.length === 0) {
       return cell;
     }
-    const dest = path.join(workDir, 'cell-updates', String(index));
+    const dest = path.join(scratchDir, 'cell-updates', String(index));
     fs.mkdirSync(dest, { recursive: true });
     const placed = new Set<string>();
     // The cell's own files first, then the updates found elsewhere, each

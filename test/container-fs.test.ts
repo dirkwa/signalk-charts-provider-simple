@@ -1,7 +1,9 @@
-import { describe, it } from 'node:test';
+import { describe, it, mock } from 'node:test';
 import assert from 'node:assert';
 
-import { shellQuote, withOutputChmod } from '../dist/utils/container-fs.js';
+import fs from 'node:fs';
+
+import { makeContainerWritable, shellQuote, withOutputChmod } from '../dist/utils/container-fs.js';
 
 // `withOutputChmod` wraps a plain-argv container command (gdaladdo, tile-join,
 // gdal_translate) in a `bash -c` script that runs it and then chmod 666's the
@@ -63,5 +65,22 @@ describe('shellQuote (POSIX single-quote escaping)', () => {
   // POSIX escape closes the quote, emits an escaped quote, then reopens.
   it('escapes embedded single quotes and shell metacharacters', () => {
     assert.strictEqual(shellQuote(`evil'; rm -rf / #`), `'evil'\\''; rm -rf / #'`);
+  });
+});
+
+describe('makeContainerWritable on a disk without Unix permissions (FAT, exFAT)', () => {
+  it('leaves the folder as the mount made it when chown and chmod both refuse', () => {
+    const refuse = (): never => {
+      throw Object.assign(new Error('EPERM'), { code: 'EPERM' });
+    };
+    mock.method(fs, 'chownSync', refuse);
+    mock.method(fs, 'chmodSync', refuse);
+    try {
+      assert.doesNotThrow(() => {
+        makeContainerWritable('/mnt/sdcard/.charts-provider-cache/in-progress/x');
+      });
+    } finally {
+      mock.restoreAll();
+    }
   });
 });

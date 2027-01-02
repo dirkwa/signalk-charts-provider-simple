@@ -229,6 +229,8 @@ import {
 } from './utils/enc-index-manager.js';
 import { resolveChartSet } from './utils/enc-chart-set.js';
 import { sweepLeftoverTempDirs } from './utils/temp-dirs.js';
+import { chmodWhereSupported } from './utils/container-fs.js';
+import { cacheHome, pickWorkDir, WORK_DIR_NAME } from './utils/work-dir.js';
 import {
   LocalSourceError,
   convertibleArchiveKind,
@@ -610,12 +612,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     products.forEach(requestCatalogue);
   };
   let pluginDataDir = '';
+  let workDir = '';
   let multihelm: MultihelmLink | null = null;
   let tidalCurrents: TidalCurrentsFeed | null = null;
   let unsubscribeTidalCurrents: (() => void) | null = null;
   let masterCharts: MasterCharts | null = null;
   let unsubscribeEncForMultihelm: (() => void) | null = null;
   let onlineTileStore: OnlineTileStore | null = null;
+  let onlineTilesHome = '';
   let onlineTileProxy: OnlineTileProxy | null = null;
   let maskedTiles: MaskedTiles | null = null;
   let areaDownloader: AreaDownloader | null = null;
@@ -784,7 +788,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           description:
             'Keep the S-57 cells of every ENC chart converted from an upload, a folder on the server or the Chart Catalog ' +
             'in the shared ENC store, as delivered, where other plugins such as signalk-underkeel read them. ' +
-            'The cells of ENC Charts sets are always shared, without taking extra space. ' +
+            'The cells of ENC Charts sets are always shared, without taking extra space except on a FAT or exFAT disk. ' +
             'Kept cells take about as much space as the unzipped download; remove them in the ENC Charts tab.',
           default: false
         },
@@ -840,7 +844,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           title: 'Keep the WFS data other plugins read',
           description:
             'Other plugins on this server read WFS servers through this plugin: each area is downloaded once, ' +
-            'kept under the data directory, and read from there again. ' +
+            'kept on this server, and read from there again. ' +
             'Add the servers to keep, see what is kept and delete it in the WFS Data tab of the Charts Manager. ' +
             'The proxy listens on this machine alone (127.0.0.1); a plugin reads any WFS not listed directly.',
           default: true
@@ -1311,9 +1315,11 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
   // globalThis like the ENC store once it listens; a stop meanwhile closes it.
   const startLocalWfsProxy = async (started: number): Promise<void> => {
     let running: WfsProxyRunning;
+    // Every start makes the store, which holds nothing without sources.
+    const isEmpty = wfsSources().readable() && wfsSources().list().length === 0;
     try {
       running = await startWfsProxy({
-        dataDir: app.getDataDirPath(),
+        workDir: isEmpty ? workDir : cacheHome('wfs-cache', pluginDataDir, workDir),
         maxAgeDays: wfsMaxAgeDays,
         maxBytes: wfsMaxBytes,
         sources: () => wfsSources().list(),
@@ -1359,6 +1365,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
     getDefaultChartsPath(); // ensure lazy init
     const chartPath = props.chartPath || defaultChartsPath;
+    // The routes answer without a chart folder too.
+    workDir = pluginDataDir;
 
     // Is the effective path the host folder the installer bind-mounted (via
     // SIGNALK_CHARTS_HOST_PATH)? If so we must NOT create it on demand: that
@@ -1429,6 +1437,14 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     initFolderState(pluginDataDir);
 
     const dataDir = pluginDataDir;
+    workDir = pickWorkDir(dataDir, chartPath, getConversionEnginePreference());
+    try {
+      fs.mkdirSync(workDir, { recursive: true });
+    } catch (err) {
+      // The charts are served without it.
+      console.error(`[charts-provider] No work folder: ${String(err)}`);
+    }
+    const homeOf = (cache: string): string => cacheHome(cache, dataDir, workDir);
     // A catalog update can change what an online chart points at, or make
     // one resolvable for the first time; re-serve them all.
     setCatalogChangedListener(() => {
@@ -1437,7 +1453,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     initCatalogManager(dataDir, app.debug.bind(app));
     initEncIndexManager(dataDir, app.debug.bind(app));
     initCustomCatalogManager(dataDir, app.debug.bind(app));
-    initChartSetCache(dataDir, app.debug.bind(app));
+    initChartSetCache(homeOf('chart-set-cache'), app.debug.bind(app));
     // A start never has a chart set in flight in this lifecycle's state,
     // but a config save restarts the plugin while module-level runs survive,
     // so only sweep when nothing is building.
@@ -1447,15 +1463,16 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     if (savedSetIds !== null && savedSetIds.every((setId) => !isCatalogBusy(setId))) {
       sweepChartSetCache(new Set(savedSetIds));
     }
-    initEncStore(dataDir, app.debug.bind(app));
+    initEncStore(homeOf('enc-store'), app.debug.bind(app));
     for (const name of sweepEncStore()) {
-      app.debug(`Removed leftover ENC store work folder: ${name}`);
+      app.debug(`Removed leftover ENC store temporary folder: ${name}`);
     }
     if (savedSetIds !== null) {
       void shareChartSets(savedSetIds);
     }
     const odc = new OpenDataCharts({
       dataDir,
+      workDir: homeOf('open-data-cache'),
       indexUrl: process.env.OPEN_DATA_INDEX_URL || DEFAULT_OPEN_DATA_INDEX_URL,
       chartPath: () => props.chartPath || defaultChartsPath,
       debug: app.debug.bind(app),
@@ -1488,13 +1505,13 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         }
       });
     });
-    // Synthesized and masked raster tiles; kept in the data dir, never the chart folder.
-    void overzoomTileCache.init(path.join(dataDir, 'raster-tile-cache'));
-    void maskedTileCache.init(path.join(dataDir, 'masked-tile-cache'), {
+    void overzoomTileCache.init(path.join(homeOf('raster-tile-cache'), 'raster-tile-cache'));
+    void maskedTileCache.init(path.join(homeOf('masked-tile-cache'), 'masked-tile-cache'), {
       maxBytes: (props.maskedCacheLimitMB ?? DEFAULT_MASKED_CACHE_LIMIT_MB) * 1024 * 1024
     });
     onlineTileStore?.close();
-    onlineTileStore = new OnlineTileStore(path.join(dataDir, 'online-tile-cache'));
+    onlineTilesHome = homeOf('online-tile-cache');
+    onlineTileStore = new OnlineTileStore(path.join(onlineTilesHome, 'online-tile-cache'));
     // Applies a limit lowered since the last start without waiting for a tile.
     onlineTileStore.setLimit(
       (props.onlineCacheLimitMB ?? DEFAULT_ONLINE_CACHE_LIMIT_MB) * 1024 * 1024
@@ -1511,15 +1528,15 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     areaDownloader?.cancelAll();
     areaDownloader = new AreaDownloader(onlineTileProxy, undefined, {
       store: onlineTileStore,
-      freeBytes: () => freeDiskBytes(dataDir),
-      sizeBytes: () => diskSizeBytes(dataDir)
+      freeBytes: () => freeDiskBytes(onlineTilesHome),
+      sizeBytes: () => diskSizeBytes(onlineTilesHome)
     });
     void areaExporter?.stop();
     areaExporter = new AreaExporter(
       onlineTileStore,
-      path.join(dataDir, 'online-tile-exports'),
-      () => freeDiskBytes(dataDir),
-      () => diskSizeBytes(dataDir)
+      path.join(workDir, 'online-tile-exports'),
+      () => freeDiskBytes(workDir),
+      () => diskSizeBytes(workDir)
     );
     maskedTiles = new MaskedTiles(onlineTileProxy, maskedTileCache, getLandIndex);
     // Masked chart versions appear once the land index is built, and go if it is deleted.
@@ -1537,16 +1554,19 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           return true;
         }
         gate.runWhenBackgroundAllowed(() => {
-          initLandIndex(dataDir, landIndexOptions);
+          initLandIndex(homeOf('land-index'), landIndexOptions);
         });
         return false;
       }
     };
-    initLandIndex(dataDir, landIndexOptions);
+    initLandIndex(homeOf('land-index'), landIndexOptions);
 
     try {
-      for (const name of sweepLeftoverTempDirs(dataDir)) {
-        console.log(`[charts-provider] Removed leftover temp directory: ${name}`);
+      // The work folder last: it is missing when it could not be created.
+      for (const dir of new Set([dataDir, workDir])) {
+        for (const name of sweepLeftoverTempDirs(dir)) {
+          console.log(`[charts-provider] Removed leftover temp directory: ${name}`);
+        }
       }
     } catch (e) {
       app.debug(
@@ -1692,12 +1712,15 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     }
 
     // Wipe any quarantine subdirs left behind by a previous server
-    // lifecycle. Conversions write into <dataDir>/in-progress/<chartNumber>/
+    // lifecycle. Conversions write into <workDir>/in-progress/<chartNumber>/
     // and only promote to chartPath on success — if Signal K crashed
     // mid-conversion the partial .mbtiles is in the quarantine and
-    // safe to drop.
+    // safe to drop. An earlier start may have had its work in the data dir.
     try {
-      const swept = sweepStaleQuarantineDirs(app.getDataDirPath());
+      let swept = 0;
+      for (const dir of new Set([workDir, dataDir])) {
+        swept += sweepStaleQuarantineDirs(dir);
+      }
       if (swept > 0) {
         console.log(
           `[charts-provider] Swept ${swept} stale conversion quarantine dir(s) from a previous lifecycle`
@@ -1729,9 +1752,11 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
       // A job staged in quarantine is enabled by its own listener once its
       // files are promoted; keying it here would store a quarantine path.
+      // An earlier start may have had its work folder in the chart folder.
       if (
         !isWithinBase(job.targetDir, chartPath) ||
-        isWithinBase(job.targetDir, path.join(app.getDataDirPath(), 'in-progress'))
+        isWithinBase(job.targetDir, workDir) ||
+        isWithinBase(job.targetDir, path.join(chartPath, WORK_DIR_NAME))
       ) {
         return;
       }
@@ -2503,7 +2528,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           // download jobs run concurrently: two downloads with the same
           // chart name must not share a dir, or the first to finish wipes
           // the workspace out from under the other mid-extraction.
-          const quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartName);
+          const quarantineDir = makeUniqueQuarantineDir(workDir, chartName);
           stagedDir = quarantineDir;
           const jobId = downloadManager.createJob(downloadUrl, quarantineDir, chartName);
           createdJobId = jobId;
@@ -3462,7 +3487,11 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     readonly.get('/chart-file/:chartPath', (req: Request, res: Response) => {
       const basePath = props.chartPath || defaultChartsPath;
       const fullPath = path.join(basePath, (req.params as Record<string, string>).chartPath);
-      if (!isWithinBase(fullPath, basePath) || !/\.mbtiles$/i.test(fullPath)) {
+      if (
+        !isWithinBase(fullPath, basePath) ||
+        isWithinBase(fullPath, path.join(basePath, WORK_DIR_NAME)) ||
+        !/\.mbtiles$/i.test(fullPath)
+      ) {
         res.status(403).send('Only an MBTiles chart in the chart folder can be downloaded');
         return;
       }
@@ -3600,7 +3629,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         // streamed here first, then atomically promoted on `finish`.
         // A crashed/aborted request leaves the partial files in the
         // quarantine for the startup sweep to wipe, never in basePath.
-        const quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), 'upload');
+        const quarantineDir = makeUniqueQuarantineDir(workDir, 'upload');
         const uploadedFiles: string[] = [];
         const writePromises: Promise<void>[] = [];
         const fields: Record<string, string> = {};
@@ -3776,7 +3805,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           limits: { fileSize: MAX_ZIP_UPLOAD_BYTES, files: 1 }
         });
         const basePath = props.chartPath || defaultChartsPath;
-        const quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), 'upload-zip');
+        const quarantineDir = makeUniqueQuarantineDir(workDir, 'upload-zip');
         const fields: Record<string, string> = {};
         let stagedZipPath: string | null = null;
         let stagedZipName = '';
@@ -3979,8 +4008,15 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         // chunk promotes it to the live `uploadPath`. A crash mid-upload
         // therefore can never leave a half-built `.mbtiles` in the
         // chart library — the startup sweep wipes the quarantine.
-        const quarantineDir = makeQuarantineDir(app.getDataDirPath(), `chunk-${filename}`);
+        const quarantineDir = makeQuarantineDir(workDir, `chunk-${filename}`);
         const stagedPath = path.join(quarantineDir, filename);
+
+        // A config save can change the work folder between two chunks.
+        if (chunkIndex > 0 && !fs.existsSync(stagedPath)) {
+          cleanupQuarantineDir(quarantineDir);
+          res.status(409).json({ error: 'The upload was interrupted. Start it again.' });
+          return;
+        }
 
         const writeStream = fs.createWriteStream(stagedPath, {
           flags: chunkIndex === 0 ? 'w' : 'a'
@@ -4094,7 +4130,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         // The upload id only ever names a quarantine directory, never a
         // path in the chart library. Keyed by id (not filename) so two
         // uploads of the same archive name can't append into each other.
-        const quarantineDir = makeQuarantineDir(app.getDataDirPath(), `zipchunk-${uploadId}`);
+        const quarantineDir = makeQuarantineDir(workDir, `zipchunk-${uploadId}`);
         const stagedPath = path.join(quarantineDir, 'upload.zip');
 
         // The single-request route gets its ceiling from busboy's fileSize
@@ -4748,7 +4784,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         res.status(404).send('This export is gone; start it again');
         return;
       }
-      // See /chart-file: the data dir sits under a dotfile folder too.
+      // See /chart-file: the work folder is a dotfile folder or sits under one.
       const transferEnded = exporter.transferStarted(id);
       res.download(file, job.fileName, { dotfiles: 'allow' }, (err?: Error) => {
         transferEnded();
@@ -4774,8 +4810,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         return;
       }
       const stats = onlineTileStore?.stats(chart.catalogId) ?? { tiles: 0, bytes: 0 };
-      const free = freeDiskBytes(pluginDataDir);
-      const reserve = areaReserveBytes(diskSizeBytes(pluginDataDir));
+      const free = freeDiskBytes(onlineTilesHome);
+      const reserve = areaReserveBytes(diskSizeBytes(onlineTilesHome));
       res.json({
         tileBytes: expectedTileBytes(stats),
         // What a download may fill; null when the free space cannot be told.
@@ -5006,7 +5042,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // the UI stuck waiting for status it would never get.
       let quarantineDir: string;
       try {
-        quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartNumber);
+        quarantineDir = makeUniqueQuarantineDir(workDir, chartNumber);
       } catch (err) {
         cleanupDir(tmpDir);
         res.status(500).json({
@@ -5088,9 +5124,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     // Two uploads in the same millisecond must not share a workspace. The
     // name keeps the form the startup sweep of leftover workspaces matches.
     const makeConvertUploadDir = (): string => {
-      fs.mkdirSync(app.getDataDirPath(), { recursive: true });
+      fs.mkdirSync(workDir, { recursive: true });
       for (let n = Date.now(); ; n++) {
-        const dir = path.join(app.getDataDirPath(), `convert-upload-${String(n)}`);
+        const dir = path.join(workDir, `convert-upload-${String(n)}`);
         try {
           fs.mkdirSync(dir);
           return dir;
@@ -5204,7 +5240,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
     // Convert charts already on the server's disk: a folder of S-57 cells or
     // BSB charts, loose or in ZIP files, or one ZIP. The source is only read;
-    // its archives are extracted into a work folder in the data dir.
+    // its archives are extracted in the work folder.
     readwrite.post('/convert-local', (req: Request, res: Response) => {
       const body = parseBody(ConvertLocalBody, req, res);
       if (!body) {
@@ -5265,17 +5301,18 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           return;
         }
 
-        let workDir = '';
+        let convertDir = '';
         let quarantineDir: string;
         try {
-          workDir = fs.mkdtempSync(path.join(app.getDataDirPath(), 'convert-local-'));
+          fs.mkdirSync(workDir, { recursive: true });
+          convertDir = fs.mkdtempSync(path.join(workDir, 'convert-local-'));
           // mkdtemp makes it owner-only; the helper container's user reads
           // the cells and charts staged in it.
-          fs.chmodSync(workDir, 0o755);
-          quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartNumber);
+          chmodWhereSupported(convertDir, 0o755);
+          quarantineDir = makeUniqueQuarantineDir(workDir, chartNumber);
         } catch (err) {
-          if (workDir) {
-            cleanupDir(workDir);
+          if (convertDir) {
+            cleanupDir(convertDir);
           }
           res.status(500).json({
             success: false,
@@ -5305,7 +5342,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           if (isS57) {
             const result = await processS57Local(
               source,
-              workDir,
+              convertDir,
               quarantineDir,
               chartNumber,
               onStatus,
@@ -5328,7 +5365,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           } else {
             const result = await processRncLocal(
               source,
-              workDir,
+              convertDir,
               quarantineDir,
               chartNumber,
               onStatus,
@@ -5353,7 +5390,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           conversionAborts.delete(chartNumber);
           setConvertingState(chartNumber, false);
           cleanupQuarantineDir(quarantineDir);
-          cleanupDir(workDir);
+          cleanupDir(convertDir);
         }
       })();
     });
@@ -5502,7 +5539,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           // re-download of the same chartNumber can't share (and wipe)
           // a still-running job's dir. Promotion runs on job-completed;
           // failure / no-files paths drop the quarantine.
-          const quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartNumber);
+          const quarantineDir = makeUniqueQuarantineDir(workDir, chartNumber);
           stagedDir = quarantineDir;
           const jobId = downloadManager.createJob(url, quarantineDir, chartNumber);
           createdJobId = jobId;
@@ -5539,7 +5576,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
                 // The global `job-completed` handler enables charts and
                 // refreshes providers against `job.targetDir`, but with
                 // quarantine that's the staging dir under
-                // `<dataDir>/in-progress/`, not the live target. So
+                // `<workDir>/in-progress/`, not the live target. So
                 // run the same enable + refresh + delta-emit cycle
                 // ourselves now that the files are actually in place.
                 const targetFolderRel = path.relative(chartPath, targetDir);
@@ -5663,8 +5700,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
         res.status(404).json({ error: 'ENC file not found' });
         return;
       }
-      // The data dir is normally under ~/.signalk, which send() would
-      // refuse as a dotfile; the path was checked above.
+      // The work folder is a dotfile folder or sits under ~/.signalk, which
+      // send() would refuse; the path was checked above.
       res.sendFile(
         full,
         { dotfiles: 'allow', headers: { 'Content-Type': 'application/octet-stream' } },
@@ -5975,7 +6012,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     maxzoom: number | undefined,
     chartTitle: string | undefined
   ): void {
-    const tmpDownloadDir = path.join(app.getDataDirPath(), `s57-download-${Date.now()}`);
+    const tmpDownloadDir = path.join(workDir, `s57-download-${Date.now()}`);
     fs.mkdirSync(tmpDownloadDir, { recursive: true });
 
     const jobId = downloadManager.createJob(url, tmpDownloadDir, chartNumber, { saveRaw: true });
@@ -6006,7 +6043,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
 
       setConvertingState(chartNumber, true);
 
-      // Convert into a quarantine dir under getDataDirPath() so a
+      // Convert into a quarantine dir under the work folder so a
       // mid-conversion crash leaves a stale .mbtiles there, NOT in
       // the user's live chart library. Promote to targetDir only
       // after a successful conversion. The mkdir is inside the
@@ -6021,7 +6058,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       );
 
       try {
-        quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartNumber);
+        quarantineDir = makeUniqueQuarantineDir(workDir, chartNumber);
         const result = await processS57Zip(
           zipPath,
           quarantineDir,
@@ -6106,7 +6143,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     targetDir: string,
     chartPath: string
   ): void {
-    const tmpDownloadDir = path.join(app.getDataDirPath(), `rnc-download-${Date.now()}`);
+    const tmpDownloadDir = path.join(workDir, `rnc-download-${Date.now()}`);
     fs.mkdirSync(tmpDownloadDir, { recursive: true });
 
     const jobId = downloadManager.createJob(url, tmpDownloadDir, chartNumber, { saveRaw: true });
@@ -6140,7 +6177,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       let quarantineDir: string | null = null;
 
       try {
-        quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartNumber);
+        quarantineDir = makeUniqueQuarantineDir(workDir, chartNumber);
         const result = await processRncZip(
           zipPath,
           quarantineDir,
@@ -6221,7 +6258,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     targetDir: string,
     chartPath: string
   ): void {
-    const tmpDownloadDir = path.join(app.getDataDirPath(), `pilot-download-${Date.now()}`);
+    const tmpDownloadDir = path.join(workDir, `pilot-download-${Date.now()}`);
     fs.mkdirSync(tmpDownloadDir, { recursive: true });
 
     const jobId = downloadManager.createJob(url, tmpDownloadDir, chartNumber, { saveRaw: true });
@@ -6252,7 +6289,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       let quarantineDir: string | null = null;
 
       try {
-        quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartNumber);
+        quarantineDir = makeUniqueQuarantineDir(workDir, chartNumber);
         const result = await processPilotTar(
           dlPath,
           quarantineDir,
@@ -6332,7 +6369,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
     targetDir: string,
     chartPath: string
   ): void {
-    const tmpDownloadDir = path.join(app.getDataDirPath(), `shp-download-${Date.now()}`);
+    const tmpDownloadDir = path.join(workDir, `shp-download-${Date.now()}`);
     fs.mkdirSync(tmpDownloadDir, { recursive: true });
 
     const jobId = downloadManager.createJob(url, tmpDownloadDir, chartNumber, { saveRaw: true });
@@ -6363,7 +6400,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       let quarantineDir: string | null = null;
 
       try {
-        quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), chartNumber);
+        quarantineDir = makeUniqueQuarantineDir(workDir, chartNumber);
         const result = await processShpBasemap(
           dlPath,
           quarantineDir,
@@ -6857,12 +6894,13 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
       // a rename; removed however the run ends.
       let stagingRoot: string | null = null;
       try {
+        const startedIn = cellsDir(id);
         stagingRoot = createStagingDir(id);
         const zipsDir = path.join(stagingRoot, 'zips');
         const freeBytes = freeDiskBytes(stagingRoot);
         if (freeBytes !== null && freeBytes < MIN_FREE_BYTES_FOR_CHART_SET) {
           throw new Error(
-            `Only ${formatMegabytes(freeBytes)} free on the plugin's data disk; a chart set ` +
+            `Only ${formatMegabytes(freeBytes)} free on the disk of ${stagingRoot}; a chart set ` +
               `needs at least ${formatMegabytes(MIN_FREE_BYTES_FOR_CHART_SET)}. Free some space, then try again.`
           );
         }
@@ -6998,6 +7036,9 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
             log: (line) => appendCatalogLog(id, line)
           }
         );
+        if (cellsDir(id) !== startedIn) {
+          throw new Error('The work folder changed during this run; try again');
+        }
         // Other plugins read the set's cells as soon as they are current.
         await shareChartSet(id, catalog.name, catalog.convertedChartPath);
         // Nothing to download or read again and the chart already built from
@@ -7058,7 +7099,7 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           sectionLabel: 'Starting conversion…',
           sectionPercent: -1
         });
-        quarantineDir = makeUniqueQuarantineDir(app.getDataDirPath(), id);
+        quarantineDir = makeUniqueQuarantineDir(workDir, id);
         const conv = await processS57Directory(
           cellsDir(id),
           quarantineDir,
@@ -7368,7 +7409,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           store: storeCollection,
           remove: removeCollection
         },
-        pluginDataDir
+        pluginDataDir,
+        path.dirname(encStoreRoot())
       )
     ];
     const link = linkMultihelm(app, datasets, {

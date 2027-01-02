@@ -203,6 +203,15 @@ describe('land index', () => {
     await deleteLandIndex();
   });
 
+  it('finishes a build in its folder when the work folder changes', async () => {
+    init(path.join(tempDir, 'plugin-data-moved'));
+    await requestLandIndex();
+    init(path.join(tempDir, 'elsewhere-meanwhile'));
+    await landIndexBuildSettled();
+    assert.strictEqual(landIndexState().status, 'ready', landIndexState().error);
+    await deleteLandIndex();
+  });
+
   it('cancels a running build, leaving nothing behind', async () => {
     const dataDir = path.join(tempDir, 'plugin-data-cancel');
     init(dataDir);

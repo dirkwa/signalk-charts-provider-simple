@@ -3,7 +3,7 @@
  *
  * Such a chart is served through the plugin instead of straight from its
  * provider: each tile a chart plotter asks for is fetched once, kept in an
- * MBTiles file under the plugin data dir, and served from there afterwards,
+ * MBTiles file in the plugin's work folder, and served from there afterwards,
  * so the parts of the chart a boat has looked at keep working with no
  * internet. Charts whose terms do not allow this stay streamed by the
  * plotter, as before.

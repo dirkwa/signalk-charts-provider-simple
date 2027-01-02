@@ -6,7 +6,7 @@ import { describe, it } from 'node:test';
 import { sweepLeftoverTempDirs } from '../dist/utils/temp-dirs.js';
 
 describe('sweepLeftoverTempDirs', () => {
-  it('removes left-over work folders at the first start only', () => {
+  it('removes left-over temporary folders at the first start only', () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sk-charts-temp-'));
     try {
       for (const name of [
@@ -34,7 +34,7 @@ describe('sweepLeftoverTempDirs', () => {
       ]);
 
       // A plugin restart (a config save) while a download or conversion runs
-      // leaves its work folder alone.
+      // leaves its temporary folder alone.
       fs.mkdirSync(path.join(dataDir, 'rnc-download-1700000000002'));
       fs.mkdirSync(path.join(dataDir, 'convert-local-Zz9yX8'));
       assert.deepEqual(sweepLeftoverTempDirs(dataDir), []);

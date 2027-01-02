@@ -2,7 +2,7 @@
  * Charts already on the Signal K server's disk, converted in place of an
  * upload: a folder holding chart files and/or ZIP archives of them, or one
  * ZIP. The source is only read. Archives are extracted into the conversion's
- * own work directory, and loose chart files are read where they lie.
+ * own scratch folder, and loose chart files are read where they lie.
  */
 
 import fs from 'fs';
@@ -244,7 +244,7 @@ async function findChartFiles(dir: string, isChartFile: ChartFileTest): Promise<
 }
 
 /**
- * Extract each of `source`'s archives into its own folder under `workDir`
+ * Extract each of `source`'s archives into its own folder under `scratchDir`
  * and return every chart file a conversion reads (the loose ones, where they
  * lie, then those from the archives) and, with `isCompanion`, every
  * companion file the same way.
@@ -252,7 +252,7 @@ async function findChartFiles(dir: string, isChartFile: ChartFileTest): Promise<
 export async function extractLocalChartSource(
   source: LocalChartSource,
   isChartFile: ChartFileTest,
-  workDir: string,
+  scratchDir: string,
   onArchive?: (zip: string, index: number, count: number) => void,
   isCompanion?: ChartFileTest,
   signal?: AbortSignal
@@ -261,7 +261,7 @@ export async function extractLocalChartSource(
   const companions = isCompanion ? [...source.looseCompanions] : [];
   for (const [index, zip] of source.zips.entries()) {
     onArchive?.(zip, index + 1, source.zips.length);
-    const dest = path.join(workDir, `archive-${String(index + 1)}`);
+    const dest = path.join(scratchDir, `archive-${String(index + 1)}`);
     fs.mkdirSync(dest, { recursive: true });
     await extractZipSafely(zip, dest, {}, signal);
     files.push(...(await findChartFiles(dest, isChartFile)));

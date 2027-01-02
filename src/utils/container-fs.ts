@@ -32,8 +32,22 @@ export function makeContainerWritable(dir: string): void {
     fs.chmodSync(dir, 0o755);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'EPERM') {
-      fs.chmodSync(dir, 0o777);
+      chmodWhereSupported(dir, 0o777);
     } else {
+      throw err;
+    }
+  }
+}
+
+/**
+ * A FAT or exFAT disk, such as a chart SD card, refuses most modes with
+ * EPERM: its mount options, not the files, decide who may write.
+ */
+export function chmodWhereSupported(dir: string, mode: number): void {
+  try {
+    fs.chmodSync(dir, mode);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'EPERM') {
       throw err;
     }
   }

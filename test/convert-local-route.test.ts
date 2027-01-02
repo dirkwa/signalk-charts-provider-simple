@@ -1,7 +1,7 @@
 /**
  * Route-level tests for converting charts already on the server
  * (POST /convert-local): what it refuses, that a conversion that fails
- * leaves the source as it was, adds no chart and removes its work folder,
+ * leaves the source as it was, adds no chart and removes its temporary folder,
  * and that POST /convert-cancel stops one.
  * Runs the real plugin against a temporary chart folder.
  */
@@ -208,5 +208,16 @@ describe('POST /convert-local', () => {
     const idle = makeRes();
     await cancel({ params: { chartNumber: 'Cancel_me' } }, idle);
     assert.deepStrictEqual(idle.body, { success: true, message: 'Nothing running' });
+  });
+
+  it('converts when the work folder is missing', async () => {
+    const source = path.join(tempDir, 'No work folder');
+    fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, 'chart_1.kap'), 'not a chart');
+    // Here the work folder is the data dir.
+    fs.rmSync(dataDir, { recursive: true });
+    const res = await convert({ type: 'rnc', path: source });
+    assert.strictEqual(res.statusCode, 200);
+    await waitFor(() => getConvertingCount() === 0, 'conversion should end', 30000);
   });
 });

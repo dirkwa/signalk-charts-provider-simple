@@ -1183,7 +1183,7 @@ export async function tileS57InContainer(t: ContainerS57Tiling): Promise<void> {
  */
 export async function rasterizeLandInContainer(opts: {
   shp: string;
-  workDir: string;
+  scratchDir: string;
   outputPath: string;
   width: number;
   label: string;
@@ -1191,11 +1191,11 @@ export async function rasterizeLandInContainer(opts: {
 }): Promise<void> {
   const { report, label } = opts;
   const outputName = path.basename(opts.outputPath);
-  makeContainerWritable(opts.workDir);
+  makeContainerWritable(opts.scratchDir);
   const mounts = await resolveMounts(
     {
       '/input': path.dirname(opts.shp),
-      '/work': opts.workDir,
+      '/work': opts.scratchDir,
       '/output': path.dirname(opts.outputPath)
     },
     'Basemap conversion',

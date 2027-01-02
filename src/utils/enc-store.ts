@@ -2,7 +2,7 @@
  * The shared ENC store: S-57 cells as delivered, kept for other plugins to
  * read. signalk-underkeel, for one, builds its depth index from them.
  *
- * `<dataDir>/enc-store/<collection>/<CELL>/<CELL>.000`, with the cell's
+ * `<workDir>/enc-store/<collection>/<CELL>/<CELL>.000`, with the cell's
  * update files (`.001`, `.002`, …) beside it, named after the cell so GDAL
  * applies them, and `<collection>/collection.json` describing the
  * collection. A collection is the cells behind one chart: a chart set's
@@ -141,10 +141,17 @@ const seenWriting = new Map<string, string>();
 // Store roots swept in this process; see sweepEncStore.
 const sweptRoots = new Set<string>();
 
-export function initEncStore(dataDir: string, debugFn: DebugFunction): void {
-  rootDir = path.join(dataDir, STORE_DIR_NAME);
+export function initEncStore(workDir: string, debugFn: DebugFunction): void {
+  rootDir = path.join(workDir, STORE_DIR_NAME);
   debug = debugFn || (() => {});
-  fs.mkdirSync(rootDir, { recursive: true });
+  try {
+    fs.mkdirSync(rootDir, { recursive: true });
+  } catch (err) {
+    // A full disk must not stop the charts from being served; a write tries again.
+    console.error(
+      `[charts-provider] ENC store setup failed: ${err instanceof Error ? err.message : String(err)}`
+    );
+  }
 }
 
 /** The directory holding every collection. */
@@ -382,6 +389,7 @@ function claimId(owner: string, preferred: string): string {
   if (existing !== null) {
     return existing;
   }
+  fs.mkdirSync(rootDir, { recursive: true });
   const base = collectionIdFor(preferred);
   for (let n = 1; ; n++) {
     const id = n === 1 ? base : `${base}-${String(n)}`;
@@ -448,7 +456,7 @@ async function placeFile(from: string, to: string, mode: 'link' | 'copy'): Promi
       await fs.promises.link(from, to);
       return;
     } catch {
-      // Another file system: copy below.
+      // Another file system, or one without hard links: copy below.
     }
   }
   await fs.promises.copyFile(from, to, fs.constants.COPYFILE_FICLONE);
@@ -989,7 +997,7 @@ export function collectionOwner(id: string): string | null {
 }
 
 /**
- * Remove what a write killed mid-way left: work dirs, and collection dirs
+ * Remove what a write killed mid-way left: temporary dirs, and collection dirs
  * that never got their `collection.json`. Only the first call in a process
  * removes anything: a config save restarts the plugin while its
  * conversions, and their writes here, keep running.

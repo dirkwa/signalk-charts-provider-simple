@@ -149,7 +149,7 @@ reviews:
         ## Quarantine for in-progress writes
 
         Conversions and downloads write into
-        `<dataDir>/in-progress/<chartNumber>/` first and only promote
+        `<workDir>/in-progress/<chartNumber>/` first and only promote
         to `chartPath` on success — if Signal K crashes mid-write the
         partial `.mbtiles` is in the quarantine and safe to drop on
         next startup.
