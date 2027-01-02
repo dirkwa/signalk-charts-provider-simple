@@ -19,6 +19,7 @@ import {
   type AreaBbox,
   type AreaDownloadJob
 } from '../dist/utils/online-area-download.js';
+import { normalizeRing } from '../dist/utils/area-polygon.js';
 import {
   OnlineTileProxy,
   OnlineTileStore,
@@ -135,6 +136,68 @@ describe('AreaDownloader', () => {
     assert.strictEqual(job.status, 'failed');
     assert.match(job.error ?? '', /stopped answering/);
     assert.ok(job.done < job.total);
+  });
+
+  it('fetches only the tiles a drawn area touches, and needs no space for those kept', async () => {
+    const asked: string[] = [];
+    let free: number | null = null;
+    const downloader = setup(
+      (url) => {
+        asked.push(url);
+        return Promise.resolve({ data: PNG });
+      },
+      () => free
+    );
+    const polygon = normalizeRing([
+      [0, 0],
+      [20, 0],
+      [0, 20]
+    ]);
+    const request = {
+      chartId: 'chart',
+      catalogId: 'chart',
+      source: SOURCE,
+      bbox: [0, 0, 20, 20] as AreaBbox,
+      polygon,
+      minzoom: 6,
+      maxzoom: 6
+    };
+    const job = downloader.start(request);
+    assert.deepStrictEqual(job.polygon, polygon);
+    await finished(downloader, job.id);
+    const touched = [...areaTiles(polygon, 6, 6)].map((t) => `https://t/${t.join('/')}`);
+    assert.deepStrictEqual(asked.sort(), touched.sort());
+    assert.ok(touched.length < countAreaTiles(request.bbox, 6, 6));
+
+    free = MAX_AREA_RESERVE_BYTES;
+    assert.strictEqual(downloader.start(request).total, touched.length);
+    assert.throws(
+      () => downloader.start({ ...request, chartId: 'other', polygon: undefined }),
+      (err: unknown) => err instanceof AreaDownloadError && err.status === 507
+    );
+  });
+
+  it('refuses a huge drawn area without counting all of it', () => {
+    const downloader = setup(() => Promise.resolve({ data: PNG }));
+    const started = performance.now();
+    assert.throws(
+      () =>
+        downloader.start({
+          chartId: 'chart',
+          catalogId: 'chart',
+          source: SOURCE,
+          bbox: [-170, -80, 170, 80],
+          polygon: normalizeRing([
+            [-170, -80],
+            [170, -80],
+            [0, 80]
+          ]),
+          minzoom: 20,
+          maxzoom: 24
+        }),
+      /too many tiles/
+    );
+    assert.ok(performance.now() - started < 1000);
   });
 
   it('counts tiles the provider has none of as done, not failed', async () => {

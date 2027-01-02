@@ -503,6 +503,53 @@ describe('online chart routes', () => {
     assert.ok(usableBytes === null || usableBytes >= 0);
   });
 
+  it('counts and downloads a drawn area, and says what is wrong with one', async () => {
+    depthsOnline = true;
+    const ask = (route: string, body: object) =>
+      call(handlers.get(`post /online-charts/:chartId/${route}`), {
+        params: { chartId: 'test-depths' },
+        body: { minzoom: 5, maxzoom: 7, ...body }
+      });
+    // Across the antimeridian.
+    const polygon = [
+      [178, -18],
+      [182, -18],
+      [180, -15]
+    ];
+    const counted = await ask('area-tiles', { polygon });
+    assert.strictEqual(counted.statusCode, 200);
+    const { tiles } = counted.body as { tiles: number };
+    const started = await ask('area-download', { polygon });
+    assert.strictEqual(started.statusCode, 202);
+    const { job } = started.body as {
+      job: { id: string; total: number; bbox: number[]; polygon: number[][] };
+    };
+    assert.strictEqual(job.total, tiles);
+    assert.deepStrictEqual(job.bbox, [178, -18, -178, -15]);
+    assert.deepStrictEqual(job.polygon, polygon);
+    await call(handlers.get('delete /online-area-downloads/:jobId'), { params: { jobId: job.id } });
+
+    const world = [
+      [-170, -80],
+      [170, -80],
+      [0, 80]
+    ];
+    const huge = await ask('area-tiles', { polygon: world, maxzoom: 24 });
+    assert.deepStrictEqual(huge.body, { tiles: null });
+
+    const crossing = [
+      [0, 0],
+      [1, 1],
+      [1, 0],
+      [0, 1]
+    ];
+    for (const body of [{ polygon: crossing }, {}, { polygon, bbox: [0, 0, 1, 1] }]) {
+      for (const route of ['area-tiles', 'area-download']) {
+        assert.strictEqual((await ask(route, body)).statusCode, 400);
+      }
+    }
+  });
+
   it('downloads areas only of charts kept offline', async () => {
     const res = await call(handlers.get('post /online-charts/:chartId/area-download'), {
       params: { chartId: 'nws-radar-conus-2' },
@@ -577,6 +624,21 @@ describe('online chart routes', () => {
     });
     assert.strictEqual(tooLarge.statusCode, 400);
     assert.match((tooLarge.body as { error: string }).error, /at most 10\b/);
+
+    // Ten tiles down to the chart's last zoom level, 14: the levels below it do not count.
+    const small = [
+      [10.0001, 54.0001],
+      [10.0002, 54.0001],
+      [10.0001, 54.0002]
+    ];
+    const countRoute = handlers.get('post /online-charts/:chartId/area-tiles');
+    const count = (minzoom: number, maxzoom: number) =>
+      call(countRoute, {
+        params: { chartId: 'test-paced' },
+        body: { polygon: small, minzoom, maxzoom }
+      });
+    assert.deepStrictEqual((await count(5, 24)).body, { tiles: 10 });
+    assert.strictEqual((await count(15, 24)).statusCode, 400);
 
     const start = await call(areaRoute, {
       params: { chartId: 'test-paced' },

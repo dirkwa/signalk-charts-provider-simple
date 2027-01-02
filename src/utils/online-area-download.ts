@@ -14,6 +14,7 @@ import type {
   TileBlock
 } from './online-tile-cache.js';
 import { formatBytes } from './format-bytes.js';
+import { ringTiles, type AreaRing, type TileRange } from './area-polygon.js';
 
 /** [west, south, east, north] in degrees; west > east crosses the antimeridian. */
 export type AreaBbox = [number, number, number, number];
@@ -87,13 +88,41 @@ function rowRange([, south, , north]: AreaBbox, z: number): [number, number] {
   return [latToY(north, z), latToY(south, z)];
 }
 
-/** How many tiles an area spans over a zoom range. */
-export function countAreaTiles(bbox: AreaBbox, minzoom: number, maxzoom: number): number {
+/** A box, or a ring that `ringProblem` has no objection to. */
+export type Area = AreaBbox | AreaRing;
+
+function isBbox(area: Area): area is AreaBbox {
+  return typeof area[0] === 'number';
+}
+
+/** An area's tiles of one zoom level as blocks: one or two for a box, some per row for a ring. */
+function* tileRanges(area: Area, z: number): Generator<TileRange> {
+  if (isBbox(area)) {
+    for (const columns of columnRanges(area, z)) {
+      yield { columns, rows: rowRange(area, z) };
+    }
+  } else {
+    yield* ringTiles(area, z);
+  }
+}
+
+/**
+ * How many tiles an area touches over a zoom range. Counting stops above
+ * `enough`: a large ring has millions of rows at a high zoom.
+ */
+export function countAreaTiles(
+  area: Area,
+  minzoom: number,
+  maxzoom: number,
+  enough = Infinity
+): number {
   let total = 0;
   for (let z = minzoom; z <= maxzoom; z++) {
-    const [top, bottom] = rowRange(bbox, z);
-    for (const [from, to] of columnRanges(bbox, z)) {
-      total += (to - from + 1) * (bottom - top + 1);
+    for (const { columns, rows } of tileRanges(area, z)) {
+      total += (columns[1] - columns[0] + 1) * (rows[1] - rows[0] + 1);
+      if (total > enough) {
+        return total;
+      }
     }
   }
   return total;
@@ -162,15 +191,14 @@ export function areaBlocks(bbox: AreaBbox, minzoom: number, maxzoom: number): Ti
 
 /** Every tile of an area, lowest zoom first, so a cut-short download still covers the overview. */
 export function* areaTiles(
-  bbox: AreaBbox,
+  area: Area,
   minzoom: number,
   maxzoom: number
 ): Generator<[number, number, number]> {
   for (let z = minzoom; z <= maxzoom; z++) {
-    const [top, bottom] = rowRange(bbox, z);
-    for (const [from, to] of columnRanges(bbox, z)) {
-      for (let x = from; x <= to; x++) {
-        for (let y = top; y <= bottom; y++) {
+    for (const { columns, rows } of tileRanges(area, z)) {
+      for (let x = columns[0]; x <= columns[1]; x++) {
+        for (let y = rows[0]; y <= rows[1]; y++) {
           yield [z, x, y];
         }
       }
@@ -182,14 +210,14 @@ export function* areaTiles(
 function countKeptAreaTiles(
   store: OnlineTileStore,
   catalogId: string,
-  bbox: AreaBbox,
+  area: Area,
   minzoom: number,
   maxzoom: number
 ): number {
   let total = 0;
   for (let z = minzoom; z <= maxzoom; z++) {
-    for (const columns of columnRanges(bbox, z)) {
-      total += store.countKept(catalogId, z, columns, rowRange(bbox, z));
+    for (const { columns, rows } of tileRanges(area, z)) {
+      total += store.countKept(catalogId, z, columns, rows);
     }
   }
   return total;
@@ -216,6 +244,8 @@ export interface AreaDownloadJob {
   chartId: string;
   catalogId: string;
   bbox: AreaBbox;
+  /** The area itself when it was drawn; `bbox` is the box around it. */
+  polygon?: AreaRing;
   minzoom: number;
   maxzoom: number;
   status: AreaDownloadStatus;
@@ -234,6 +264,8 @@ export interface AreaDownloadRequest {
   catalogId: string;
   source: OnlineTileSource;
   bbox: AreaBbox;
+  /** Only the tiles this touches, not all of `bbox`. */
+  polygon?: AreaRing;
   minzoom: number;
   maxzoom: number;
   /** What the chart's provider allows; none means the plugin's own limits. */
@@ -265,11 +297,14 @@ export class AreaDownloader {
     if (req.minzoom > req.maxzoom) {
       throw new AreaDownloadError('The lowest zoom level is above the highest');
     }
-    const total = countAreaTiles(req.bbox, req.minzoom, req.maxzoom);
     const maxTiles = Math.min(MAX_AREA_TILES, req.limits?.maxTiles ?? MAX_AREA_TILES);
+    const total = req.polygon
+      ? countAreaTiles(req.polygon, req.minzoom, req.maxzoom, maxTiles)
+      : countAreaTiles(req.bbox, req.minzoom, req.maxzoom);
     if (total > maxTiles) {
+      const size = req.polygon ? 'too many' : total.toLocaleString('en-US');
       throw new AreaDownloadError(
-        `That is ${total.toLocaleString('en-US')} tiles; choose a smaller area or a lower zoom level (at most ${maxTiles.toLocaleString('en-US')}).`
+        `That is ${size} tiles; choose a smaller area or a lower zoom level (at most ${maxTiles.toLocaleString('en-US')}).`
       );
     }
     // A paced provider is paced per catalog entry, however many charts use it.
@@ -289,6 +324,7 @@ export class AreaDownloader {
       chartId: req.chartId,
       catalogId: req.catalogId,
       bbox: req.bbox,
+      ...(req.polygon ? { polygon: req.polygon } : {}),
       minzoom: req.minzoom,
       maxzoom: req.maxzoom,
       status: 'running',
@@ -308,7 +344,7 @@ export class AreaDownloader {
   }
 
   private checkSpace(
-    { catalogId, bbox, minzoom, maxzoom }: AreaDownloadRequest,
+    { catalogId, bbox, polygon, minzoom, maxzoom }: AreaDownloadRequest,
     total: number
   ): void {
     const free = this.disk?.freeBytes() ?? null;
@@ -318,7 +354,7 @@ export class AreaDownloader {
     const { store } = this.disk;
     const reserve = this.reserveBytes();
     const read = () => ({
-      kept: countKeptAreaTiles(store, catalogId, bbox, minzoom, maxzoom),
+      kept: countKeptAreaTiles(store, catalogId, polygon ?? bbox, minzoom, maxzoom),
       stats: store.stats(catalogId)
     });
     let cache: ReturnType<typeof read>;
@@ -396,7 +432,7 @@ export class AreaDownloader {
     source: OnlineTileSource,
     requestsPerSecond: number | undefined
   ): Promise<void> {
-    const tiles = areaTiles(job.bbox, job.minzoom, job.maxzoom);
+    const tiles = areaTiles(job.polygon ?? job.bbox, job.minzoom, job.maxzoom);
     let consecutiveFailures = 0;
     // The job stays 'running' until every worker has returned, so nothing
     // (deleting the kept tiles, say) treats it as over while tiles are still

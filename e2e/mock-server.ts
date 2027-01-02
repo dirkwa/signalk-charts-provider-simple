@@ -430,6 +430,12 @@ export function startMockServer(
     res.json({ jobs: state.areaJobs });
   });
 
+  // The real server counts a drawn area's tiles; here each corner stands for ten.
+  router.post(`${PLUGIN_BASE}/online-charts/:chartId/area-tiles`, (req, res) => {
+    const { polygon } = req.body as { polygon: number[][] };
+    res.json({ tiles: polygon.length * 10 });
+  });
+
   router.post(`${PLUGIN_BASE}/online-charts/:chartId/area-download`, (req, res) => {
     const body = req.body as { minzoom: number; maxzoom: number };
     const job = {

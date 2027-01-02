@@ -124,7 +124,8 @@ function spansOverlap(a1: number, a2: number, b1: number, b2: number): boolean {
   );
 }
 
-function segmentsMeet(a: Position, b: Position, c: Position, d: Position): boolean {
+/** Whether two segments cross or touch. */
+export function segmentsMeet(a: Position, b: Position, c: Position, d: Position): boolean {
   const d1 = cross(c, d, a);
   const d2 = cross(c, d, b);
   const d3 = cross(a, b, c);

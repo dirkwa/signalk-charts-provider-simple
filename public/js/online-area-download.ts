@@ -1,7 +1,7 @@
 /**
  * "Offline area" dialog for online charts kept offline: show the chart on a
- * map, take the visible part of the map as the area, pick zoom levels, and
- * have the server fetch and keep every tile in it. A chart whose provider
+ * map, take the visible part of the map or a shape drawn on it as the area,
+ * pick zoom levels, and have the server fetch and keep every tile in it. A chart whose provider
  * allows no area downloads gets the same dialog with only its kept tiles.
  */
 
@@ -34,6 +34,12 @@ interface AreaDialogState {
   requestsPerSecond: number | null;
   /** Null for a chart whose provider allows no area downloads. */
   map: L.Map | null;
+  /** The shape to download instead of the visible part of the map. */
+  drawing: AreaDrawing | null;
+  /** What the server makes of the drawn shape; null until it has answered. */
+  drawn: DrawnArea | null;
+  /** Counts questions about the drawn shape, so an overtaken answer is dropped. */
+  drawnRequest: number;
   poll: ReturnType<typeof setInterval> | null;
   /** The download running now, if any. */
   jobId: string | null;
@@ -50,6 +56,13 @@ interface AreaDialogState {
   /** Counts statistics requests, so an older answer cannot hide the export button again. */
   keptStatsRequest: number;
   polls: number;
+}
+
+interface DrawnArea {
+  /** Null when the shape touches more than one download may fetch. */
+  tiles: number | null;
+  /** Why the shape is no area. */
+  error?: string;
 }
 
 interface KeptCoverage {
@@ -185,19 +198,104 @@ function updateAreaEstimate(): void {
     start.disabled = true;
     return;
   }
-  const count = areaTileCount(areaFromMap(areaDialog.map), from, to);
-  const { maxTiles, requestsPerSecond } = areaDialog;
+  const { maxTiles, requestsPerSecond, drawing, drawn } = areaDialog;
+  const shape = drawing !== null && drawing.state !== 'none';
+  if (shape && (!drawn || drawn.error !== undefined)) {
+    estimate.textContent = drawn?.error ?? '';
+    estimate.classList.toggle('area-too-many', drawn !== null);
+    start.disabled = true;
+    return;
+  }
+  const count = shape
+    ? (drawn?.tiles ?? Infinity)
+    : areaTileCount(areaFromMap(areaDialog.map), from, to);
   const tooMany = count > maxTiles;
   const pace =
     requestsPerSecond === null
       ? ''
       : ` This provider asks for downloads to go slowly, so it takes about ${areaFormatDuration(count / requestsPerSecond)}.`;
   const { text: size, full } = areaSpace(count, areaDialog.space);
-  estimate.textContent = tooMany
-    ? `${count.toLocaleString()} tiles: too many. Zoom the map in or lower the last zoom level (at most ${maxTiles.toLocaleString()}).`
-    : `${count === 1 ? '1 tile' : `${count.toLocaleString()} tiles`} in the visible area${size}${pace}`;
+  const limit = `lower the last zoom level (at most ${maxTiles.toLocaleString()}).`;
+  const tiles = count === 1 ? '1 tile' : `${count.toLocaleString()} tiles`;
+  if (tooMany) {
+    estimate.textContent = shape
+      ? `Too many tiles in the drawn area. Draw a smaller one or ${limit}`
+      : `${tiles}: too many. Zoom the map in or ${limit}`;
+  } else {
+    estimate.textContent = `${tiles} in the ${shape ? 'drawn' : 'visible'} area${size}${pace}`;
+  }
   estimate.classList.toggle('area-too-many', tooMany || full);
   start.disabled = tooMany || areaDialog.jobId !== null;
+}
+
+/** Have the server check the drawn shape and count its tiles, as the download will. */
+async function checkDrawnArea(): Promise<void> {
+  const dialog = areaDialog;
+  if (!dialog) {
+    return;
+  }
+  const request = ++dialog.drawnRequest;
+  const polygon = dialog.drawing?.ring() ?? null;
+  const { from, to } = selectedZooms();
+  dialog.drawn = null;
+  updateAreaEstimate();
+  if (!polygon || from > to) {
+    return;
+  }
+  let drawn: DrawnArea;
+  try {
+    const res = await fetch(
+      `${AREA_API_BASE}/online-charts/${encodeURIComponent(dialog.chartId)}/area-tiles`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ polygon, minzoom: from, maxzoom: to })
+      }
+    );
+    const body = (await res.json()) as { tiles?: number | null; error?: string };
+    drawn =
+      res.ok && body.tiles !== undefined
+        ? { tiles: body.tiles }
+        : { tiles: null, error: body.error ?? `Could not check the area (HTTP ${String(res.status)})` };
+  } catch {
+    drawn = { tiles: null, error: 'Could not reach the server to check the area.' };
+  }
+  if (areaDialog === dialog && request === dialog.drawnRequest) {
+    dialog.drawn = drawn;
+    updateAreaEstimate();
+  }
+}
+
+/** Shows what the next tap does and the buttons that go with it. */
+function showDrawing(): void {
+  const drawing = areaDialog?.drawing;
+  const hint = areaEl('areaDrawHint');
+  if (!drawing || !hint) {
+    return;
+  }
+  const { state, corners } = drawing;
+  hint.textContent =
+    state === 'none'
+      ? 'Area: the visible part of the map.'
+      : state === 'done'
+        ? 'Area: the shape on the map. Drag a corner to move it.'
+        : corners < 3
+          ? 'Tap the map to set the corners, at least three.'
+          : 'Tap the first corner or Done to finish.';
+  const show = (id: string, visible: boolean): void => {
+    const button = areaEl(id);
+    if (button) {
+      button.hidden = !visible;
+    }
+  };
+  show('areaDrawStart', state === 'none');
+  show('areaDrawUndo', state === 'drawing' && corners > 0);
+  show('areaDrawDone', state === 'drawing' && corners >= 3);
+  show('areaDrawClear', state !== 'none');
+}
+
+function drawArea(action: 'start' | 'undo' | 'finish' | 'clear'): void {
+  areaDialog?.drawing?.[action]();
 }
 
 function areaTileLon(x: number, z: number): number {
@@ -440,6 +538,8 @@ async function startAreaDownload(): Promise<void> {
     return;
   }
   const { from, to } = selectedZooms();
+  const polygon = dialog.drawing?.ring();
+  const area = polygon ? { polygon } : { bbox: areaFromMap(dialog.map) };
   let res: Response;
   try {
     res = await fetch(
@@ -447,7 +547,7 @@ async function startAreaDownload(): Promise<void> {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bbox: areaFromMap(dialog.map), minzoom: from, maxzoom: to })
+        body: JSON.stringify({ ...area, minzoom: from, maxzoom: to })
       }
     );
   } catch {
@@ -570,11 +670,13 @@ async function exportArea(): Promise<void> {
     if (!job || areaDialog !== dialog) {
       return;
     }
+    // Clear goes back from a drawn shape to the visible area.
+    const how = dialog.drawing?.state === 'none' ? 'download it' : 'press Clear and download it';
     const missing =
       job.tiles < wanted
-        ? ` The area has ${wanted.toLocaleString()} tiles; download it first to export all of them.`
+        ? ` The visible area has ${wanted.toLocaleString()} tiles; ${how} first to export all of them.`
         : '';
-    status.textContent = `${job.tiles.toLocaleString()} kept tiles exported as ${job.fileName}.${missing} Not for navigation.`;
+    status.textContent = `${job.tiles.toLocaleString()} kept tiles of the visible area exported as ${job.fileName}.${missing} Not for navigation.`;
     const link = document.createElement('a');
     link.href = `${AREA_API_BASE}/online-exports/${encodeURIComponent(job.id)}/file`;
     link.download = job.fileName;
@@ -635,8 +737,14 @@ async function showOfflineArea(
           <h3>Offline area: ${areaEscape(name)}</h3>
         </div>
         <div class="delete-modal-body">
-          <p class="area-help">Move and zoom the map to the area you want to have without internet. Everything you see is downloaded and kept on the server, and stays there until you delete it here or delete the chart: only tiles kept while browsing make room when the server's space for online charts is full.${versions ? ' The versions of this chart (such as Water only) share these tiles, so an area downloaded for one works for all of them.' : ''}</p>
+          <p class="area-help">Move and zoom the map to the area you want to have without internet, or draw it on the map. Everything in it is downloaded and kept on the server, and stays there until you delete it here or delete the chart: only tiles kept while browsing make room when the server's space for online charts is full.${versions ? ' The versions of this chart (such as Water only) share these tiles, so an area downloaded for one works for all of them.' : ''}</p>
           <div id="areaMap" class="area-map"></div>
+          <div class="area-draw"><span id="areaDrawHint"></span>
+            <button class="btn btn-sm btn-secondary" data-needs="readwrite" id="areaDrawStart" onclick="drawArea('start')">Draw area</button>
+            <button class="btn btn-sm btn-secondary" id="areaDrawUndo" onclick="drawArea('undo')" hidden>Undo</button>
+            <button class="btn btn-sm btn-primary" id="areaDrawDone" onclick="drawArea('finish')" hidden>Done</button>
+            <button class="btn btn-sm btn-secondary" id="areaDrawClear" onclick="drawArea('clear')" hidden>Clear</button>
+          </div>
           <div class="area-zooms">
             <label>From zoom <select id="areaZoomFrom">${zoomOptions(lowest, highest, lowest)}</select></label>
             <label>to <select id="areaZoomTo">${zoomOptions(lowest, highest, Math.min(highest, 14))}</select></label>
@@ -667,7 +775,8 @@ async function showOfflineArea(
   if (!mapEl || typeof L === 'undefined') {
     return;
   }
-  const map = L.map(mapEl, { worldCopyJump: true, minZoom: 1 }).setView([20, 0], 2);
+  // No worldCopyJump: it would move the map away from a shape drawn across the date line.
+  const map = L.map(mapEl, { minZoom: 1 }).setView([20, 0], 2);
   // See enc-charts.ts: OSM blocks tiles sent without a referrer.
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
     maxZoom: 18,
@@ -687,6 +796,9 @@ async function showOfflineArea(
     maxTiles: Math.min(AREA_MAX_TILES, limits.maxTiles ?? AREA_MAX_TILES),
     requestsPerSecond: limits.requestsPerSecond ?? null,
     map,
+    drawing: null,
+    drawn: null,
+    drawnRequest: 0,
     poll: null,
     jobId: null,
     shownJobId: null,
@@ -698,10 +810,15 @@ async function showOfflineArea(
     keptStatsRequest: 0,
     polls: 0
   };
+  areaDialog.drawing = window.createAreaDrawing(map, () => {
+    showDrawing();
+    void checkDrawnArea();
+  });
+  showDrawing();
   map.on('moveend', updateAreaEstimate);
   map.on('moveend', queueKeptCoverage);
-  areaEl('areaZoomFrom')?.addEventListener('change', updateAreaEstimate);
-  areaEl('areaZoomTo')?.addEventListener('change', updateAreaEstimate);
+  areaEl('areaZoomFrom')?.addEventListener('change', () => void checkDrawnArea());
+  areaEl('areaZoomTo')?.addEventListener('change', () => void checkDrawnArea());
   areaEl('areaShowKept')?.addEventListener('change', () => void refreshKeptCoverage());
   areaEl('areaKeptZoom')?.addEventListener('change', () => void refreshKeptCoverage());
 
@@ -753,6 +870,9 @@ function showKeptTiles(chartId: string, name: string, minzoom: number, maxzoom: 
     maxTiles: 0,
     requestsPerSecond: null,
     map: null,
+    drawing: null,
+    drawn: null,
+    drawnRequest: 0,
     poll: null,
     jobId: null,
     shownJobId: null,
@@ -773,3 +893,4 @@ window.startAreaDownload = startAreaDownload;
 window.cancelAreaDownload = cancelAreaDownload;
 window.clearKeptTiles = clearKeptTiles;
 window.exportArea = exportArea;
+window.drawArea = drawArea;
