@@ -44,6 +44,7 @@ interface AreaDialogState {
   /** Where the kept tiles are drawn on the map. */
   keptLayer: L.LayerGroup | null;
   keptTimer: ReturnType<typeof setTimeout> | null;
+  keptTiles: number;
   /** Counts coverage requests, so an answer overtaken by a newer one is dropped. */
   keptRequest: number;
   polls: number;
@@ -282,6 +283,14 @@ function queueKeptCoverage(): void {
   }, 250);
 }
 
+function shownTilesKept(): void {
+  queueKeptCoverage();
+  // The first kept tiles make an export possible. Later counts can wait: each reads the whole tile file.
+  if (areaDialog?.keptTiles === 0) {
+    void refreshKeptStats();
+  }
+}
+
 /** Only users who may download are told the free space; for others the estimate leaves it out. */
 async function refreshAreaSpace(dialog: AreaDialogState): Promise<void> {
   let space: AreaDialogState['space'] = null;
@@ -330,6 +339,7 @@ async function refreshKeptStats(): Promise<void> {
     if (areaDialog !== dialog) {
       return;
     }
+    dialog.keptTiles = tiles;
     void refreshAreaSpace(dialog);
     el.textContent =
       tiles > 0
@@ -665,7 +675,7 @@ async function showOfflineArea(
   L.tileLayer(`${AREA_TILE_BASE}/${encodeURIComponent(chartId)}/{z}/{x}/{y}`, {
     maxZoom: 18
   })
-    .on('load', queueKeptCoverage)
+    .on('load', shownTilesKept)
     .addTo(map);
   areaDialog = {
     chartId,
@@ -680,6 +690,7 @@ async function showOfflineArea(
     space: null,
     keptLayer: L.layerGroup().addTo(map),
     keptTimer: null,
+    keptTiles: 0,
     keptRequest: 0,
     polls: 0
   };
@@ -744,6 +755,7 @@ function showKeptTiles(chartId: string, name: string, minzoom: number, maxzoom: 
     space: null,
     keptLayer: null,
     keptTimer: null,
+    keptTiles: 0,
     keptRequest: 0,
     polls: 0
   };

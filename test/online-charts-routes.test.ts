@@ -310,13 +310,22 @@ describe('online chart routes', () => {
     try {
       const { port } = server.address() as AddressInfo;
       // fetch is mocked here.
-      await new Promise<void>((resolve, reject) => {
-        http
-          .request({ port, host: '127.0.0.1', path: `/${id}`, method: 'HEAD', agent: false })
-          .on('response', (res) => res.resume().on('end', resolve))
-          .on('error', reject)
-          .end();
-      });
+      const ask = (method: string, headers: http.OutgoingHttpHeaders = {}) =>
+        new Promise<number | undefined>((resolve, reject) => {
+          http
+            .request({ port, host: '127.0.0.1', path: `/${id}`, method, headers, agent: false })
+            .on('response', (res) =>
+              res.resume().on('end', () => {
+                resolve(res.statusCode);
+              })
+            )
+            .on('error', reject)
+            .end();
+        });
+      // None of these hands out the whole file, so it stays.
+      assert.strictEqual(await ask('HEAD'), 200);
+      assert.strictEqual(await ask('GET', { range: 'bytes=0-15' }), 206);
+      assert.strictEqual(await ask('GET', { 'if-none-match': '*' }), 304);
       assert.strictEqual((await follow()).statusCode, 200);
       const file = await new Promise<{ headers: http.IncomingHttpHeaders; body: Buffer }>(
         (resolve, reject) => {

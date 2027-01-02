@@ -4748,8 +4748,8 @@ const pluginConstructor = (app: ExtendedServerAPI): Plugin => {
           }
           return;
         }
-        // A part of the file, as a resumed download asks for, may not be the last.
-        if (req.method === 'GET' && req.headers.range === undefined) {
+        // Only the whole file ends an export: a part may not be the last, and a 304 sends nothing.
+        if (req.method === 'GET' && res.statusCode === 200) {
           exporter.finished(id);
         }
       });
