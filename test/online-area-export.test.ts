@@ -14,6 +14,7 @@ import {
 import {
   AreaExporter,
   AreaExportError,
+  exportMetadata,
   type AreaExportJob,
   type AreaExportRequest
 } from '../dist/utils/online-area-export.js';
@@ -159,6 +160,14 @@ describe('AreaExporter', () => {
     assert.deepStrictEqual(rows(file, "SELECT value FROM metadata WHERE name = 'bounds'"), [
       { value: '-180.000000,-18.000000,180.000000,-16.000000' }
     ]);
+  });
+
+  it('keeps the bounds in order for an area beyond the map edge', () => {
+    setup();
+    const bounds = (bbox: AreaBbox) =>
+      new Map(exportMetadata({ ...request, bbox })).get('bounds')?.split(',').map(Number);
+    assert.deepStrictEqual(bounds([10, 86, 11, 87]), [10, 85.0511, 11, 85.0511]);
+    assert.deepStrictEqual(bounds([10, -90, 11, 90]), [10, -85.0511, 11, 85.0511]);
   });
 
   it('refuses an area without kept tiles, and a disk without room', () => {

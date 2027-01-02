@@ -49,6 +49,8 @@ export class AreaExportError extends Error {
   }
 }
 
+const clampLat = (lat: number): number => Math.min(MAX_LAT, Math.max(-MAX_LAT, lat));
+
 /** The metadata rows known before the tiles are; the format and zooms come from the tiles. */
 export function exportMetadata(
   { name, description, terms, bbox }: AreaExportRequest,
@@ -57,7 +59,7 @@ export function exportMetadata(
   const [west, south, east, north] = bbox;
   // An area across the antimeridian spans every longitude in MBTiles' bounds.
   const [left, right] = west <= east ? [west, east] : [-180, 180];
-  const bounds = [left, Math.max(-MAX_LAT, south), right, Math.min(MAX_LAT, north)];
+  const bounds = [left, clampLat(south), right, clampLat(north)];
   return [
     ['name', name],
     [
